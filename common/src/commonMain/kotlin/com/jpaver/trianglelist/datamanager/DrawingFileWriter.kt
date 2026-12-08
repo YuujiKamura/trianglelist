@@ -788,23 +788,27 @@ open class DrawingFileWriter {
             // alignH=0 (left) で文字左端 = 外枠左辺ぴったり。 outerMarginCm を変えれば url も追従。
             DrawPrim.Text(zumeninfo.tCredit_,     com.example.trilib.PointXY(outerMarginCm, outerMarginCm, scale), w, creditTextSize.value * scale, 0, 3, 0.0, 1f),
         )
-        // 工事名は縮小を先に試し、縮小の下限 (TextFit の minSize) でも収まらない特に長い文字列だけ
-        // 改行にフォールバックする (2026-08-12: 旧仕様は無条件改行で、縮小後なら 1 行に収まる
-        // ケースでも改行し、2 行目が下のセルの罫線を越えて衝突するバグがあった。実際に長い工事名で
-        // 描画して確認済み)。
-        val koujinameFit = TextFit.fitSize(koujiname_, contentBoxWidth, frameTextSize)
-        if (koujinameFit.wraps) {
-            prims.addAll(kaigyouPrims(koujiname_, 25, strx, yKOUJIMEI, yo, w, koujinameFit.size.value * scale))
-        } else {
-            prims.add(DrawPrim.Text(koujiname_, com.example.trilib.PointXY(strx, yKOUJIMEI, scale), w, koujinameFit.size.value * scale, 0, 2, 0.0, 1f))
+        // 内容列 (工事名・図面名称・路線名・施工者名) は縮小を先に試し、縮小の下限 (TextFit の minSize)
+        // でも収まらない特に長い文字列だけ改行にフォールバックする (2026-08-12 工事名、2026-12-09 全長文セルへ統一:
+        // DxfBoundaryAuditor で路線名・業者名の右枠線突き抜けを検出したため共通化)。
+        fun addContentCell(text: String, cellY: Float, pointScale: Float = 1f) {
+            val fit = TextFit.fitSize(text, contentBoxWidth, frameTextSize)
+            if (fit.wraps) {
+                prims.addAll(kaigyouPrims(text, 25, strx, cellY, yo, w, fit.size.value * scale))
+            } else {
+                val pt = if (pointScale == 1f) com.example.trilib.PointXY(strx, cellY)
+                         else com.example.trilib.PointXY(strx, cellY, pointScale)
+                prims.add(DrawPrim.Text(text, pt, w, fit.size.value * scale, 0, 2, 0.0, 1f))
+            }
         }
+        addContentCell(koujiname_, yKOUJIMEI, pointScale = scale)
         // 内容 prim も cell 中央 + alignV=2 (middle) で 統一 (= CAD 標準)。
-        prims.add(DrawPrim.Text(zumeninfo.zumentitle, com.example.trilib.PointXY(strx, (by + 4.5f) * scale), w, fitted(zumeninfo.zumentitle, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
-        prims.add(DrawPrim.Text(rosenname_,           com.example.trilib.PointXY(strx, (by + 3.5f) * scale), w, fitted(rosenname_, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
+        addContentCell(zumeninfo.zumentitle, (by + 4.5f) * scale)
+        addContentCell(rosenname_,           (by + 3.5f) * scale)
         prims.add(DrawPrim.Text(nengappi,             com.example.trilib.PointXY(strx, (by + 2.5f) * scale), w, fitted(nengappi, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
         prims.add(DrawPrim.Text("1/${st.toInt()} ($paperName)", com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted("1/${st.toInt()} ($paperName)", scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
         prims.add(DrawPrim.Text(zumennum_,            com.example.trilib.PointXY(numContentX, by + 1.5f, scale), w, fitted(zumennum_, numContentBoxWidth) * scale, 1, 2, 0.0, 1f))
-        prims.add(DrawPrim.Text(gyousyaname_,         com.example.trilib.PointXY(strx, (by + 0.5f) * scale), w, fitted(gyousyaname_, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
+        addContentCell(gyousyaname_,         (by + 0.5f) * scale)
 
         drawScene(prims)
     }
