@@ -11,21 +11,38 @@ package com.jpaver.trianglelist.datamanager
  */
 class ObjectsBuilder(private val h: HandleGen) {
 
+    data class ExtraPaperLayoutSpec(
+        val name: String,
+        val layoutHandle: String,
+        val blockRecordHandle: String,
+        val tabOrder: Int,
+    )
+
+    data class TitleGroupSpec(
+        val name: String,
+        val description: String,
+        val entityHandles: List<String>,
+    )
+
+    data class SortentsSpec(
+        val extDictHandle: String,
+        val blockRecordHandle: String,
+        val orderedEntityHandles: List<String>,
+    )
+
     /**
      * Writes the complete OBJECTS section to [w], including standard dictionaries,
      * materials, visual styles, and other objects that CAD software expects.
-     *
-     * @param w           Appendable to which the DXF data is written.
-     * @param paper       Paper object containing width and height.
-     * @param printScale  Printing scale.
-     * @param blkPaper    Handle of the *Paper_Space* BLOCK_RECORD. Defaults to "32" which is what
-     *                    [DxfTemplate] currently emits.
      */
     fun writeCompleteObjects(
         w: Appendable,
         paper: Paper,
         printScale: PrintScale,
-        blkPaper: String = "32"
+        blkPaper: String = "32",
+        extraLayouts: List<ExtraPaperLayoutSpec> = emptyList(),
+        groups: List<TitleGroupSpec> = emptyList(),
+        sortTables: List<SortentsSpec> = emptyList(),
+        useLegacyLayoutHandles: Boolean = false,
     ) {
         val root = "C"          // RootDictionary handle is fixed in our templates
         
@@ -44,8 +61,10 @@ class ObjectsBuilder(private val h: HandleGen) {
         
         // Generate handles for standard objects
         val plotSettings = h.new()
-        val layout = h.new()
-        val modelLayout = h.new()
+        // TABLES/BLOCK_RECORD(340) が 35 (*Paper_Space) / 39 (*Model_Space) を参照しているため一致させる
+        val layout = if (useLegacyLayoutHandles) h.new() else "35"
+        val modelLayout = if (useLegacyLayoutHandles) h.new() else "39"
+        val groupHandles = groups.map { h.new() }
         
         // Material handles
         val materialByBlock = h.new()
@@ -87,6 +106,9 @@ class ObjectsBuilder(private val h: HandleGen) {
         p(0, "DICTIONARY"); p(5, groupDict)
         p(102, "{ACAD_REACTORS"); p(330, root); p(102, "}")
         p(330, root); p(100, "AcDbDictionary"); p(281, 1)
+        groups.forEachIndexed { idx, g ->
+            p(3, g.name); p(350, groupHandles[idx])
+        }
 
         /* Layout Dictionary */
         p(0, "DICTIONARY"); p(5, layoutDict)
@@ -94,6 +116,9 @@ class ObjectsBuilder(private val h: HandleGen) {
         p(330, root); p(100, "AcDbDictionary"); p(281, 1)
         p(3, "Model"); p(350, modelLayout)
         p(3, "Layout1"); p(350, layout)
+        for (extra in extraLayouts) {
+            p(3, extra.name); p(350, extra.layoutHandle)
+        }
 
         /* Material Dictionary */
         p(0, "DICTIONARY"); p(5, materialDict)
@@ -241,6 +266,67 @@ class ObjectsBuilder(private val h: HandleGen) {
         p(17, 0); p(27, 1); p(37, 0)              // UCS Y軸
         p(76, 0)                                   // UCSフォロー
         p(330, blkPaper)          // owner BlockRecord
+
+        /* Additional Paper Space Layouts (Layout2, Layout3, ...) */
+        for (extra in extraLayouts) {
+            p(0, "LAYOUT"); p(5, extra.layoutHandle)
+            p(330, layoutDict)
+            p(100, "AcDbPlotSettings")
+            p(1, ""); p(2, "none_device"); p(4, paper.isoName); p(6, "")
+            p(40, 0.0); p(41, 0.0); p(42, 0.0); p(43, 0.0)
+            p(44, paper.height); p(45, paper.width)
+            p(46, 0.0); p(47, 0.0); p(48, 0.0); p(49, 0.0)
+            p(140, 0.0); p(141, 0.0); p(142, num); p(143, den)
+            p(70, 688); p(72, 1); p(73, 1); p(74, 5)
+            p(7, ""); p(75, 16); p(76, 0); p(77, 2); p(78, 300)
+            p(147, 1.0); p(148, 0.0); p(149, 0.0)
+            p(100, "AcDbLayout")
+            p(1, extra.name); p(70, 1); p(71, extra.tabOrder)
+            p(10, 0); p(20, 0); p(11, paper.width); p(21, paper.height)
+            p(12, 0); p(22, 0); p(32, 0)
+            p(14, 0); p(24, 0); p(34, 0)
+            p(15, paper.width); p(25, paper.height); p(35, 0)
+            p(146, 0); p(13, 0); p(23, 0); p(33, 0)
+            p(16, 1); p(26, 0); p(36, 0)
+            p(17, 0); p(27, 1); p(37, 0)
+            p(76, 0)
+            p(330, extra.blockRecordHandle)
+        }
+
+        /* ACAD_GROUP objects (TITLE_BLOCK_Layout1, ...) */
+        groups.forEachIndexed { idx, g ->
+            p(0, "GROUP"); p(5, groupHandles[idx])
+            p(102, "{ACAD_REACTORS"); p(330, groupDict); p(102, "}")
+            p(330, groupDict)
+            p(100, "AcDbGroup")
+            p(300, g.description)
+            p(70, 0)
+            p(71, 1)
+            for (eh in g.entityHandles) {
+                p(340, eh)
+            }
+        }
+
+        /* Extension Dictionaries + SORTENTSTABLE for Paper Space draw order */
+        for (st in sortTables) {
+            val sortTableHandle = h.new()
+            p(0, "DICTIONARY"); p(5, st.extDictHandle)
+            p(102, "{ACAD_REACTORS"); p(330, st.blockRecordHandle); p(102, "}")
+            p(330, st.blockRecordHandle)
+            p(100, "AcDbDictionary"); p(281, 1)
+            p(3, "ACAD_SORTENTS"); p(350, sortTableHandle)
+
+            p(0, "SORTENTSTABLE"); p(5, sortTableHandle)
+            p(102, "{ACAD_REACTORS"); p(330, st.extDictHandle); p(102, "}")
+            p(330, st.extDictHandle)
+            p(100, "AcDbSortentsTable")
+            p(330, st.blockRecordHandle)
+            st.orderedEntityHandles.forEachIndexed { idx, eh ->
+                p(331, eh)
+                // エンティティハンドル (1, 5, 25, 32, ...) と重複しない高番域の昇順ソートハンドルを使う
+                p(5, (0x10000 + idx + 1).toString(16).uppercase())
+            }
+        }
 
         /* 終わり */
         p(0, "ENDSEC"); p(0, "EOF")

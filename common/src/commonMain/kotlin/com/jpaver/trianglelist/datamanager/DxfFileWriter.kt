@@ -53,26 +53,263 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     // 用紙サイズは基底の paper フィールドを使う (唯一の出所)。縮尺の上書き設定:
     var customPrintScale: PrintScale? = null
 
+    /**
+     * true の場合、枠・既存6行タイトル枠（白マスク付き）をペーパー空間に配置し、
+     * 細長い路線は PaperLayoutPlanner で自動的に多段／複数レイアウト (Layout1, Layout2, ...)
+     * に分割する。false の場合は従来のモデル空間枠出力を維持する。
+     */
+    var paperSpaceAutoLayout: Boolean = true
+
     // save() で確定した縮尺。writeEntities のペーパー空間 VIEWPORT が同じ値を使う
     private var currentPrintScale: PrintScale = PrintScale(1f, 50f)
 
+    // save() で構築した最新レイアウト計画 (テスト・呼び出し側からの参照用)
+    var lastLayoutPlan: PaperLayoutPlanner.PaperLayoutPlan? = null
+        private set
+
     //endregion parameters
 
-    override fun save(){
-        // 用紙サイズの単一の出所 = 基底 paper フィールド。paperWcm/Hcm/Name は派生 getter
-        // なので手動コピー不要。枠・タイトル欄・図形センタリング・ビューポートが全部追従する。
-
+    override fun save() {
         // Initialize entity writer
         dxfEntity = DxfEntity(handleGen, unitscale_, activeLayer)
 
-        // Use configured paper and print scale
-        // getPrintScale は 0.5→1/50, 2.0→1/200, 5.0→1/500 (縮尺分母 = printscale_ * 100)。
-        // 図面枠の実寸 sizeX_ = 42000*printscale_ = 420mm*分母 とも一致する
+        if (!paperSpaceAutoLayout) {
+            saveLegacyModelSpaceFrame()
+            return
+        }
+
+        // 1. モデル空間の図形配置を確定 (従来と同じセンタリング・番号付け)
+        val myDXFTriList = trilist_.clone()
+        val myDXFDedList = dedlist_.clone()
+        myDXFDedList.scale(com.example.trilib.PointXY(0f, 0f), 1 / viewscale_, -1 / viewscale_)
+
+        val baseScale = printscale_ * 100f
+        val center = com.example.trilib.PointXY(
+            paperWcm / 2f * printscale_,
+            paperHcm / 2f * printscale_
+        )
+        val tricenter = myDXFTriList.center
+        val shift = com.example.trilib.PointXY(center.x - tricenter.x, center.y - tricenter.y)
+        myDXFDedList.move(shift)
+        myDXFTriList.move(shift)
+
+        var trilistNumbered = myDXFTriList.numbered(startTriNumber_)
+        if (isReverse_) {
+            trilistNumbered = trilistNumbered.resetNumReverse()
+            myDXFDedList.reverse()
+        }
+
+        val shapes = trilist_.trilist + traps_ + trapTris_
+        val deductions = dedlist_.dedlist_
+        calculateAndSetZumenAreaText(shapes, deductions)
+
+        // 2. モデル空間の全頂点 (mm) を収集し、自動ビューポート計画を算出
+        val modelPointsMm = collectModelPointsMm(trilistNumbered, traps_, trapTris_, myDXFDedList)
+        val requestedDen = customPrintScale?.let { (it.paper / it.model).toDouble() }
+        val plan = PaperLayoutPlanner.plan(
+            modelPointsMm = modelPointsMm,
+            paper = paper,
+            requestedScaleDen = requestedDen,
+            outerMarginMm = outerMarginCm * 10.0,
+        )
+        lastLayoutPlan = plan
+
+        val printScale = PrintScale(1f, plan.scaleDen.toFloat())
+        currentPrintScale = printScale
+
+        println("=== DXF生成設定 (Paper Space Auto-Layout) ===")
+        println("用紙: ${paper.name} (${paper.width}×${paper.height}mm)")
+        println("縮尺: 1/${plan.scaleDen.toInt()} (sheets=${plan.sheets.size}, bands=${plan.sheets.sumOf { it.bands.size }})")
+
+        // 3. 各レイアウトシートのペーパー空間エンティティを事前生成
+        val mainWriter = writer
+        val savedZumennum = zumennum_
+        val savedPrintScale = printscale_
+        printscale_ = (plan.scaleDen / 100.0).toFloat()
+
+        var layout1Entities = ""
+        var layout1ExtDictHandle: String? = null
+        val extraLayoutBlocks = mutableListOf<TablesBuilder.ExtraLayoutBlock>()
+        val extraLayoutSpecs = mutableListOf<ObjectsBuilder.ExtraPaperLayoutSpec>()
+        val titleGroups = mutableListOf<ObjectsBuilder.TitleGroupSpec>()
+        val sortTables = mutableListOf<ObjectsBuilder.SortentsSpec>()
+
+        val txMin = (paperWcm * 0.75f * 10f).toDouble()
+        val txMax = ((paperWcm - outerMarginCm) * 10f).toDouble()
+        val tyMin = (outerMarginCm * 10f).toDouble()
+        val tyMax = ((outerMarginCm + 6f) * 10f).toDouble()
+        val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
+
+        for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
+            val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
+            val layoutHandle = if (sheetIndex == 0) "35" else handleGen.new()
+            val extDictHandle = handleGen.new()
+            val sheetBuf = StringBuilder()
+            val allSheetHandles = mutableListOf<String>()
+            val maskHandles = mutableListOf<String>()
+            val titleHandles = mutableListOf<String>()
+
+            writer = sheetBuf
+            zumennum_ = if (sheet.totalSheets > 1) "${sheet.sheetNumber}/${sheet.totalSheets}" else savedZumennum
+
+            // Draw order 1: VIEWPORTs (必須メイン id=1 + 各帯 id=2, 3, ...)
+            allSheetHandles.add(
+                writeViewportEntity(
+                    centerX = paper.width * 25f, centerY = paper.height * 25f,
+                    paperW = paper.width * 55f, paperH = paper.height * 55f,
+                    viewCenterX = paper.width * 25f, viewCenterY = paper.height * 25f,
+                    viewHeight = paper.height * 55f,
+                    status = 1, id = 1, flags = 557088,
+                    ownerHandle = blockRecordHandle,
+                    twistAngleDeg = 0.0,
+                )
+            )
+            for ((bIdx, band) in sheet.bands.withIndex()) {
+                allSheetHandles.add(
+                    writeViewportEntity(
+                        centerX = band.paperCenterX.toFloat(),
+                        centerY = band.paperCenterY.toFloat(),
+                        paperW = band.paperWidth.toFloat(),
+                        paperH = band.paperHeight.toFloat(),
+                        viewCenterX = band.viewCenterX.toFloat(),
+                        viewCenterY = band.viewCenterY.toFloat(),
+                        viewHeight = band.viewHeight.toFloat(),
+                        status = bIdx + 2,
+                        id = bIdx + 2,
+                        flags = 0,
+                        ownerHandle = blockRecordHandle,
+                        twistAngleDeg = band.twistAngleDeg,
+                    )
+                )
+            }
+
+            // Draw order 2: 外枠 + 上部タイトル + クレジット (C-TTL-OUTR, cm -> mm = ×10)
+            unitscale_ = 10f
+            dxfEntity.setUnitScale(10f)
+            activeLayer = "C-TTL-OUTR"
+            dxfEntity.setActiveLayer(activeLayer)
+            dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = allSheetHandles)
+            writeOuterFrame(1f)
+            writeTopTitle(scale = 1f, textsize = textscale_)
+            writeTextHV(
+                zumeninfo.tCredit_,
+                com.example.trilib.PointXY(outerMarginCm, outerMarginCm, 1f),
+                WHITE,
+                creditTextSize.value,
+                0,
+                3,
+                0.0,
+                1f,
+            )
+
+            // Draw order 3: 6行タイトル枠背面の白マスク (C-TTL-MASK, ACI 255)
+            activeLayer = "C-TTL-MASK"
+            dxfEntity.setActiveLayer(activeLayer)
+            dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = maskHandles)
+            dxfEntity.writePaperSolidRectHatch(sheetBuf, txMin, tyMin, txMax, tyMax, color = 255)
+            allSheetHandles.addAll(maskHandles)
+
+            // Draw order 4: 既存6行タイトル枠本体 (C-TTL-FRAM、レイアウト完全維持)
+            activeLayer = "C-TTL-FRAM"
+            dxfEntity.setActiveLayer(activeLayer)
+            dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
+            writeTitleBlockOnly(scale = 1f, includeCredit = false)
+            allSheetHandles.addAll(titleHandles)
+
+            titleGroups.add(
+                ObjectsBuilder.TitleGroupSpec(
+                    name = "TITLE_BLOCK_${sheet.layoutName}",
+                    description = "Original 6-row title block + white mask (${sheet.layoutName})",
+                    entityHandles = maskHandles + titleHandles,
+                )
+            )
+            sortTables.add(
+                ObjectsBuilder.SortentsSpec(
+                    extDictHandle = extDictHandle,
+                    blockRecordHandle = blockRecordHandle,
+                    orderedEntityHandles = allSheetHandles,
+                )
+            )
+
+            if (sheetIndex == 0) {
+                layout1Entities = sheetBuf.toString()
+                layout1ExtDictHandle = extDictHandle
+            } else {
+                extraLayoutBlocks.add(
+                    TablesBuilder.ExtraLayoutBlock(
+                        blockName = "*Paper_Space${sheetIndex - 1}",
+                        blockRecordHandle = blockRecordHandle,
+                        layoutHandle = layoutHandle,
+                        blockBeginHandle = handleGen.new(),
+                        blockEndHandle = handleGen.new(),
+                        entitiesContent = sheetBuf.toString(),
+                        sortentsExtDictHandle = extDictHandle,
+                    )
+                )
+                extraLayoutSpecs.add(
+                    ObjectsBuilder.ExtraPaperLayoutSpec(
+                        name = sheet.layoutName,
+                        layoutHandle = layoutHandle,
+                        blockRecordHandle = blockRecordHandle,
+                        tabOrder = sheetIndex + 1,
+                    )
+                )
+            }
+        }
+
+        // 状態復元してモデル空間エンティティを書き出す
+        writer = mainWriter
+        zumennum_ = savedZumennum
+        printscale_ = savedPrintScale
+        unitscale_ = 1000f
+        dxfEntity.setUnitScale(1000f)
+        dxfEntity.setPaperSpaceContext("36", paperSpace = false, sink = null)
+
+        DxfHeader(handleGen).header(writer, paper, printScale)
+        tablesBuilder.writeMinimalTables(
+            w = writer,
+            layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "VIEWPORTS", "C-TTL-OUTR", "C-TTL-MASK", "C-COL-HATCH"),
+            primaryPaperExtDictHandle = layout1ExtDictHandle,
+            extraLayouts = extraLayoutBlocks,
+        )
+
+        writer.append("0\nSECTION\n2\nENTITIES\n")
+
+        // モデル空間: 図形本体 (HATCH -> 線・寸法・番号) + 数量計算表
+        activeLayer = "C-COL-HATCH"
+        dxfEntity.setActiveLayer(activeLayer)
+        drawAllHatches(trilistNumbered, traps_, trapTris_)
+
+        activeLayer = "0"
+        dxfEntity.setActiveLayer(activeLayer)
+        drawAllMainEntities(trilistNumbered, traps_, trapTris_, myDXFDedList)
+
+        if (isReverse_) {
+            trilistNumbered = trilistNumbered.reverse()
+        }
+        writeCalcSheet(1f, textscale_, trilistNumbered, myDXFDedList)
+
+        // Layout1 ペーパー空間エンティティ
+        writer.append(layout1Entities)
+
+        writer.append("0\nENDSEC\n")
+
+        objectsBuilder.writeCompleteObjects(
+            w = writer,
+            paper = paper,
+            printScale = printScale,
+            blkPaper = "32",
+            extraLayouts = extraLayoutSpecs,
+            groups = titleGroups,
+            sortTables = sortTables,
+        )
+    }
+
+    private fun saveLegacyModelSpaceFrame() {
         val actualScale = printscale_ * 100f
         val printScale = customPrintScale ?: PrintScale(1f, actualScale)
         currentPrintScale = printScale
 
-        // ログ出力：設定値を確認
         println("=== DXF生成設定 ===")
         println("用紙: ${paper.name} (${paper.width}×${paper.height}mm)")
         println("縮尺: 1/${printScale.paper.toInt()} (model=${printScale.model}, paper=${printScale.paper})")
@@ -83,11 +320,41 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         println("sizeX_: $sizeX_")
         println("sizeY_: $sizeY_")
 
-        DxfHeader(handleGen).header(writer, paper, printScale)  // ← 引数化対応
-        tablesBuilder.writeMinimalTables(writer, listOf("0", "C-COL-COL1", "C-TTL-FRAM"))  // ← ビルダー版
+        DxfHeader(handleGen).header(writer, paper, printScale)
+        tablesBuilder.writeMinimalTables(writer, listOf("0", "C-COL-COL1", "C-TTL-FRAM"))
         writeEntities()
-        objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32")  // ← ビルダー版
+        objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32", useLegacyLayoutHandles = true)
+    }
 
+    private fun collectModelPointsMm(
+        trilistNumbered: TriangleList,
+        traps: List<Rectangle>,
+        trapTris: List<Triangle>,
+        dedlist: DeductionList,
+    ): List<com.example.trilib.PointXY> {
+        val pts = mutableListOf<com.example.trilib.PointXY>()
+        val s = 1000.0
+        for (i in 1..trilistNumbered.size()) {
+            val t = trilistNumbered.get(i)
+            for (v in t.vertices()) {
+                pts.add(com.example.trilib.PointXY(v.x * s, v.y * s))
+            }
+            pts.add(com.example.trilib.PointXY(t.pointnumber.x * s, t.pointnumber.y * s))
+        }
+        for (r in traps) {
+            for (v in r.vertices()) {
+                pts.add(com.example.trilib.PointXY(v.x * s, v.y * s))
+            }
+        }
+        for (t in trapTris) {
+            for (v in t.vertices()) {
+                pts.add(com.example.trilib.PointXY(v.x * s, v.y * s))
+            }
+        }
+        for (d in dedlist.dedlist_) {
+            pts.add(com.example.trilib.PointXY(d.point.x * s, d.point.y * s))
+        }
+        return pts
     }
 
 
@@ -275,12 +542,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         paperW: Float, paperH: Float,
         viewCenterX: Float, viewCenterY: Float,
         viewHeight: Float,
-        status: Int, id: Int, flags: Int
-    ) {
+        status: Int, id: Int, flags: Int,
+        ownerHandle: String = "32",
+        twistAngleDeg: Double = 0.0,
+    ): String {
         fun p(gc: Int, v: Any) { writer.append("${gc.toString().padStart(3)}\n$v\n") }
 
-        p(0, "VIEWPORT"); p(5, handleGen.new())
-        p(330, "32")                 // owner: *Paper_Space BLOCK_RECORD (TablesBuilder 固定値)
+        val handle = handleGen.new()
+        p(0, "VIEWPORT"); p(5, handle)
+        p(330, ownerHandle)          // owner: *Paper_Space / *Paper_Space0 BLOCK_RECORD
         p(100, "AcDbEntity")
         p(67, 1)                     // paper space entity
         p(8, "VIEWPORTS")
@@ -288,7 +558,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         p(10, centerX); p(20, centerY); p(30, 0.0)   // 紙上の中心
         p(40, paperW); p(41, paperH)                 // 紙上の大きさ
         p(68, status); p(69, id)                     // status / viewport id
-        p(12, viewCenterX); p(22, viewCenterY)       // モデル空間のビュー中心
+        // DXF VIEWPORT の 12/22 は DCS (twist 回転後の表示座標)。
+        // viewTarget (17,27)=(0,0) 固定で、WCS のモデル中心を +twistAngleDeg 回転して 12/22 へ入れる。
+        val twistRad = twistAngleDeg * kotlin.math.PI / 180.0
+        val ct = kotlin.math.cos(twistRad)
+        val st = kotlin.math.sin(twistRad)
+        val dcsX = if (id == 1) viewCenterX.toDouble() else viewCenterX * ct - viewCenterY * st
+        val dcsY = if (id == 1) viewCenterY.toDouble() else viewCenterX * st + viewCenterY * ct
+        p(12, dcsX); p(22, dcsY)
         p(13, 0.0); p(23, 0.0)       // snap base
         p(14, 10.0); p(24, 10.0)     // snap spacing
         p(15, 10.0); p(25, 10.0)     // grid spacing
@@ -297,7 +574,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         p(42, 50.0)                  // lens length
         p(43, 0.0); p(44, 0.0)       // clip planes
         p(45, viewHeight)            // モデル空間の表示高さ → 倍率 = 41/45
-        p(50, 0.0); p(51, 0.0)       // snap angle / view twist
+        p(50, 0.0); p(51, twistAngleDeg)       // snap angle / view twist
         p(72, 100)                   // circle zoom percent
         p(90, flags)                 // viewport status flags
         p(1, "")                     // plot style sheet
@@ -306,6 +583,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         p(111, 1.0); p(121, 0.0); p(131, 0.0)   // UCS X axis
         p(112, 0.0); p(122, 1.0); p(132, 0.0)   // UCS Y axis
         p(79, 0); p(146, 0.0)
+        return handle
     }
 
     override fun writeHatch(points: List<com.example.trilib.PointXY>, color: Int, colorIdx: Int, scale: Float) {

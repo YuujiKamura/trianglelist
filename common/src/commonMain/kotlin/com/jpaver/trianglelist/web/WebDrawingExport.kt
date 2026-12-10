@@ -161,6 +161,15 @@ object WebDrawingExport {
         numReverse: Boolean,
         dimTextPaperMm: Float?,
         escapeNumbers: Boolean,
+    ): String = buildDxfText(csv, overridesJson, numReverse, dimTextPaperMm, escapeNumbers, paperSpaceAutoLayout = true)
+
+    fun buildDxfText(
+        csv: String,
+        overridesJson: String,
+        numReverse: Boolean,
+        dimTextPaperMm: Float?,
+        escapeNumbers: Boolean,
+        paperSpaceAutoLayout: Boolean,
     ): String {
         val header = parseHeader(csv)
         val doc = CsvCodec.parse(csv)
@@ -173,6 +182,7 @@ object WebDrawingExport {
             viewscale_ = 1f // web の ded はビュー倍率 1 (アプリ既定 47.6 のままだと座標が 1/47.6 に縮む)
             startTriNumber_ = 1
             isReverse_ = numReverse
+            this.paperSpaceAutoLayout = paperSpaceAutoLayout
         }
         if (escapeNumbers) {
             // arrangePointNumbers (既定位置の決定) の後に掛ける。退避は「既定位置で

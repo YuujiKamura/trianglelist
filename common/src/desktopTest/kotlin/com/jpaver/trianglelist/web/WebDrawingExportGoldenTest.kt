@@ -133,7 +133,7 @@ class WebDrawingExportGoldenTest {
     fun dxfFromCsvMatchesAppGolden() {
         assertGolden(
             "dxf-golden-default.dxf",
-            WebDrawingExport.buildDxfText(defaultFixtureCsv),
+            WebDrawingExport.buildDxfText(defaultFixtureCsv, "", false, null, false, paperSpaceAutoLayout = false),
             ::tokenizeDxf,
         )
     }

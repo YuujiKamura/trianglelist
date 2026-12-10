@@ -9,13 +9,25 @@ package com.jpaver.trianglelist.datamanager
  */
 class TablesBuilder {
 
+    data class ExtraLayoutBlock(
+        val blockName: String,
+        val blockRecordHandle: String,
+        val layoutHandle: String,
+        val blockBeginHandle: String,
+        val blockEndHandle: String,
+        val entitiesContent: String,
+        val sortentsExtDictHandle: String? = null,
+    )
+
     /**
      * Writes TABLES and returns the handle of the *Paper_Space* BLOCK_RECORD
      * so that caller can pass it to [ObjectsBuilder].
      */
     fun writeMinimalTables(
         w: Appendable,
-        @Suppress("UNUSED_PARAMETER") layers: List<String> = listOf("0")
+        @Suppress("UNUSED_PARAMETER") layers: List<String> = listOf("0"),
+        primaryPaperExtDictHandle: String? = null,
+        extraLayouts: List<ExtraLayoutBlock> = emptyList(),
     ): String {
         // Use the exact same format as DxfTable - string literal approach
         w.append("""
@@ -185,6 +197,21 @@ class TablesBuilder {
             F
             347
             46
+        """.trimIndent())
+        w.append('\n')
+        if ("VIEWPORTS" in layers) {
+            w.append("  0\nLAYER\n  5\n7A\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nVIEWPORTS\n 70\n0\n 62\n7\n  6\nContinuous\n370\n-3\n390\nF\n")
+        }
+        if ("C-TTL-OUTR" in layers) {
+            w.append("  0\nLAYER\n  5\n7B\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nC-TTL-OUTR\n 70\n0\n 62\n7\n  6\nContinuous\n370\n-3\n390\nF\n")
+        }
+        if ("C-TTL-MASK" in layers) {
+            w.append("  0\nLAYER\n  5\n7C\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nC-TTL-MASK\n 70\n0\n 62\n255\n  6\nContinuous\n370\n-3\n390\nF\n")
+        }
+        if ("C-COL-HATCH" in layers) {
+            w.append("  0\nLAYER\n  5\n7D\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nC-COL-HATCH\n 70\n0\n 62\n7\n  6\nContinuous\n370\n-3\n390\nF\n")
+        }
+        w.append("""
               0
             ENDTAB
               0
@@ -385,20 +412,24 @@ class TablesBuilder {
             *Model_Space
             340
             39
-              0
-            BLOCK_RECORD
-              5
-            32
-            330
-            1
-            100
-            AcDbSymbolTableRecord
-            100
-            AcDbBlockTableRecord
-              2
-            *Paper_Space
-            340
-            35
+        """.trimIndent())
+        w.append('\n')
+
+        w.append("  0\nBLOCK_RECORD\n  5\n32\n")
+        if (primaryPaperExtDictHandle != null) {
+            w.append("102\n{ACAD_XDICTIONARY\n360\n$primaryPaperExtDictHandle\n102\n}\n")
+        }
+        w.append("330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n  2\n*Paper_Space\n340\n35\n")
+
+        for (extra in extraLayouts) {
+            w.append("  0\nBLOCK_RECORD\n  5\n${extra.blockRecordHandle}\n")
+            if (extra.sortentsExtDictHandle != null) {
+                w.append("102\n{ACAD_XDICTIONARY\n360\n${extra.sortentsExtDictHandle}\n102\n}\n")
+            }
+            w.append("330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n  2\n${extra.blockName}\n340\n${extra.layoutHandle}\n")
+        }
+
+        w.append("""
               0
             ENDTAB
               0
@@ -487,10 +518,16 @@ class TablesBuilder {
             0
             100
             AcDbBlockEnd
-              0
-            ENDSEC
         """.trimIndent())
         w.append('\n')
+
+        for (extra in extraLayouts) {
+            w.append("  0\nBLOCK\n  5\n${extra.blockBeginHandle}\n330\n${extra.blockRecordHandle}\n100\nAcDbEntity\n 67\n1\n  8\n0\n100\nAcDbBlockBegin\n  2\n${extra.blockName}\n 70\n0\n 10\n0.0\n 20\n0.0\n 30\n0.0\n  3\n${extra.blockName}\n  1\n\n")
+            w.append(extra.entitiesContent)
+            w.append("  0\nENDBLK\n  5\n${extra.blockEndHandle}\n330\n${extra.blockRecordHandle}\n100\nAcDbEntity\n 67\n1\n  8\n0\n100\nAcDbBlockEnd\n")
+        }
+
+        w.append("  0\nENDSEC\n")
 
         return "32"  // Paper_Space handle
     }

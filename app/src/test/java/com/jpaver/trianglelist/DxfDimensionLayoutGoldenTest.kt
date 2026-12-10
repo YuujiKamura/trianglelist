@@ -97,6 +97,7 @@ class DxfDimensionLayoutGoldenTest {
         val w = DxfFileWriter(tList).apply {
             dedlist_ = DeductionList()
             startTriNumber_ = 1
+            paperSpaceAutoLayout = false
         }
         w.titleTri_ = TitleParamStr()
         w.titleDed_ = TitleParamStr()

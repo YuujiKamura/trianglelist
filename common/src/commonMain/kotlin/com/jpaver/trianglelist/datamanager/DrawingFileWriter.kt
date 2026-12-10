@@ -700,17 +700,21 @@ open class DrawingFileWriter {
     var outerMarginCm: Float = DEFAULT_OUTER_MARGIN_CM
 
     open fun writeDrawingFrame(scale: Float = 1f, textsize: Float){
-
-        // 2026-08-13 発見のバグ修正 (writeTopTitle と同根): ここも常に scale=1 で resolve する。
-        // frameTextSize/creditTextSize を scale 依存にすると、scale 非依存の boxWidth 群
-        // (contentBoxWidth 等) との TextFit 比較基準がズレて縮小判定が scale ごとに変わってしまう
-        // (DXF は常に scale=1 なので影響なし、SFC の scale=printscale_ 直渡し経路でだけ発生)。
-        // scale は最終的な DrawPrim 生成時に *scale で一度だけ適用する。
-        val frameTextSize = TextSizePolicy.resolve(TextRole.BottomTitleFrame)
-        val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
-
         //外枠と上部のタイトル
         writeOuterFrame(scale)
+        writeTitleBlockOnly(scale)
+    }
+
+    /**
+     * 既存の 6 行タイトル枠本体（外枠を除く）を描画する。
+     * レイアウト・寸法比率・TextFit は一切変更せず、ペーパー空間で
+     * 外枠 (C-TTL-OUTR) とタイトル枠 (C-TTL-FRAM) の間に白マスク (C-TTL-MASK) を
+     * 挟めるように分離した共通実装。
+     */
+    protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true) {
+        // 2026-08-13 発見のバグ修正 (writeTopTitle と同根): ここも常に scale=1 で resolve する。
+        val frameTextSize = TextSizePolicy.resolve(TextRole.BottomTitleFrame)
+        val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
 
         // rx = 表題欄右辺 = 外枠右辺と共用 (outerMarginCm に追従)。by = 表題欄下辺 = 外枠下辺と共用。
         val rx = paperWcm - outerMarginCm
@@ -781,13 +785,12 @@ open class DrawingFileWriter {
             DrawPrim.Text(zumeninfo.tScale_,      com.example.trilib.PointXY(labelCenter, by + 1.5f, scale), w, fitted(zumeninfo.tScale_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
             DrawPrim.Text(zumeninfo.tNum_,        com.example.trilib.PointXY(numLabelCenter, by + 1.5f, scale), w, fitted(zumeninfo.tNum_, numLabelBoxWidth) * scale, 1, 2, 0.0, 1f),
             DrawPrim.Text(zumeninfo.tAname_,      com.example.trilib.PointXY(labelCenter, by + 0.5f, scale), w, fitted(zumeninfo.tAname_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            // tCredit (= url、 = BottomCredit region): 外枠左下角 anchor + alignV=3 (top、 anchor が
-            // text 上端)。 anchor y = outerMarginCm (= 外枠下辺ぴったり) = text 上端を外枠下辺と
-            // 一致させる、 = 文字は外枠下辺の真下に物理的に降りる。 web canvas で glyph 物理上端
-            // (= measureText.actualBoundingBoxAscent) 補正、 CAD 標準センタリングと同じ「グリフを観る」 path。
-            // alignH=0 (left) で文字左端 = 外枠左辺ぴったり。 outerMarginCm を変えれば url も追従。
-            DrawPrim.Text(zumeninfo.tCredit_,     com.example.trilib.PointXY(outerMarginCm, outerMarginCm, scale), w, creditTextSize.value * scale, 0, 3, 0.0, 1f),
         )
+        if (includeCredit) {
+            prims.add(
+                DrawPrim.Text(zumeninfo.tCredit_, com.example.trilib.PointXY(outerMarginCm, outerMarginCm, scale), w, creditTextSize.value * scale, 0, 3, 0.0, 1f)
+            )
+        }
         // 内容列 (工事名・図面名称・路線名・施工者名) は縮小を先に試し、縮小の下限 (TextFit の minSize)
         // でも収まらない特に長い文字列だけ改行にフォールバックする (2026-08-12 工事名、2026-12-09 全長文セルへ統一:
         // DxfBoundaryAuditor で路線名・業者名の右枠線突き抜けを検出したため共通化)。

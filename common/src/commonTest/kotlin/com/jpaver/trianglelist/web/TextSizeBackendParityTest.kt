@@ -95,8 +95,10 @@ class TextSizeBackendParityTest {
         // その scope 差で落ちてしまう ── 見たいのは「同じものが同じ大きさか」だけ。
         val dxf = WebDrawingExport.buildDxfText(csv)
         val web = WebFrame.renderFrame(csv)
+        val scaleDen = WebCsvReader.read(csv).getPrintScale(1f).toDouble() * 100.0
 
-        val dxfByText = dxfTexts(dxf, "C-TTL-FRAM")
+        // ペーパー空間枠化により、枠テキストは C-TTL-FRAM / C-TTL-OUTR に paper mm (1:1) で出力される。
+        val dxfByText = (dxfTexts(dxf, "C-TTL-FRAM") + dxfTexts(dxf, "C-TTL-OUTR"))
             .filter { it.first.isNotBlank() }
             .groupBy({ it.first }, { it.second })
         val webByText = webFrameTexts(web)
@@ -112,16 +114,13 @@ class TextSizeBackendParityTest {
                 "dxf=${dxfByText.keys} web=${webByText.keys}"
         )
 
-        // 比較は DXF 側の単位 (model mm) で行い、許容はその量子化幅そのものにする ──
-        // DxfEntity は group code 40 を formattedString(0) = 整数 model mm で書くので、
-        // web の連続値との差は最大 0.5 出る。それ以上ズレたら単位変換の増減であって丸めではない
-        // (今回の ÷10 なら 10 倍 = 数百 mm のズレになるので余裕で捕まる)。
-        val quantum = 0.5 + 1e-6
+        // DXF ペーパー空間 (paper mm, 小数2桁) と web (model m × 1000 / scaleDen = paper mm) を比較。
+        val quantum = 0.05 + 1e-6
         val mismatches = shared.mapNotNull { t ->
             val d = dxfByText.getValue(t).sorted()
-            val w = webByText.getValue(t).map { it * dxfPerWeb }.sorted()
+            val w = webByText.getValue(t).map { it * dxfPerWeb / scaleDen }.sorted()
             val same = d.size == w.size && d.indices.all { i -> kotlin.math.abs(d[i] - w[i]) <= quantum }
-            if (same) null else "  \"$t\": DXF(model mm)=$d web(×1000)=$w"
+            if (same) null else "  \"$t\": DXF(paper mm)=$d web(paper mm)=$w"
         }
         assertTrue(
             mismatches.isEmpty(),

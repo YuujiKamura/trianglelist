@@ -88,7 +88,7 @@ class AwtCadPanelImageGoldenTest {
         File(repoRoot(), "desktop/src/test/resources/golden-img/$name")
 
     private fun renderToImage(csv: String): BufferedImage {
-        val dxf = WebDrawingExport.buildDxfText(csv)
+        val dxf = WebDrawingExport.buildDxfText(csv, "", false, null, false, paperSpaceAutoLayout = false)
             .replace(datePattern, "#### 年 ## 月 ## 日")
         // writer は値が空欄の図枠セルで空 TEXT を出すが、AWT の TextLayout は空文字で
         // IllegalArgumentException を投げる。描画対象外 (見た目に出ない) なので除外する

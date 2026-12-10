@@ -231,17 +231,19 @@ class DxfFileWriterTest {
             w.writer = sb
             w.save()
             val text = sb.toString()
-            val den = w.printscale_ * 100f  // getPrintScale: 0.5→1/50, 2.0→1/200
+            val plan = w.lastLayoutPlan!!
+            val den = plan.scaleDen.toFloat()
+            val contentBand = plan.sheets.first().bands.first()
 
             // メイン (id=1) + 内容 (id=2) の 2 枚が必須。id=1 が無いと CADWe'll が
             // 尺度付きビューポートシートを構築しない (2026-06-12 実機検証)
             val vpCount = Regex("\\nVIEWPORT\\n").findAll(text).count()
-            assertTrue("VIEWPORT が 2 枚 (メイン+内容、1/${den.toInt()}) — 実際 $vpCount",
-                vpCount == 2)
+            assertTrue("VIEWPORT が 2 枚以上 (メイン+内容、1/${den.toInt()}) — 実際 $vpCount",
+                vpCount >= 2)
             assertTrue("メインビューポート id=1/status=1 がある (1/${den.toInt()})",
                 text.contains("\n 68\n1\n 69\n1\n"))
-            assertTrue("内容ビューポートのモデル表示高さ 45 = 297×分母 (1/${den.toInt()})",
-                text.contains("\n 45\n${297f * den}\n"))
+            assertTrue("内容ビューポートのモデル表示高さ 45 = paperHeight×分母 (1/${den.toInt()})",
+                text.contains("\n 45\n${contentBand.viewHeight.toFloat()}\n"))
             assertTrue("PLOTSETTINGS の印刷縮尺分母 143 = ${den} (1/${den.toInt()})",
                 text.contains("\n143\n$den\n"))
         }

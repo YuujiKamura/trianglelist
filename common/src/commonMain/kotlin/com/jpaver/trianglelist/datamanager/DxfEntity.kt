@@ -8,6 +8,11 @@ class DxfEntity(
     private var unitscale_: Float,
     private var activeLayer: String = "0"
 ) {
+    private var ownerHandle: String = "36"
+    private var isPaperSpace: Boolean = false
+    private var handleSink: MutableList<String>? = null
+
+    private fun paperSpacePrefix(): String = if (isPaperSpace) "67\n1\n" else ""
 
     fun writeTextHV(
         writer: Appendable,
@@ -32,54 +37,13 @@ class DxfEntity(
         }
 
         val handle = handleGen.new()
+        handleSink?.add(handle)
+        val heightStr = if (isPaperSpace) ts.formattedString(2) else ts.formattedString(0)
 
-        writer.append("""
-            0
-            TEXT
-            5
-            $handle
-            330
-            36
-            100
-            AcDbEntity
-            8
-            $activeLayer
-            62
-            $color
-            100
-            AcDbText
-            10
-            $x
-            20
-            $y
-            30
-            0.0
-            40
-            ${ts.formattedString(0)}
-            1
-            $text
-            41
-            1.00
-            7
-            DimStandard
-            72
-            $alignH
-            11
-            $x
-            21
-            $y
-            31
-            0.0
-            50
-            $angle
-            51
-            0.0
-            100
-            AcDbText
-            73
-            $alignV
-        """.trimIndent())
-        writer.append('\n')
+        val styleName = if (isPaperSpace) "Standard" else "DimStandard"
+        writer.append("0\nTEXT\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        if (isPaperSpace) writer.append("67\n1\n")
+        writer.append("8\n$activeLayer\n62\n$color\n100\nAcDbText\n10\n$x\n20\n$y\n30\n0.0\n40\n$heightStr\n1\n$text\n41\n1.00\n7\n$styleName\n72\n$alignH\n11\n$x\n21\n$y\n31\n0.0\n50\n$angle\n51\n0.0\n100\nAcDbText\n73\n$alignV\n")
     }
 
     fun writeLine(
@@ -94,38 +58,11 @@ class DxfEntity(
         val by = p2.y * unitscale_
 
         val handle = handleGen.new()
+        handleSink?.add(handle)
 
-        writer.append("""
-            0
-            LINE
-            5
-            $handle
-            330
-            36
-            100
-            AcDbEntity
-            8
-            $activeLayer
-            100
-            AcDbLine
-            370
-            -3
-            10
-            $ax
-            20
-            $ay
-            30
-            0.0
-            11
-            $bx
-            21
-            $by
-            31
-            0.0
-            62
-            $color
-        """.trimIndent())
-        writer.append('\n')
+        writer.append("0\nLINE\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        if (isPaperSpace) writer.append("67\n1\n")
+        writer.append("8\n$activeLayer\n100\nAcDbLine\n370\n-3\n10\n$ax\n20\n$ay\n30\n0.0\n11\n$bx\n21\n$by\n31\n0.0\n62\n$color\n")
     }
 
     fun writeCircle(
@@ -139,34 +76,11 @@ class DxfEntity(
         val s = size * unitscale_
 
         val handle = handleGen.new()
+        handleSink?.add(handle)
 
-        writer.append("""
-            0
-            CIRCLE
-            5
-            $handle
-            330
-            36
-            100
-            AcDbEntity
-            8
-            $activeLayer
-            62
-            $color
-            370
-            13
-            100
-            AcDbCircle
-            10
-            $x
-            20
-            $y
-            30
-            0.0
-            40
-            $s 
-        """.trimIndent())
-        writer.append('\n')
+        writer.append("0\nCIRCLE\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        if (isPaperSpace) writer.append("67\n1\n")
+        writer.append("8\n$activeLayer\n62\n$color\n370\n13\n100\nAcDbCircle\n10\n$x\n20\n$y\n30\n0.0\n40\n$s\n")
     }
 
     fun writeTextAndLine(
@@ -300,6 +214,26 @@ class DxfEntity(
         }
     }
 
+    /**
+     * ペーパー空間の矩形ベタ塗り HATCH (タイトル枠背面マスク C-TTL-MASK 等)。
+     * R2000 (AC1015) で true_color(420) に頼らず純白を出すため ACI 255 を使用する。
+     */
+    fun writePaperSolidRectHatch(
+        writer: Appendable,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+        color: Int = 255
+    ): String {
+        val handle = handleGen.new()
+        handleSink?.add(handle)
+        writer.append("0\nHATCH\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        if (isPaperSpace) writer.append("67\n1\n")
+        writer.append("8\n$activeLayer\n62\n$color\n100\nAcDbHatch\n10\n0.0\n20\n0.0\n30\n0.0\n210\n0.0\n220\n0.0\n230\n1.0\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n10\n$x1\n20\n$y1\n10\n$x2\n20\n$y1\n10\n$x2\n20\n$y2\n10\n$x1\n20\n$y2\n97\n0\n75\n0\n76\n1\n98\n0\n")
+        return handle
+    }
+
     // Setter methods for updating values
     fun setUnitScale(unitscale: Float) {
         this.unitscale_ = unitscale
@@ -307,5 +241,11 @@ class DxfEntity(
 
     fun setActiveLayer(layer: String) {
         this.activeLayer = layer
+    }
+
+    fun setPaperSpaceContext(owner: String, paperSpace: Boolean, sink: MutableList<String>? = null) {
+        this.ownerHandle = owner
+        this.isPaperSpace = paperSpace
+        this.handleSink = sink
     }
 }
