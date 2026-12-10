@@ -60,7 +60,11 @@ class WebDrawingExportGoldenTest {
         error("golden fixture not found: $name (searched up from ${System.getProperty("user.dir")})")
     }
 
-    private fun normalize(s: String): String = s.replace(datePattern, "#DATE#")
+    private val sfcDateWidthPattern = Regex("""('#DATE#','[^']+','[^']+','[^']+'),'[0-9.]+'""")
+
+    private fun normalize(s: String): String =
+        s.replace(datePattern, "#DATE#")
+            .replace(sfcDateWidthPattern, "$1,'#DATE_WIDTH#'")
 
     private fun isSemanticallyEqualLine(expected: String, actual: String, tokenize: (String) -> List<String>): Boolean {
         if (expected == actual) return true

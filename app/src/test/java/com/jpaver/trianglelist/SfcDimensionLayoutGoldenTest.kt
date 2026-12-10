@@ -136,7 +136,11 @@ class SfcDimensionLayoutGoldenTest {
         return File(projectDir, "src/test/resources/golden").apply { mkdirs() }
     }
 
-    private fun normalize(s: String): String = s.replace(datePattern, "#DATE#")
+    private val sfcDateWidthPattern = Regex("""('#DATE#','[^']+','[^']+','[^']+'),'[0-9.]+'""")
+
+    private fun normalize(s: String): String =
+        s.replace(datePattern, "#DATE#")
+            .replace(sfcDateWidthPattern, "$1,'#DATE_WIDTH#'")
 
     private val numericTolerance = 1e-3 + 1e-9
 
