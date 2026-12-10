@@ -28,11 +28,19 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Cache Robolectric artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run common module tests (desktopTest)
-        run: ./gradlew :common:desktopTest --no-daemon --build-cache
+        run: ./gradlew :common:desktopTest --build-cache
         continue-on-error: true
 
       # 2026-08-13 監査 (insight rowid 145) で確認済みの既存 7 件の失敗は、今回の変更とは
@@ -85,7 +93,7 @@ jobs:
           PY
 
       - name: Run app module unit tests
-        run: ./gradlew :app:testDevDebugUnitTest --no-daemon --build-cache
+        run: ./gradlew :app:testDevDebugUnitTest --build-cache
 
       - name: Upload test reports on failure
         if: failure()
