@@ -48,6 +48,15 @@ class PaperLayoutPlannerTest {
         assertTrue(abs(twist - (-15.0)) < 1.0, "expected twist near -15 deg, got $twist")
         // 上段の paperCenterY > 下段の paperCenterY
         assertTrue(plan.sheets[0].bands[0].paperCenterY > plan.sheets[0].bands[1].paperCenterY)
+        // どちらの帯も表題欄 (x=[315..405], y=[15..75]) に侵入しないこと
+        for (band in plan.sheets[0].bands) {
+            val right = band.paperCenterX + band.paperWidth / 2.0
+            val bottom = band.paperCenterY - band.paperHeight / 2.0
+            assertTrue(
+                bottom >= 75.0 - 1e-6 || right <= 315.0 + 1e-6,
+                "帯が表題欄に被っている: right=$right bottom=$bottom"
+            )
+        }
     }
 
     @Test
