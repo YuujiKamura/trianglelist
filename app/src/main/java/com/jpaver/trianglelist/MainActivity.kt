@@ -2848,6 +2848,12 @@ class MainActivity : AppCompatActivity(),
         val trilist = TriangleList(tri)
         trianglelist = trilist
         myDeductionList.clear()
+        currentDoc = CsvCodec.CsvDoc(
+            preLines = emptyList(),
+            listAngle = 0f,
+            postLines = emptyList(),
+            textSize = myview.textSize,
+        )
 
         // メニューバーのタイトル
         koujiname = ""

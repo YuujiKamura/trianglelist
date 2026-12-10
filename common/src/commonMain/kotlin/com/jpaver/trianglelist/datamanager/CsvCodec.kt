@@ -193,10 +193,10 @@ object CsvCodec {
             val parent = c.getOrNull(4)?.toIntOrNull() ?: -1
             val conn = c.getOrNull(5)?.toIntOrNull() ?: -1
 
-            if (conn < 1) {
+            if (conn < 1 || parent < 1) {
                 trilist.add(Triangle(lengthA, lengthB, lengthC, PointXY(0f, 0f), 180f), true)
             } else {
-                if (parent < 1 || parent > trilist.size()) continue
+                if (parent > trilist.size()) continue
                 val ptri = trilist.getBy(parent)
                 // 完全形式 (列17-19 = cp.side/type/lcr) があれば優先 (CsvLoader.readCParamSafe と同形)
                 val cpSide = c.getOrNull(17)?.toIntOrNull()
@@ -210,7 +210,7 @@ object CsvCodec {
                 trilist.add(Triangle(ptri, cp, lengthB, lengthC), true)
             }
             val tri = trilist.getBy(trilist.size())
-            tri.connectionSide = conn
+            tri.connectionSide = if (parent < 1 && conn >= 1) 0 else conn
             built.add(row to tri)
         }
 
@@ -321,7 +321,7 @@ object CsvCodec {
                     // 独立 Triangle のままだと親 Rectangle と無関係に配置される、 setOnRectangle で
                     // 親辺に乗せる必要があるため。
                     val parentIsRectInMixed = parent > 0 && mixedByNumber(parent) is Rectangle
-                    val isTrilistTri = (conn < 1 || parent in 1..triIdx) && !parentIsRectInMixed
+                    val isTrilistTri = (conn < 1 || parent < 1 || parent in 1..triIdx) && !parentIsRectInMixed
                     val reused = if (isTrilistTri) pullTriangle() else null
                     if (reused != null) {
                         append(reused)
@@ -603,12 +603,12 @@ object CsvCodec {
                 newFigureRows.add(row)
                 continue
             }
-            // build():177-223 と同じ判定。conn<1 (独立) は常に trilist 入り、それ以外は
+            // build():177-223 と同じ判定。conn<1 または parent<1 (独立) は常に trilist 入り、それ以外は
             // parent がその時点までに組み込まれた三角形数の範囲内でなければ trilist 管轄外
             // (= Rectangle 子三角形、buildMixed 専用行) として素通しする。
             val parent = c.getOrNull(4)?.toIntOrNull() ?: -1
             val conn = c.getOrNull(5)?.toIntOrNull() ?: -1
-            val belongsToTrilist = conn < 1 || parent in 1..builtSoFar
+            val belongsToTrilist = conn < 1 || parent < 1 || parent in 1..builtSoFar
             if (!belongsToTrilist) {
                 newFigureRows.add(row)
                 continue

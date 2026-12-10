@@ -205,12 +205,14 @@ fun Triangle.setBasePoint(pbc: Int, pct: Int, lcr: Int): PointXY =
 fun Triangle.reset(prm: InputParameter) {
     length[0] = prm.a
     lengthNotSized[0] = prm.a
-    setCParamFromParentBC(prm.pl)
-    connectionSide = prm.pl
     parentnumber = prm.pn
     if (nodeA == null || parentnumber < 1) {
+        setCParamFromParentBC(0)
+        connectionSide = 0
         resetLength(prm.a, prm.b, prm.c)
     } else {
+        setCParamFromParentBC(prm.pl)
+        connectionSide = prm.pl
         setOn(nodeA, cParam_, prm.b, prm.c)
     }
     name = prm.name
