@@ -26,7 +26,7 @@ interface LabelMetrics {
      *
      * heightMm はキャップハイト (DXF group code 40)。em = heightMm × EM_PER_CAP で
      * 幅 = Σ(全角 1.0 / 半角 0.5) × em、高さ = 数字インク実高 (heightMm × DIGIT_INK_PER_CAP)。
-     * 半角判定は char.code <= 0xFF (自前 writer の出力対象では十分な粗さ)。
+     * 半角判定は印刷可能 ASCII (0x20..0x7E) + 半角カナ (0xFF61..0xFF9F)。
      */
     object Approximate : LabelMetrics {
         /**
@@ -50,7 +50,7 @@ interface LabelMetrics {
         const val DIGIT_INK_PER_CAP: Double = 1.0146
 
         override fun inkBoxLocal(text: String, heightMm: Double, alignH: Int, alignV: Int): InkBox {
-            val units = text.sumOf { ch -> if (ch.code <= 0xFF) 0.5 else 1.0 }
+            val units = text.sumOf { ch -> if (isHalfWidth(ch)) 0.5 else 1.0 }
             val widthMm = units * heightMm * EM_PER_CAP
             val inkHeightMm = heightMm * DIGIT_INK_PER_CAP
             val leftMm = when (alignH) {
@@ -64,6 +64,11 @@ interface LabelMetrics {
                 else -> 0.0             // ベースライン (0)・下 (1): アンカーは下端
             }
             return InkBox(leftMm, leftMm + widthMm, bottomMm, bottomMm + inkHeightMm)
+        }
+
+        private fun isHalfWidth(ch: Char): Boolean {
+            val code = ch.code
+            return code in 0x20..0x7E || code in 0xFF61..0xFF9F
         }
     }
 }

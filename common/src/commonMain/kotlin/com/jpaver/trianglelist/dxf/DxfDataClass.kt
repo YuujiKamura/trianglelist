@@ -80,7 +80,8 @@ data class DxfText(
     val color: Int = 7,
     val alignH: Int = 0, // 水平アライメント（0=左、1=中央、2=右）
     val alignV: Int = 0, // 垂直アライメント（0=ベースライン、1=下、2=中央、3=上）
-    val layer: String = "0"
+    val layer: String = "0",
+    val widthFactor: Double = 1.0 // 長体率（DXF group code 41、既定=1.0）
 )
 
 /**

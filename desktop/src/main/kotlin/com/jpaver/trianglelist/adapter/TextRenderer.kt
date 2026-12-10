@@ -152,14 +152,26 @@ class TextRenderer {
             text.alignV
         )
         
-        // 回転を適用
-        if (text.rotation != 0.0) {
+        // 回転・長体率をアンカー基準で適用（水平スケール→回転の順でテキストの基準軸に沿って伸縮）
+        val widthFactor = if (text.widthFactor > 0.0) text.widthFactor.toFloat() else 1f
+        val needsTransform = text.rotation != 0.0 || widthFactor != 1f
+        if (needsTransform) {
+            val pivot = androidx.compose.ui.geometry.Offset(text.x.toFloat(), text.y.toFloat())
             drawScope.drawContext.canvas.save()
-            // データYは既に反転済みなのでそのまま回転ピボットに使用
-            drawScope.drawContext.transform.rotate(
-                degrees = -text.rotation.toFloat(),
-                pivot = androidx.compose.ui.geometry.Offset(text.x.toFloat(), text.y.toFloat())
-            )
+            if (text.rotation != 0.0) {
+                // データYは既に反転済みなのでそのまま回転ピボットに使用
+                drawScope.drawContext.transform.rotate(
+                    degrees = -text.rotation.toFloat(),
+                    pivot = pivot
+                )
+            }
+            if (widthFactor != 1f) {
+                drawScope.drawContext.transform.scale(
+                    scaleX = widthFactor,
+                    scaleY = 1f,
+                    pivot = pivot
+                )
+            }
         }
         
         // テキストを描画
@@ -173,8 +185,8 @@ class TextRenderer {
             drawDebugBoxes(drawScope, text, adjustedPosition, textWidth, textHeight, textMeasurer)
         }
         
-        // 回転を復元
-        if (text.rotation != 0.0) {
+        // 変換を復元
+        if (needsTransform) {
             drawScope.drawContext.canvas.restore()
         }
     }
@@ -201,7 +213,8 @@ class TextRenderer {
         )
 
         val textLayoutResult = textMeasurer.measure(text.text, textStyle)
-        val textWidth = textLayoutResult.size.width.toFloat()
+        val widthFactor = if (text.widthFactor > 0.0) text.widthFactor.toFloat() else 1f
+        val textWidth = textLayoutResult.size.width.toFloat() * widthFactor
         val textHeight = textLayoutResult.size.height.toFloat() // 実際の描画高さを使用
 
         // アライメントに基づいた実際の描画位置を計算（drawTextと同じロジック）
@@ -216,11 +229,40 @@ class TextRenderer {
             text.alignV
         )
         
-        val minX = adjustedPosition.x
-        val maxX = adjustedPosition.x + textWidth
-        val minY = adjustedPosition.y
-        val maxY = adjustedPosition.y + textHeight
-        
+        val left = adjustedPosition.x
+        val right = adjustedPosition.x + textWidth
+        val top = adjustedPosition.y
+        val bottom = adjustedPosition.y + textHeight
+
+        if (text.rotation == 0.0) {
+            return listOf(left, right, top, bottom)
+        }
+
+        // drawText と同じくアンカー回りに -text.rotation 回転した4隅の外接 AABB を返す
+        val anchorX = text.x.toFloat()
+        val anchorY = text.y.toFloat()
+        val rad = Math.toRadians(-text.rotation)
+        val cos = kotlin.math.cos(rad)
+        val sin = kotlin.math.sin(rad)
+
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+
+        val cornersX = floatArrayOf(left, right, right, left)
+        val cornersY = floatArrayOf(top, top, bottom, bottom)
+        for (i in 0 until 4) {
+            val dx = (cornersX[i] - anchorX).toDouble()
+            val dy = (cornersY[i] - anchorY).toDouble()
+            val rx = (anchorX + dx * cos - dy * sin).toFloat()
+            val ry = (anchorY + dx * sin + dy * cos).toFloat()
+            if (rx < minX) minX = rx
+            if (rx > maxX) maxX = rx
+            if (ry < minY) minY = ry
+            if (ry > maxY) maxY = ry
+        }
+
         return listOf(minX, maxX, minY, maxY)
     }
     

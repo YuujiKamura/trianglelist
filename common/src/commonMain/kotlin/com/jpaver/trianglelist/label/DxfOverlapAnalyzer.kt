@@ -148,12 +148,15 @@ object DxfOverlapAnalyzer {
     private fun toLabelBox(text: DxfText, textWidthFactor: Float, metrics: LabelMetrics): LabelBox {
         val heightMm = text.height
         val ink = metrics.inkBoxLocal(text.text, heightMm, text.alignH, text.alignV)
-        val widthMm = (ink.rightMm - ink.leftMm) * textWidthFactor
+        val effectiveFactor = (if (text.widthFactor > 0.0) text.widthFactor else 1.0) * textWidthFactor.toDouble()
+        val scaledLeftMm = ink.leftMm * effectiveFactor
+        val scaledRightMm = ink.rightMm * effectiveFactor
+        val widthMm = scaledRightMm - scaledLeftMm
         val boxHeightMm = ink.topMm - ink.bottomMm
         val anchor = PointXY(text.x, text.y)
         val rotationDeg = text.rotation
         val center = PointXY(
-            anchor.x + (ink.leftMm + ink.rightMm) / 2.0,
+            anchor.x + (scaledLeftMm + scaledRightMm) / 2.0,
             anchor.y + (ink.bottomMm + ink.topMm) / 2.0,
         ).rotate(anchor, rotationDeg)
         return LabelBox(center, widthMm = widthMm, heightMm = boxHeightMm, rotationDeg = rotationDeg)

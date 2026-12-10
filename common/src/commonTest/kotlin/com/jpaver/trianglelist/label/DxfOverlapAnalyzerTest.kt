@@ -282,4 +282,50 @@ class DxfOverlapAnalyzerTest {
         assertEquals(0.0, box.center.x, 1e-3, "中央寄せはアンカーが中心")
         assertEquals(0.0, box.center.y, 1e-3)
     }
+
+    @Test
+    fun `textWidthFactor と DxfText_widthFactor 適用時も左揃え右揃えのアンカーがズレない`() {
+        // "AB" height=1 → 基準幅 = 2 * 0.5 * 1.0 * 1.299 = 1.299
+        val baseWidth = 2.0 * 0.5 * LabelMetrics.Approximate.EM_PER_CAP
+
+        val leftResult = DxfParseResult(
+            texts = listOf(DxfText(x = 10.0, y = 0.0, text = "AB", height = 1.0, alignH = 0, widthFactor = 2.0)),
+        )
+        val leftBox = DxfOverlapAnalyzer.textBoxes(leftResult).single().second
+        assertEquals(baseWidth * 2.0, leftBox.widthMm, 1e-6)
+        // 左端が x=10.0 のままなので中心は 10.0 + width/2
+        assertEquals(10.0 + baseWidth, leftBox.center.x, 1e-6, "左揃えは左端アンカーを維持するはず")
+
+        val rightResult = DxfParseResult(
+            texts = listOf(DxfText(x = 10.0, y = 0.0, text = "AB", height = 1.0, alignH = 2)),
+        )
+        val rightBox = DxfOverlapAnalyzer.textBoxes(rightResult, textWidthFactor = 0.5f).single().second
+        assertEquals(baseWidth * 0.5, rightBox.widthMm, 1e-6)
+        // 右端が x=10.0 のままなので中心は 10.0 - width/2
+        assertEquals(10.0 - baseWidth * 0.25, rightBox.center.x, 1e-6, "右揃えは右端アンカーを維持するはず")
+
+        val combinedResult = DxfParseResult(
+            texts = listOf(DxfText(x = 10.0, y = 0.0, text = "AB", height = 1.0, alignH = 1, widthFactor = 0.8)),
+        )
+        val combinedBox = DxfOverlapAnalyzer.textBoxes(combinedResult, textWidthFactor = 1.5f).single().second
+        assertEquals(baseWidth * 1.2, combinedBox.widthMm, 1e-6, "widthFactor * textWidthFactor が乗算されるはず")
+        assertEquals(10.0, combinedBox.center.x, 1e-6, "中央揃えはアンカー中心を維持するはず")
+    }
+
+    @Test
+    fun `Approximate の半角全角判定は ASCII と半角カナを半角とし非ASCII記号を全角とする`() {
+        val ascii = LabelMetrics.Approximate.inkBoxLocal("AB", 1.0, 0, 0)
+        val halfKana = LabelMetrics.Approximate.inkBoxLocal("ｱｲ", 1.0, 0, 0)
+        val latin1Symbols = LabelMetrics.Approximate.inkBoxLocal("±×", 1.0, 0, 0)
+        val fullKana = LabelMetrics.Approximate.inkBoxLocal("アイ", 1.0, 0, 0)
+
+        val asciiW = ascii.rightMm - ascii.leftMm
+        val halfKanaW = halfKana.rightMm - halfKana.leftMm
+        val latin1W = latin1Symbols.rightMm - latin1Symbols.leftMm
+        val fullKanaW = fullKana.rightMm - fullKana.leftMm
+
+        assertEquals(asciiW, halfKanaW, 1e-6, "半角カナは ASCII と同じ半角幅のはず")
+        assertEquals(fullKanaW, latin1W, 1e-6, "±× 等の非 ASCII 記号は全角幅のはず")
+        assertEquals(asciiW * 2.0, fullKanaW, 1e-6, "全角は半角の2倍の幅のはず")
+    }
 }

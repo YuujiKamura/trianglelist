@@ -1,5 +1,8 @@
 package com.jpaver.trianglelist.dxf
 
+import com.jpaver.trianglelist.datamanager.sjisByteLength
+import kotlin.math.abs
+
 /**
  * SFC (ISO-10303-21) ファイル解析クラス
  * SfcWriter の出力に対応した読み込み機能を提供し、DxfParseResult に変換する
@@ -61,14 +64,17 @@ class SfcParser {
                         val x = args[4].toDoubleOrNull() ?: 0.0
                         val y = args[5].toDoubleOrNull() ?: 0.0
                         val height = args[6].toDoubleOrNull() ?: 1.0
+                        val width = args[7].toDoubleOrNull()
                         val rotation = args[9].toDoubleOrNull() ?: 0.0
                         val alignTenkey = args[11].toIntOrNull() ?: 2
                         
                         val (alignH, alignV) = tenkeyToAlign(alignTenkey)
+                        val widthFactor = computeWidthFactor(text, height, width)
 
                         texts.add(DxfText(
                             x = x, y = y, text = text, height = height, rotation = rotation,
-                            color = sfcColorToAci(sfcColor), alignH = alignH, alignV = alignV, layer = layer
+                            color = sfcColorToAci(sfcColor), alignH = alignH, alignV = alignV, layer = layer,
+                            widthFactor = widthFactor
                         ))
 
                         extractDrawingScale(text)?.let {
@@ -173,6 +179,19 @@ class SfcParser {
             9 -> Pair(2, 3) // 右上
             else -> Pair(0, 0)
         }
+    }
+
+    /**
+     * SFC text_string_feature の width (args[7]) から実効幅係数 (widthFactor) を算出する。
+     * SfcWriter の出力式 `width = sjisByteLength(text) * height * 0.5` を基準とし、
+     * 1.0 からの微小誤差は 1.0 に丸めて既存 SFC との互換性を保つ。
+     */
+    private fun computeWidthFactor(text: String, height: Double, width: Double?): Double {
+        if (width == null || width <= 0.0 || height <= 0.0) return 1.0
+        val nominalWidth = sjisByteLength(text) * height * 0.5
+        if (nominalWidth <= 0.0) return 1.0
+        val raw = width / nominalWidth
+        return if (abs(raw - 1.0) < 1e-4) 1.0 else raw
     }
 
     private fun extractDrawingScale(text: String): Float? {

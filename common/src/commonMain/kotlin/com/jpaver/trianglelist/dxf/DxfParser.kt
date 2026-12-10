@@ -233,6 +233,7 @@ class DxfParser {
         var y2: Double? = null
         var text: String? = null
         var height: Double = 1.0
+        var widthFactor: Double = 1.0
         var rotation: Double = 0.0
         var color = 7 // デフォルト色（白/黒）
         var layer = "0" // レイヤー
@@ -254,6 +255,7 @@ class DxfParser {
                 21 -> y2 = value.toDoubleOrNull()
                 1 -> text = value
                 40 -> height = value.toDoubleOrNull() ?: 1.0
+                41 -> widthFactor = value.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
                 50 -> rotation = value.toDoubleOrNull() ?: 0.0
                 62 -> color = value.toIntOrNull() ?: 7
                 72 -> alignH = value.toIntOrNull() ?: 0
@@ -267,7 +269,7 @@ class DxfParser {
         val finalY = if (useSecondPoint) y2 else y
         
         return if (finalX != null && finalY != null && text != null) {
-            DxfText(finalX, finalY, text, height, rotation, color, alignH, alignV, layer)
+            DxfText(finalX, finalY, text, height, rotation, color, alignH, alignV, layer, widthFactor)
         } else null
     }
     
