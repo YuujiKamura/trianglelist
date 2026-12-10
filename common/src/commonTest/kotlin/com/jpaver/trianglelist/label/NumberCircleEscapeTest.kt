@@ -122,4 +122,43 @@ class NumberCircleEscapeTest {
             }
         }
     }
+
+    @Test
+    fun flagOutCircleClearsAllTriangleEdgesOnThinSpike() {
+        // 鋭角に細長い三角形でも、旗揚げ番号円の円盤全体が自他の辺から離れて配置されること
+        val csv = listOf(
+            "1, 1.2, 1.5, 1.0, 0, 1, , 0, 0, FALSE, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, FALSE, FALSE, 0, 0, 0, 0, 0, FALSE",
+            "2, 1.5, 2.0, 1.7, 1, 1, , 0, 0, FALSE, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, FALSE, FALSE, 0, 0, 0, 0, 0, FALSE",
+            "3, 1.7, 4.5, 4.2, 2, 2, , 0, 0, FALSE, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, FALSE, FALSE, 0, 0, 0, 0, 0, FALSE",
+        ).joinToString(NL)
+        val list = buildList(csv)
+        val ts = 0.50f
+        val moves = NumberCircleEscape.solve(list, textSize = ts)
+        NumberCircleEscape.apply(list, moves)
+
+        val judge = ts * (1f + NumberCircleEscape.DEFAULT_CLEARANCE)
+        val radius = NumberCircleEscape.circleRadius(judge)
+        val tris = mutableListOf<com.jpaver.trianglelist.editmodel.Triangle>()
+        list.forEachItem { if (it is com.jpaver.trianglelist.editmodel.Triangle) tris.add(it) }
+
+        for (tri in tris) {
+            val p = tri.pointNumberAnchor()
+            if (!tri.containsPoint(p)) {
+                for (other in tris) {
+                    assertTrue(!other.containsPoint(p), "旗揚げ円 #${tri.mynumber} が図形 #${other.mynumber} 内部にある")
+                    for (e in other.edges()) {
+                        val abx = e.right.x - e.left.x
+                        val aby = e.right.y - e.left.y
+                        val lenSq = abx * abx + aby * aby
+                        val t = if (lenSq < 1e-12) 0.0 else (((p.x - e.left.x) * abx + (p.y - e.left.y) * aby) / lenSq).coerceIn(0.0, 1.0)
+                        val dist = kotlin.math.hypot(p.x - (e.left.x + t * abx), p.y - (e.left.y + t * aby))
+                        assertTrue(
+                            dist >= radius * 1.05,
+                            "旗揚げ円 #${tri.mynumber} が辺に接触している: dist=$dist < ${radius * 1.05}"
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

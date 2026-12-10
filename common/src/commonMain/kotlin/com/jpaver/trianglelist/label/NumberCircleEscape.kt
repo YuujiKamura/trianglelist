@@ -95,6 +95,26 @@ object NumberCircleEscape {
         fun anyOtherShapeContains(self: CycleShape, at: PointXY): Boolean =
             allShapes.any { it !== self && it.containsPoint(at) }
 
+        fun hitsAnyShapeDisk(at: PointXY, clearanceRadius: Double): Boolean {
+            val r2 = clearanceRadius * clearanceRadius
+            return allShapes.any { s ->
+                s.containsPoint(at) || s.edges().any { e -> distSqPointToSegment(at, e.left, e.right) < r2 }
+            }
+        }
+
+        fun countLeaderTextHits(from: PointXY, to: PointXY): Int {
+            var count = 0
+            for ((_, box) in boxes) {
+                val limit = box.boundingRadiusMm + LabelBox.EPS
+                if (distSqPointToSegment(box.center, from, to) <= limit * limit &&
+                    box.intersectsSegment(from, to)
+                ) {
+                    count++
+                }
+            }
+            return count
+        }
+
         val moves = mutableMapOf<Int, Move>()
         val radial16 = (0 until 16).map { k ->
             val a = k * (2.0 * PI / 16.0)
@@ -153,6 +173,17 @@ object NumberCircleEscape {
                 val freeNormals = freeEdgeOutwardNormals(shape, allShapes)
                 val candidateDirs = buildList {
                     addAll(freeNormals)
+                    // 自由辺の法線から頂点方向へ振った候補 (±25°, ±40°) と各頂点方向を追加
+                    // (辺中点にある寸法値を引出線が貫通しないように逃がす)
+                    for (n in freeNormals) {
+                        for (deg in listOf(25.0, -25.0, 40.0, -40.0)) {
+                            add(rotateUnit(n, deg))
+                        }
+                    }
+                    for (v in shape.vertices()) {
+                        val vd = (v - origin).normalize()
+                        if (vd.x != 0.0 || vd.y != 0.0) add(vd)
+                    }
                     if (freeNormals.size >= 2) {
                         val bx = freeNormals.sumOf { it.x }
                         val by = freeNormals.sumOf { it.y }
@@ -162,38 +193,50 @@ object NumberCircleEscape {
                     addAll(radial16)
                 }
 
-                var bestCandidate: PointXY? = null
-                var bestScore = Double.POSITIVE_INFINITY
+                fun searchFlagOut(requireDiskClearance: Boolean): PointXY? {
+                    var bestCandidate: PointXY? = null
+                    var bestScore = Double.POSITIVE_INFINITY
+                    val shapeClearance = radius * 1.15
 
-                for (step in OUTSIDE_STEPS) {
-                    val distance = radius * step
-                    for (dir in candidateDirs) {
-                        val candidate = PointXY(origin.x + dir.x * distance, origin.y + dir.y * distance)
-                        if (shape.containsPoint(candidate)) continue
-                        if (anyOtherShapeContains(shape, candidate)) continue
-                        if (hitsAnyBox(candidate)) continue
-                        if (hitsOtherCircle(num, candidate, minCircleDist)) continue
-                        if (placedLeaders.any { it.num != num && segmentsCross(origin, candidate, it.from, it.to) }) {
-                            continue
-                        }
+                    for (step in OUTSIDE_STEPS) {
+                        val distance = radius * step
+                        for (dir in candidateDirs) {
+                            val candidate = PointXY(origin.x + dir.x * distance, origin.y + dir.y * distance)
+                            if (requireDiskClearance) {
+                                if (hitsAnyShapeDisk(candidate, shapeClearance)) continue
+                            } else {
+                                if (shape.containsPoint(candidate)) continue
+                                if (anyOtherShapeContains(shape, candidate)) continue
+                            }
+                            if (hitsAnyBox(candidate)) continue
+                            if (hitsOtherCircle(num, candidate, minCircleDist)) continue
+                            if (placedLeaders.any { it.num != num && segmentsCross(origin, candidate, it.from, it.to) }) {
+                                continue
+                            }
 
-                        // スコア: 引出線が短く、他図形を横切らず、自由辺の外向き法線に近いほど優れる
-                        val crossedShapes = countCrossedShapes(shape, origin, candidate, allShapes)
-                        val alignPenalty = if (freeNormals.isNotEmpty()) {
-                            val maxDot = freeNormals.maxOf { it.x * dir.x + it.y * dir.y }
-                            (1.0 - maxDot) * 0.6
-                        } else {
-                            0.0
+                            // スコア: 引出線が短く、他図形を横切らず、寸法文字を貫通せず、自由辺寄りほど優れる
+                            val crossedShapes = countCrossedShapes(shape, origin, candidate, allShapes)
+                            val leaderTextHits = countLeaderTextHits(origin, candidate)
+                            val alignPenalty = if (freeNormals.isNotEmpty()) {
+                                val maxDot = freeNormals.maxOf { it.x * dir.x + it.y * dir.y }
+                                (1.0 - maxDot) * 0.4
+                            } else {
+                                0.0
+                            }
+                            val score = step + crossedShapes * 3.0 + leaderTextHits * 3.5 + alignPenalty
+                            if (score < bestScore - 1e-9) {
+                                bestScore = score
+                                bestCandidate = candidate
+                            }
                         }
-                        val score = step + crossedShapes * 3.0 + alignPenalty
-                        if (score < bestScore - 1e-9) {
-                            bestScore = score
-                            bestCandidate = candidate
-                        }
+                        // 自由辺から他図形も寸法文字も跨がずに置ける近い解が見つかったら早期終了
+                        if (bestCandidate != null && bestScore < step + 1.0) break
                     }
-                    // 自由辺から他図形を一切跨がずに置ける近い解が見つかったら早期終了
-                    if (bestCandidate != null && bestScore < step + 1.0) break
+                    return bestCandidate
                 }
+
+                val bestCandidate = searchFlagOut(requireDiskClearance = true)
+                    ?: searchFlagOut(requireDiskClearance = false)
 
                 if (bestCandidate != null) {
                     chosen = Move(num, anchor, bestCandidate, isFlagOut = true)
@@ -306,6 +349,30 @@ object NumberCircleEscape {
             }
         }
         return count
+    }
+
+    private fun rotateUnit(v: PointXY, deg: Double): PointXY {
+        val rad = deg * PI / 180.0
+        val c = cos(rad)
+        val s = sin(rad)
+        return PointXY(v.x * c - v.y * s, v.x * s + v.y * c)
+    }
+
+    private fun distSqPointToSegment(p: PointXY, a: PointXY, b: PointXY): Double {
+        val abx = b.x - a.x
+        val aby = b.y - a.y
+        val lenSq = abx * abx + aby * aby
+        if (lenSq < 1e-12) {
+            val dx = p.x - a.x
+            val dy = p.y - a.y
+            return dx * dx + dy * dy
+        }
+        val t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).coerceIn(0.0, 1.0)
+        val cx = a.x + t * abx
+        val cy = a.y + t * aby
+        val dx = p.x - cx
+        val dy = p.y - cy
+        return dx * dx + dy * dy
     }
 
     private fun segmentsCross(a1: PointXY, a2: PointXY, b1: PointXY, b2: PointXY): Boolean {
