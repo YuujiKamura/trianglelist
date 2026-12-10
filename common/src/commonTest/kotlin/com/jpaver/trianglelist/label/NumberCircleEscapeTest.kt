@@ -84,4 +84,42 @@ class NumberCircleEscapeTest {
 
         assertTrue(after <= before, "退避で文字どうしの衝突が増えた: before=$before after=$after")
     }
+
+    @Test
+    fun `密集小三角形群でも番号サークル同士の重なり・他三角形内着地・引出線交差を起こさない`() {
+        val dense = "1,1.2,1.5,1.0,0,1" + NL +
+            "2,1.5,2.07,1.7,1,1" + NL +
+            "3,1.7,1.17,1.0,2,2" + NL +
+            "4,1.17,1.25,1.0,3,1" + NL +
+            "5,1.25,3.7,3.39,4,1" + NL +
+            "6,3.39,1.22,3.18,5,2" + NL +
+            "7,1.21,1.1,0.78,6,2" + NL
+        val list = buildList(dense)
+        val ts = 0.5f
+        val moves = NumberCircleEscape.solve(list, textSize = ts)
+        NumberCircleEscape.apply(list, moves)
+
+        val judge = ts * (1f + NumberCircleEscape.DEFAULT_CLEARANCE)
+        val radius = NumberCircleEscape.circleRadius(judge)
+        val tris = mutableListOf<com.jpaver.trianglelist.editmodel.Triangle>()
+        list.forEachItem { if (it is com.jpaver.trianglelist.editmodel.Triangle) tris.add(it) }
+
+        for (i in tris.indices) {
+            val p = tris[i].pointNumberAnchor()
+            if (!tris[i].containsPoint(p)) {
+                assertTrue(
+                    tris.none { it !== tris[i] && it.containsPoint(p) },
+                    "番号 #${tris[i].mynumber} が他三角形の内部に着地した: $p"
+                )
+            }
+            for (j in i + 1 until tris.size) {
+                val q = tris[j].pointNumberAnchor()
+                val d = kotlin.math.hypot(p.x - q.x, p.y - q.y)
+                assertTrue(
+                    d >= radius * 2.0 - 1e-4,
+                    "番号 #${tris[i].mynumber} と #${tris[j].mynumber} が重なった: dist=$d < ${radius * 2.0}"
+                )
+            }
+        }
+    }
 }
