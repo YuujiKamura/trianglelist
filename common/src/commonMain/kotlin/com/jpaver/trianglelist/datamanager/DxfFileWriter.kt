@@ -462,7 +462,24 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             incident[child] += seam
             incident[parent] += seam
         }
+        data class TerminalSign(val edges: List<Pair<PointXY, PointXY>>, val outward: PointXY, val text: String)
+        fun terminalSign(index: Int, towardInterior: IntProgression, start: Boolean): TerminalSign {
+            val triangle = vertices[index]
+            val center = centers[index]
+            val adjacent = towardInterior.firstOrNull { centers[it].lengthTo(center) >= 1e-9 }
+            val outward = if (adjacent != null) center.minus(centers[adjacent]) else {
+                val sideA = triangle[0].plus(triangle[1]).scale(0.5)
+                sideA.minus(triangle[2]).scale(if (start) 1.0 else -1.0)
+            }
+            val connectedSides = towardInterior.mapNotNull { sharedEdge(triangle, vertices[it]) }
+            val edges = routeTerminalEdges(triangle, outward, connectedSides)
+            return TerminalSign(edges, outward, if (start) conventions.routeStartText else conventions.routeEndText)
+        }
+        val start = terminalSign(0, 1..vertices.lastIndex, start = true)
+        val end = terminalSign(vertices.lastIndex, vertices.lastIndex - 1 downTo 0, start = false)
         val origin = PointXY(0.0, 0.0)
+        val outerMarginMm = outerMarginCm * 10.0
+        val usable = RouteLayoutPlanner.usableArea(paper, outerMarginMm, upperTitleBottom, conventions)
         lateinit var seamSigns: RouteSeamSigns
         var paperUnits = 1.0
 
@@ -504,7 +521,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             planning: Boolean = false,
         ): List<DrawPrim> {
             val seams = crossedSeams(indices).toList()
-            if (seams.isEmpty()) return emptyList()
+            val hasStart = indices.first == 0
+            val hasEnd = indices.last == vertices.lastIndex
+            if (seams.isEmpty() && !hasStart && !hasEnd) return emptyList()
             val geometry = CollisionField()
             val labels = CollisionField()
             val points = base.flatMap(::routeOutline)
@@ -537,14 +556,54 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val first = centers[indices.first].rotate(origin, angle)
             val last = centers[indices.last].rotate(origin, angle)
             val center = first.plus(last).scale(0.5)
-            return seams.flatMap { seam ->
-                val edge = seam.edge.first.rotate(origin, angle) to seam.edge.second.rotate(origin, angle)
-                seamSigns.place(edge, text(seam), center, geometry, labels, ::overflow, planning)
+            fun placeSign(edge: Pair<PointXY, PointXY>, label: String, terminal: RouteSeamSigns.Terminal? = null): RouteSeamSigns.Placement {
+                val aligned = edge.first.rotate(origin, angle) to edge.second.rotate(origin, angle)
+                return seamSigns.place(aligned, label, center, geometry, labels, ::overflow, planning, terminal)
+            }
+            val endpoints = listOfNotNull(start.takeIf { hasStart }, end.takeIf { hasEnd })
+            fun fitFrames(frames: List<PointXY>): Boolean {
+                val width = maxOf(right, frames.maxOf { it.x }) - minOf(left, frames.minOf { it.x })
+                val height = maxOf(top, frames.maxOf { it.y }) - minOf(bottom, frames.minOf { it.y })
+                return width * paperUnits + RouteLayoutPlanner.bandPaddingMm <= usable.right - usable.left &&
+                    height * paperUnits + RouteLayoutPlanner.bandPaddingMm <= usable.top - usable.bottom
+            }
+            fun placeEndpoint(
+                endpoint: TerminalSign,
+                edge: Pair<PointXY, PointXY>,
+                earlier: List<RouteSeamSigns.Placement>,
+            ): RouteSeamSigns.Placement {
+                val boxes = earlier.mapNotNull { it.clearanceBox }
+                val terminal = RouteSeamSigns.Terminal(endpoint.outward.rotate(origin, angle),
+                    points + boxes.flatMap { it.corners() }, boxes)
+                return placeSign(edge, endpoint.text, terminal)
+            }
+            fun fitEndpoints(index: Int, earlier: List<RouteSeamSigns.Placement>): List<RouteSeamSigns.Placement>? {
+                if (index == endpoints.size) return earlier
+                val endpoint = endpoints[index]
+                for (edge in endpoint.edges) {
+                    val place = placeEndpoint(endpoint, edge, earlier)
+                    if (place.frame.isEmpty()) continue
+                    val selected = earlier + place
+                    if (fitFrames(selected.flatMap { it.frame })) fitEndpoints(index + 1, selected)?.let { return it }
+                }
+                return null
+            }
+            // Try the preferred side first, and keep alternate exposed sides available at tight scales.
+            val terminalMarks = fitEndpoints(0, emptyList()) ?: buildList {
+                for (endpoint in endpoints) endpoint.edges.firstOrNull()?.let { add(placeEndpoint(endpoint, it, this)) }
+            }
+            return buildList {
+                fun addSign(mark: RouteSeamSigns.Placement) {
+                    addAll(mark.primitives)
+                    mark.clearanceBox?.let { labels.addBox("route-sign", it) }
+                }
+                terminalMarks.forEach(::addSign)
+                for (seam in seams) addSign(placeSign(seam.edge, text(seam)))
             }
         }
         val route = RouteLayoutPlanner.plan(
             vertices, triangles.indices.filter { triangles[it].name.isNotBlank() }.toSet(),
-            paper, outerMarginCm * 10.0, upperTitleBottom, requestedDen,
+            paper, outerMarginMm, upperTitleBottom, requestedDen,
             conventions = conventions,
             prepare = { den ->
                 prepareLabels(den)

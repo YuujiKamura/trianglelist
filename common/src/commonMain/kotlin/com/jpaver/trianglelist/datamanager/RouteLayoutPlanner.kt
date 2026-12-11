@@ -6,6 +6,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 internal object RouteLayoutPlanner {
+    const val bandPaddingMm = 4.0
     private val origin = PointXY(0.0, 0.0)
     data class Placement(val indices: IntRange, val angle: Double, val offset: PointXY)
     data class Result(val plan: PaperLayoutPlanner.PaperLayoutPlan, val placements: List<Placement>)
@@ -19,8 +20,8 @@ internal object RouteLayoutPlanner {
             minOf(bottom, other.bottom), maxOf(top, other.top),
         )
 
-        fun widthOnPaper(den: Double) = width * 1000 / den + 4
-        fun heightOnPaper(den: Double) = height * 1000 / den + 4
+        fun widthOnPaper(den: Double) = width * 1000 / den + bandPaddingMm
+        fun heightOnPaper(den: Double) = height * 1000 / den + bandPaddingMm
     }
 
     private fun bounds(points: List<PointXY>) = Bounds(
@@ -63,6 +64,18 @@ internal object RouteLayoutPlanner {
         val leadingShort: Band?,
     )
 
+    fun usableArea(
+        paper: Paper,
+        margin: Double,
+        upperTitleBottom: Double,
+        conventions: DrawingConventions,
+    ): PaperLayoutPlanner.PaperRect {
+        val inset = margin + conventions.routeFrameClearanceMm
+        return PaperLayoutPlanner.PaperRect(
+            inset, paper.width - inset, maxOf(inset, margin + 65), minOf(paper.height - inset, upperTitleBottom),
+        )
+    }
+
     fun plan(
         vertices: List<List<PointXY>>,
         stations: Set<Int>,
@@ -76,10 +89,7 @@ internal object RouteLayoutPlanner {
         seamOutline: (IntRange, Double) -> List<PointXY> = { _, _ -> emptyList() },
         outline: (IntRange, Double) -> List<PointXY>,
     ): Result {
-        val left = margin + conventions.routeFrameClearanceMm
-        val right = paper.width - left
-        val top = minOf(paper.height - left, upperTitleBottom)
-        val bottom = maxOf(left, margin + 65)
+        val (left, right, bottom, top) = usableArea(paper, margin, upperTitleBottom, conventions)
         val availableWidth = right - left
         val availableHeight = top - bottom
         require(availableWidth > 4 && availableHeight > 4) { "DXF route has no usable paper area" }

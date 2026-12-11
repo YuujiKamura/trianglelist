@@ -6,11 +6,62 @@ import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
+    @Test
+    fun aSingleBandIncludesTheFramedStartAndEndSignsInItsViewport() {
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 8)).apply {
+            writer = output
+            customPrintScale = PrintScale(1f, 250f)
+            routeLayoutMode = RouteLayoutMode.FILLET
+        }
+        dxf.save()
+        val plan = dxf.lastLayoutPlan!!
+        val band = plan.sheets.single().bands.single()
+        val entities = records(output).map { it.toMap() }
+        val signs = entities.filter { it[0] == "TEXT" && it[1] in setOf("始点", "終点") }
+        assertEquals(listOf("始点", "終点"), signs.map { it[1] })
+        val lines = entities.filter { it[0] == "LINE" && it[67] != "1" }
+        for (sign in signs) {
+            val x = sign.getValue(11).toDouble()
+            val y = sign.getValue(21).toDouble()
+            assertEquals(3.5, sign.getValue(40).toDouble() / plan.scaleDen, 0.0001)
+            val halfHeight = (3.5 / 2 + 1.5) * plan.scaleDen
+            val frameEdges = lines.filter { line ->
+                val x1 = line.getValue(10).toDouble()
+                val x2 = line.getValue(11).toDouble()
+                val y1 = line.getValue(20).toDouble()
+                val y2 = line.getValue(21).toDouble()
+                abs(y1 - y2) < 1e-6 && abs(abs(y1 - y) - halfHeight) < 1e-4 &&
+                    abs((x1 + x2) / 2 - x) < 1e-4 && abs(x1 - x2) > 0
+            }
+            assertEquals(2, frameEdges.size, sign[1])
+            for (edge in frameEdges) {
+                assertTrue(abs(edge.getValue(10).toDouble() - band.viewCenterX) <= band.paperWidth * plan.scaleDen / 2)
+                assertTrue(abs(edge.getValue(11).toDouble() - band.viewCenterX) <= band.paperWidth * plan.scaleDen / 2)
+                assertTrue(abs(edge.getValue(20).toDouble() - band.viewCenterY) <= band.paperHeight * plan.scaleDen / 2)
+            }
+        }
+    }
+
+    @Test
+    fun aSplitRouteSignsOnlyTheFirstAndLastBandsAsRouteEndpoints() {
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 64)).apply { writer = output }
+        dxf.save()
+        val bands = dxf.lastLayoutPlan!!.sheets.sumOf { it.bands.size }
+        assertTrue(bands > 1)
+        val entities = records(output).map { it.toMap() }
+        val signs = entities.filter { it[0] == "TEXT" && it[1] in setOf("始点", "終点") }
+        assertEquals(listOf("始点", "終点"), signs.map { it[1] })
+        assertEquals(listOf("C-ROUTE-ANNOT-1", "C-ROUTE-ANNOT-$bands"), signs.map { it[8] })
+    }
+
     @Test
     fun marksThatWouldUseTheDrawingFrameClearanceRequireAnotherBand() {
         val vertices = List(4) { index ->
@@ -223,12 +274,16 @@ class DxfPaperSpaceAutoLayoutTest {
                 dimensionTextMm = 3f,
                 nextRowText = "次の段へ",
                 nextSheetText = "次の用紙 {page}/{total}",
+                routeStartText = "路線の起点",
+                routeEndText = "路線の終端",
             ),
         ).apply { writer = output }
         dxf.save()
         assertEquals(0.75, dxf.textscale_.toDouble(), 0.0001)
         assertTrue(Regex("""40\n *750\.0+\n1\n\d+\.\d+\n""").containsMatchIn(output))
         assertTrue("次の段へ" in output || "次の用紙 " in output)
+        val texts = records(output).map { it.toMap() }.filter { it[0] == "TEXT" }.map { it[1] }
+        assertEquals(listOf("路線の起点", "路線の終端"), texts.filter { it in setOf("路線の起点", "路線の終端") })
     }
 
     @Test
@@ -247,8 +302,15 @@ class DxfPaperSpaceAutoLayoutTest {
     @Test
     fun oversizedTriangleUsesTheFirstFittingStandardScaleAndKeepsPaperTextHeight() {
         val route = buildRouteList(segmentCount = 1, segLen = 170f)
-        val dxf = DxfFileWriter(trilist_ = route).apply { writer = StringBuilder() }
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = route).apply {
+            writer = output
+            routeLayoutMode = RouteLayoutMode.FILLET
+        }
         dxf.save()
+        val (start, end) = records(output).map { it.toMap() }
+            .filter { it[0] == "TEXT" && it[1] in setOf("始点", "終点") }
+        assertTrue(abs(start.getValue(11).toDouble() - end.getValue(11).toDouble()) > 150_000)
         assertEquals(500.0, dxf.lastLayoutPlan!!.scaleDen)
         assertEquals(1.25, dxf.textscale_.toDouble(), 0.0001)
     }

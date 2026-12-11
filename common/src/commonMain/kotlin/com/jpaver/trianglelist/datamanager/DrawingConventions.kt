@@ -28,6 +28,8 @@ data class DrawingConventions(
     val routeFrameClearanceMm: Double = 5.0,
     val routeHeadingWeight: Double = 0.8,
     val routeEmptyAreaWeight: Double = 0.6,
+    val routeStartText: String = "始点",
+    val routeEndText: String = "終点",
 ) {
     companion object {
         val STANDARD = DrawingConventions()

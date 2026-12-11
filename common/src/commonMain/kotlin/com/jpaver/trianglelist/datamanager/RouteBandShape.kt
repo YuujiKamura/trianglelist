@@ -8,6 +8,30 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** Choose the exposed side whose outward normal most closely follows the route out of the band. */
+internal fun routeTerminalEdges(
+    triangle: List<PointXY>,
+    outward: PointXY,
+    connections: List<Pair<PointXY, PointXY>>,
+): List<Pair<PointXY, PointXY>> {
+    val center = PointXY(triangle.map { it.x }.average(), triangle.map { it.y }.average())
+    val sides = triangle.indices.map { i -> triangle[i] to triangle[(i + 1) % triangle.size] }
+        .filter { (a, b) -> a.lengthTo(b) >= 1e-9 }
+    fun matches(a: PointXY, b: PointXY) = a.lengthTo(b) < 1e-3
+    val exposed = sides.filterNot { (a, b) ->
+        connections.any { (c, d) -> matches(a, c) && matches(b, d) || matches(a, d) && matches(b, c) }
+    }
+    return exposed.ifEmpty { sides }.sortedByDescending { (a, b) ->
+        val tangent = b.minus(a)
+        val midpoint = a.plus(b).scale(0.5)
+        val side = midpoint.minus(center)
+        val normalX = -tangent.y
+        val normalY = tangent.x
+        val sign = if (normalX * side.x + normalY * side.y >= 0) 1 else -1
+        sign * (normalX * outward.x + normalY * outward.y) / a.lengthTo(b)
+    }
+}
+
 /** Length-weighted RMS deviation of the route's headings, in units of a right angle. */
 internal fun routeHeadingDeviation(centers: List<PointXY>, indices: IntRange, angle: Double): Double {
     val radians = angle * PI / 180
