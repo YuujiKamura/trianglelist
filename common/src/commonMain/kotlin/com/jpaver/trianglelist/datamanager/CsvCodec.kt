@@ -79,6 +79,7 @@ object CsvCodec {
         val listScale: Float? = null,
         // 全図形行 (三角形 + 台形 + 台形子三角形) を CSV 出現順で保持する。種別は chunks[0] で判断。
         val figureRows: List<CsvRow> = emptyList(),
+        val textSizeMm: Float? = null,
     )
 
     /**
@@ -96,6 +97,7 @@ object CsvCodec {
         val figureRows = mutableListOf<CsvRow>()
         var listAngle: Float? = null
         var textSize: Float? = null
+        var textSizeMm: Float? = null
         var listScale: Float? = null  // B04a: named field に昇格
         // B-FORCE: 三角形カウントは「普通三角形行」を追跡するためだけに使う
         // (parent が三角形数を超えていれば台形 (Rectangle) 親の混在通し番号と解釈するため)
@@ -110,6 +112,11 @@ object CsvCodec {
             }
             if (chunks.firstOrNull() == "TextSize") {
                 textSize = chunks.getOrNull(1)?.toFloatOrNull() ?: textSize
+                continue
+            }
+            if (chunks.firstOrNull() == "TextSizeMm") {
+                textSizeMm = chunks.getOrNull(1)?.toFloatOrNull()
+                    ?.takeIf { it.isFinite() && it >= 1.8f } ?: textSizeMm
                 continue
             }
             // B04a: ListScale を named field に昇格 (postLines に落とさない)
@@ -142,7 +149,7 @@ object CsvCodec {
             // parent が三角形数を超える Triangle 行は build() で skip され buildMixed で構築される。
             if (parentIdx <= triCount) triCount++
         }
-        return CsvDoc(preLines, listAngle, postLines, dedRows, textSize, listScale, figureRows)
+        return CsvDoc(preLines, listAngle, postLines, dedRows, textSize, listScale, figureRows, textSizeMm)
     }
 
     fun serialize(doc: CsvDoc): String {
@@ -160,6 +167,7 @@ object CsvCodec {
         doc.postLines.forEach { sb.append(it).append('\n') }
         // アプリ writeCSV:2785 と同じ書式・同じ位置 (ListScale 等 postLines の後)
         doc.textSize?.let { sb.append("TextSize, ").append(it).append('\n') }
+        doc.textSizeMm?.let { sb.append("TextSizeMm, ").append(it).append('\n') }
         // アプリ writeCSV:2789-2797 と同じく末尾 (ListScale/TextSize の後) に書く
         doc.dedRows.forEach { sb.append(it.chunks.joinToString(",")).append('\n') }
         return sb.toString()
@@ -630,6 +638,7 @@ object CsvCodec {
             original.preLines, trilist.angle, original.postLines, original.dedRows, original.textSize,
             trilist.scale,  // listScale
             newFigureRows,
+            original.textSizeMm,
         )
     }
 
@@ -656,6 +665,7 @@ object CsvCodec {
         return CsvDoc(
             original.preLines, listAngle ?: original.listAngle, original.postLines, original.dedRows,
             original.textSize, listScale ?: original.listScale, newFigureRows,
+            original.textSizeMm,
         )
     }
 

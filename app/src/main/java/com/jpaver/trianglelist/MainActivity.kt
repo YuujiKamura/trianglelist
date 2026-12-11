@@ -30,7 +30,9 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TableRow
 import android.widget.TextView
@@ -63,6 +65,7 @@ import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.fragment.MyDialogFragment
+import com.jpaver.trianglelist.scale.TextSizePolicy
 import com.jpaver.trianglelist.viewmodel.CustomTextWatcher
 import com.jpaver.trianglelist.viewmodel.DeductionNameTextWatcher
 import com.jpaver.trianglelist.viewmodel.EditTextViewLine
@@ -97,6 +100,7 @@ class MainActivity : AppCompatActivity(),
 
     /** 寸法の自動配置 ON/OFF を覚える設定キー。既定 true。 */
     private val PREF_AUTO_ARRANGE = "auto_arrange_labels"
+    private val PREF_DXF_TEXT_SIZE_MM = "dxf_dimension_text_size_mm"
 
     private lateinit var bindingMain: ActivityMainBinding
 
@@ -237,6 +241,7 @@ class MainActivity : AppCompatActivity(),
     private var TAG = "MainActivity"
 
     private var fileType: String = "notyet"
+    private var pendingDxfTextSizeMm: Float? = null
     private var filename = "notyet"
     private lateinit var sendMailLauncher: ActivityResultLauncher<Intent>
     private lateinit var shareFilesLauncher: ActivityResultLauncher<Intent>
@@ -352,6 +357,14 @@ class MainActivity : AppCompatActivity(),
         CrashDiagnostics.log("onCreate")
 
         super.onCreate(savedInstanceState)
+        savedInstanceState?.let {
+            if (it.getBoolean("pendingDxfExport")) {
+                fileType = "DXF"
+                pendingDxfTextSizeMm = it.getFloat("exportDxfTextSizeMm", 0f).takeIf { mm -> mm > 0f }
+                drawingStartNumber = it.getInt("exportDxfStartNumber", 1)
+                isNumberReverse = it.getBoolean("exportDxfReverse")
+            }
+        }
         setTheme(R.style.AppTheme_NoActionBar) //Note that this should be called before any views are instantiated in the Context (for example before calling Activity.setContentView(View) or LayoutInflater.inflate(int, ViewGroup)).
 
         bindingMain = ActivityMainBinding.inflate(layoutInflater)
@@ -942,40 +955,89 @@ class MainActivity : AppCompatActivity(),
      * JIS Z 8313 の寸法値 3.5mm に乗っているかを user がその場で判断できる。
      * A+/A- で文字サイズを変えると DXF に書かれる大きさも変わるので、その効果もここに出る。
      */
-    /**
-     * 寸法値の紙面サイズを JIS の呼び寸法階段から選ばせる (2026-08-27 user
-     * 「スイートスポットである3.5mmとかが設定できるようにしたほうが良い」)。
-     *
-     * A+/A- で数字を見ながら追い込むのは手順として弱い ── 図面規格の側に「正解の目盛り」が
-     * あるので、そこから選ばせる。選ぶと画面の文字サイズが逆算されて設定され、
-     * DXF/SFC に書かれる大きさもそれに追従する (drawingTextScale が唯一の出所)。
-     *
-     * 画面文字サイズには上下限がある (MyView.adjustTextSize、8..80px) ので、縮尺が
-     * 大きいと選んだ mm に届かないことがある。結果は必ずタイトルの現状表示に出る。
-     */
+    private fun appDxfTextSizeMm(): Float? =
+        prefSetting.getFloat(PREF_DXF_TEXT_SIZE_MM, 0f).takeIf { it.isFinite() && it >= 1.8f }
+
     private fun showDrawingTextSizeDialog() {
         val denominator = trianglelist.getPrintScale(1f) * 100f
         if (denominator <= 0f) return
-        val ladder = com.jpaver.trianglelist.scale.TextSizePolicy.PAPER_MM_LADDER
-        val current = com.jpaver.trianglelist.scale.TextSizePolicy
-            .modelSizeToPaperMm(myview.drawingTextScale(), denominator)
+        val ladder = TextSizePolicy.PAPER_MM_LADDER
+        val current = TextSizePolicy.modelSizeToPaperMm(myview.drawingTextScale(), denominator)
         val labels = ladder.map { mm ->
-            val jis = if (mm == com.jpaver.trianglelist.scale.TextSizePolicy.DIMENSION_PAPER_MM) " (JIS 標準)" else ""
+            val jis = if (mm == TextSizePolicy.DIMENSION_PAPER_MM) " (JIS 標準)" else ""
             "%.1f mm%s".format(mm, jis)
         }.toTypedArray()
-        val checked = ladder.indices.minByOrNull { kotlin.math.abs(ladder[it] - current) } ?: 1
+        val checked = ladder.indices.minByOrNull { kotlin.math.abs(ladder[it] - current) } ?: 0
+        var screenChoice: Int? = null
+
+        val initialDxfMm = currentDoc.textSizeMm ?: appDxfTextSizeMm()
+        val dxfSizes = (listOf(1.8f) + ladder + listOfNotNull(initialDxfMm)).distinct().sorted()
+        val initialDxfChoice = dxfSizes.indexOf(initialDxfMm ?: 2.5f)
+        val specifyDxfSize = CheckBox(this).apply {
+            setText(R.string.dxf_specify_text_size)
+            isChecked = initialDxfMm != null
+        }
+        val dxfSize = Spinner(this).apply {
+            contentDescription = getString(R.string.dxf_text_size)
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                dxfSizes.map { getString(R.string.dxf_text_size_mm, it) },
+            )
+            setSelection(initialDxfChoice)
+            isEnabled = specifyDxfSize.isChecked
+        }
+        specifyDxfSize.setOnCheckedChangeListener { _, enabled -> dxfSize.isEnabled = enabled }
+        val dxfControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padding = (24 * resources.displayMetrics.density).roundToInt()
+            setPadding(padding, 0, padding, 0)
+            addView(specifyDxfSize)
+            addView(dxfSize)
+        }
 
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("寸法の紙面サイズ (1:%d)".format(denominator.toInt()))
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                val model = com.jpaver.trianglelist.scale.TextSizePolicy
-                    .paperMmToModelSize(ladder[which], denominator)
-                myview.setDrawingTextScale(model)
-                myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
-                myview.invalidate()
+            .setSingleChoiceItems(labels, checked) { _, which -> screenChoice = which }
+            .setView(dxfControls)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                screenChoice?.let {
+                    myview.setDrawingTextScale(TextSizePolicy.paperMmToModelSize(ladder[it], denominator))
+                    myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
+                    myview.invalidate()
+                }
+                val dxfChoice = dxfSize.selectedItemPosition
+                if (specifyDxfSize.isChecked != (initialDxfMm != null) || dxfChoice != initialDxfChoice) {
+                    val mm = dxfSizes.getOrNull(dxfChoice).takeIf { specifyDxfSize.isChecked }
+                    currentDoc = currentDoc.copy(textSizeMm = mm)
+                    prefSetting.edit {
+                        if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
+                    }
+                }
                 setTitles()
-                dialog.dismiss()
+                flushAutosave()
             }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun chooseDxfTextSize(onSelected: (Float?) -> Unit) {
+        val csvMm = currentDoc.textSizeMm
+        val appMm = appDxfTextSizeMm()
+        if (csvMm == null || appMm == null) {
+            onSelected(csvMm ?: appMm)
+            return
+        }
+
+        val labels = arrayOf(
+            getString(R.string.dxf_text_size_csv, csvMm),
+            getString(R.string.dxf_text_size_app, appMm),
+        )
+        var selected = csvMm
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.dxf_text_size)
+            .setSingleChoiceItems(labels, 0) { _, which -> selected = if (which == 0) csvMm else appMm }
+            .setPositiveButton(android.R.string.ok) { _, _ -> onSelected(selected) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
@@ -1718,7 +1780,9 @@ class MainActivity : AppCompatActivity(),
 
     /** 検証用: 共有ファイルの生成経路を androidTest から叩く (makeShareUris は private) */
     @androidx.annotation.VisibleForTesting
-    fun makeShareUrisForTest(fileNames: List<String>) { makeShareUris(fileNames) }
+    fun makeShareUrisForTest(fileNames: List<String>) {
+        makeShareUris(fileNames, currentDoc.textSizeMm ?: appDxfTextSizeMm())
+    }
 
     /** 計測用: 現在のリスト回転角。androidTest から読む (モデルは private のため) */
     @androidx.annotation.VisibleForTesting
@@ -2328,6 +2392,16 @@ class MainActivity : AppCompatActivity(),
 
 
     // ActivityResultLauncher の定義
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (fileType == "DXF") {
+            outState.putBoolean("pendingDxfExport", true)
+            outState.putFloat("exportDxfTextSizeMm", pendingDxfTextSizeMm ?: 0f)
+            outState.putInt("exportDxfStartNumber", drawingStartNumber)
+            outState.putBoolean("exportDxfReverse", isNumberReverse)
+        }
+    }
+
     private val saveContent = registerForActivityResult(CreateDocumentWithType()) { uri: Uri? ->
         uri?.let {
             try {
@@ -2345,7 +2419,10 @@ class MainActivity : AppCompatActivity(),
                 // 保存処理
                 contentResolver.openOutputStream(uri)?.use { outputStream ->
                     when (fileType) {
-                        "DXF" -> saveDXF(BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")))
+                        "DXF" -> saveDXF(
+                            BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")),
+                            pendingDxfTextSizeMm,
+                        )
                         "CSV" -> writeCSV(BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")))
                         "PDF" -> savePDF(outputStream)
                         "SFC" -> saveSFC(BufferedOutputStream(outputStream))
@@ -2378,10 +2455,10 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun saveDxfToPrivate(filename: String = PRIVATE_FILENAME_DXF ) {
+    private fun saveDxfToPrivate(filename: String, textSizeMm: Float?) {
         saveToFile(filename) { outputStream ->
             BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")).use { bufferedWriter ->
-                saveDXF(bufferedWriter)
+                saveDXF(bufferedWriter, textSizeMm)
             }
         }
     }
@@ -2479,7 +2556,14 @@ class MainActivity : AppCompatActivity(),
 
     private fun processExport( title:String, editText: EditText, fileType: String, intentType: String, filePrefix: String, reverseNumber: Boolean) {
         showDialogInputZumenTitles(title) {
-            launchIntentToSaveDXF(editText, fileType, intentType, filePrefix, reverseNumber)
+            if (fileType == "DXF") {
+                chooseDxfTextSize { mm ->
+                    pendingDxfTextSizeMm = mm
+                    launchIntentToSaveDXF(editText, fileType, intentType, filePrefix, reverseNumber)
+                }
+            } else {
+                launchIntentToSaveDXF(editText, fileType, intentType, filePrefix, reverseNumber)
+            }
         }
     }
 
@@ -2520,7 +2604,12 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun viewDxf() {
-        LocalFileViewer(this).view(::saveDxfToPrivate, PRIVATE_FILENAME_DXF, ::getAppLocalFile,"application/dxf" )
+        chooseDxfTextSize { mm ->
+            LocalFileViewer(this).view(
+                { filename -> saveDxfToPrivate(filename, mm) },
+                PRIVATE_FILENAME_DXF, ::getAppLocalFile, "application/dxf",
+            )
+        }
     }
 
     private fun viewXlsx(){
@@ -2562,26 +2651,23 @@ class MainActivity : AppCompatActivity(),
 
         showDialogInputZumenTitles("Send Mail", {
             showFileTypeSelectionDialog( {
-                val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
-                intent.putExtra(Intent.EXTRA_STREAM, makeShareUris(shareFiles) )
-                Log.d("SendMail", "contentUrl add succeed." )
-                // message/rfc822 でメール送信可能なアプリだけに絞り込む (Gmail 限定はやめた、
-                // 2026-08-16 user 指示「汎用化させておこうか」── Gmail 以外のメールアプリ
-                // (Outlook 等、業務端末では珍しくない) を使ってる人を締め出さないため)。
-                intent.type = "message/rfc822"
-
-                try {
-                    sendMailLauncher.launch(Intent.createChooser(intent, "Choose an email app"))
-                } catch (e: ActivityNotFoundException) {
-                    Log.d("SendMail", "No email app installed." )
-                    Toast.makeText(this, "No email app installed.", Toast.LENGTH_LONG).show()
-
+                withShareDxfTextSize(shareFiles.toList()) { files, mm ->
+                    launchMailChooser(makeShareUris(files, mm))
                 }
-
-                Log.d("SendMail", "process done." )
             } )
         } )
-        return
+    }
+
+    private fun launchMailChooser(uris: ArrayList<Uri>) {
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+        intent.putExtra(Intent.EXTRA_STREAM, uris)
+        intent.type = "message/rfc822"
+        try {
+            sendMailLauncher.launch(Intent.createChooser(intent, "Choose an email app"))
+        } catch (e: ActivityNotFoundException) {
+            Log.d("SendMail", "No email app installed.")
+            Toast.makeText(this, "No email app installed.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun getAppLocalFile(context: Context, filename: String) :Uri {
@@ -2668,10 +2754,25 @@ class MainActivity : AppCompatActivity(),
 
     }
 
+    private fun withShareDxfTextSize(
+        fileNames: List<String>,
+        onSelected: (List<String>, Float?) -> Unit,
+    ) {
+        if (fileNames.any { it.endsWith(".dxf") }) {
+            chooseDxfTextSize { onSelected(fileNames, it) }
+        } else {
+            onSelected(fileNames, null)
+        }
+    }
+
     private fun shareFiles(fileNames: List<String>) {
+        withShareDxfTextSize(fileNames.toList(), ::launchShareChooser)
+    }
+
+    private fun launchShareChooser(fileNames: List<String>, textSizeMm: Float?) {
         Log.d("ShareFiles", "begin")
 
-        val uris = makeShareUris(fileNames)
+        val uris = makeShareUris(fileNames, textSizeMm)
         val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "*/*" // MIMEタイプを指定（汎用）
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) // 添付ファイルのURIリストを追加
@@ -2700,7 +2801,7 @@ class MainActivity : AppCompatActivity(),
      *
      * 共有は「今の図面を渡す」操作なので、存在チェックによる省略はしない。
      */
-    private fun makeShareUris(fileNames: List<String>): ArrayList<Uri> {
+    private fun makeShareUris(fileNames: List<String>, textSizeMm: Float?): ArrayList<Uri> {
         // URIのリストを作成
         val uris = ArrayList<Uri>()
 
@@ -2709,7 +2810,7 @@ class MainActivity : AppCompatActivity(),
         for (fileName in fileNames) {
             val newFile = File(filesDir, fileName)
             // 常に現在のモデルから作り直す (古い中身を送らないため)
-            saveToPrivate(fileName)
+            saveToPrivate(fileName, textSizeMm)
             if(newFile.exists())
             {
                 val uri = getAppLocalFile(this, fileName)
@@ -2729,22 +2830,12 @@ class MainActivity : AppCompatActivity(),
     //endregion
 
     //region File saving
-    private fun saveDXF(bWriter: BufferedWriter) :BufferedWriter{
-        // 書き出す前にモデルの配置を確定させる (冪等)。画面 (MyView.setTriangleList) が
-        // 既に確定させているのが通常だが、**画面を経由せずに書き出す経路があっても
-        // 図面が崩れない**ようにここでも呼ぶ ── 配置が view 側の呼び出しに依存したままだと、
-        // 画面更新のタイミング次第で書き出しの中身が変わる (2026-08-27)
-        trianglelist.arrangeLabelsForDrawing(myview.drawingTextScale())
-
-        //想定と違う結果になりえる
-        //trianglelist.arrangePointNumbers()
-
+    private fun saveDXF(bWriter: BufferedWriter, textSizeMm: Float?): BufferedWriter {
         val writer = DxfFileWriter(trianglelist.clone())
         writer.zumeninfo = rStr
         writer.titleTri_ = titleTriStr
         writer.titleDed_ = titleDedStr
-        // 0.016 = 元 JIS 物理基準 0.014 (= paper 0.35mm 文字) を目視 +14% 調整した値。 詳細は ADR 0001。
-        writer.textscale_ = myview.drawingTextScale()
+        writer.dimensionTextPaperMm = textSizeMm
 
         writer.writer = bWriter
         writer.drawingLength = trianglelist.measureMostLongLine()
@@ -2894,7 +2985,7 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun saveToPrivate(filename: String) {
+    private fun saveToPrivate(filename: String, textSizeMm: Float?) {
         Log.d("FileSave", "saveToPrivate: filename=$filename")
         // ファイル名から拡張子を取得
         val extension = filename.substringAfterLast('.', "")
@@ -2910,7 +3001,7 @@ class MainActivity : AppCompatActivity(),
             }
             "dxf" -> {
                 Log.d("FileSave", "saveToPrivate: saving as dxf")
-                saveDxfToPrivate(filename)
+                saveDxfToPrivate(filename, textSizeMm)
             }
             "sfc" -> {
                 Log.d("FileSave", "saveToPrivate: saving as sfc")

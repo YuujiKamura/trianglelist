@@ -18,6 +18,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 ): DrawingFileWriter() {
     //region parameters
     lateinit var writer: Appendable
+    var dimensionTextPaperMm: Float? = null
     lateinit var drawingLength: com.example.trilib.PointXY // = drawingLength
 
     // isDebug は基底 DrawingFileWriter に移動 (段2、writeTriangle と同居)
