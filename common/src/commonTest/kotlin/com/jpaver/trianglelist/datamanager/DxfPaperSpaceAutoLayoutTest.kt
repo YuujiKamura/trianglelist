@@ -426,6 +426,9 @@ class DxfPaperSpaceAutoLayoutTest {
         assertEquals(1, dxf.lastLayoutPlan?.sheets?.first()?.bands?.size)
         assertTrue(out.contains("C-TTL-OUTR"), "missing C-TTL-OUTR layer")
         assertTrue(out.contains("C-TTL-MASK"), "missing C-TTL-MASK layer")
+        // CADWe'll paints ACI 255 black; the mask also carries true-color white so every CAD shows it white.
+        val mask = out.substringAfter("8\nC-TTL-MASK\n").substringBefore("100\nAcDbHatch")
+        assertTrue(mask.contains("420\n16777215\n"), "title mask lacks true-color white: $mask")
         assertTrue(out.contains("C-TTL-FRAM"), "missing C-TTL-FRAM layer")
         assertTrue(out.contains("TITLE_BLOCK_Layout1"), "missing ACAD_GROUP TITLE_BLOCK_Layout1")
         assertTrue(out.contains("SORTENTSTABLE"), "missing SORTENTSTABLE draw order")
