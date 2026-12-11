@@ -246,6 +246,29 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     @Test
+    fun aSheetStacksAsManyRowsAsItsUsableHeightHolds() {
+        // Three bands of 16 mm height fit one A3 sheet; the route must not spill onto a second sheet.
+        val vertices = (0..13).map { index ->
+            val x = index * 14.0
+            listOf(PointXY(x, 0.0), PointXY(x + 14, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, _ ->
+                listOf(PointXY(0.0, 0.0), PointXY(indices.count() * 14.0, 4.0))
+            },
+        )
+        assertEquals(1, result.plan.sheets.size)
+        assertEquals(3, result.plan.sheets.single().bands.size)
+        val bands = result.plan.sheets.single().bands.sortedByDescending { it.paperCenterY }
+        bands.zipWithNext().forEach { (upper, lower) ->
+            val gap = (upper.paperCenterY - upper.paperHeight / 2) - (lower.paperCenterY + lower.paperHeight / 2)
+            assertTrue(gap >= 0.0, "rows overlap by ${-gap} mm")
+        }
+    }
+
+    @Test
     fun minimumBandCountIsSharedEvenlyAcrossTheRoute() {
         val vertices = (0..13).map { index ->
             val x = index * 14.0
@@ -260,7 +283,8 @@ class DxfPaperSpaceAutoLayoutTest {
         )
         val widths = result.plan.sheets.flatMap { sheet -> sheet.bands.map { it.paperWidth } }
         assertEquals(3, widths.size)
-        assertEquals(2, result.plan.sheets.size)
+        // Three 40 mm rows fit one A3 sheet now that a sheet is not capped at two rows.
+        assertEquals(1, result.plan.sheets.size)
         val ratio = widths.max() / widths.min()
         assertTrue(ratio <= 1.3, "maximum/minimum band width was $ratio with widths $widths")
     }

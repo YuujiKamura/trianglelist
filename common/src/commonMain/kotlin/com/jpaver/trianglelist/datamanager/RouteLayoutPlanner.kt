@@ -49,8 +49,8 @@ internal object RouteLayoutPlanner {
     private data class Run(val band: Band, val angle: Double, val bounds: Bounds, val ink: Bounds)
 
     private data class Sheet(
-        val upper: Run,
-        val lower: Run?,
+        // Rows from the top of the sheet down. As many as the usable height holds.
+        val rows: List<Run>,
         val next: Sheet?,
         val count: Int,
         val singletons: Int,
@@ -249,7 +249,8 @@ internal object RouteLayoutPlanner {
                 if (state in memo) return memo[state]
                 var best: Sheet? = null
                 var bestCost = Double.POSITIVE_INFINITY
-                fun consider(upper: Run, lower: Run?, next: Sheet?) {
+                fun consider(rows: List<Run>, next: Sheet?) {
+                    val upper = rows.first()
                     val sheets = 1 + (next?.count ?: 0)
                     val singletons = (next?.singletons ?: 0) + if (upper.band.indices.count() == 1) 1 else 0
                     if (sheets > conventions.maxSheets) return
@@ -258,13 +259,13 @@ internal object RouteLayoutPlanner {
                             sheets == current.count && singletons > current.singletons)) return
                     val preceding = leading?.let { resolve(it, upper.angle) }
                     if (preceding != null && !preceding.fits(den)) return
-                    val cost = baseCost(upper) + (lower?.let(::baseCost) ?: 0.0) + (next?.cost ?: 0.0)
+                    val cost = rows.sumOf(::baseCost) + (next?.cost ?: 0.0)
                     val sameSize = current != null && current.count == sheets && current.singletons == singletons
                     if (sameSize && conventions.cleanCutWeight >= 0.0 && cost >= bestCost) return
-                    val total = cost + cleanCost(upper) + (lower?.let(::cleanCost) ?: 0.0)
+                    val total = cost + rows.sumOf(::cleanCost)
                     val combined = total + (preceding?.let(::cleanCost) ?: 0.0)
                     if (!sameSize || combined < bestCost) {
-                        best = Sheet(upper, lower, next, sheets, singletons, total)
+                        best = Sheet(rows, next, sheets, singletons, total)
                         bestCost = combined
                     }
                 }
@@ -277,21 +278,31 @@ internal object RouteLayoutPlanner {
                     if (upper != null && !upper.fits(den)) continue
                     val next = search(split, remaining - 1, upper?.angle ?: routeAngle, first.takeIf { leadingShort })
                     if (next != null || split == end && remaining == 1) {
-                        val row = upper ?: resolve(first, next?.upper?.angle)
-                        if (row.fits(den)) consider(row, null, next)
+                        val row = upper ?: resolve(first, next?.rows?.first()?.angle)
+                        if (row.fits(den)) consider(listOf(row), next)
                     }
                     if (remaining < 2 || split == end) continue
-                    for (second in candidates[split]) {
-                        val nextStart = second.indices.last + 1
-                        if (second.short || remaining - 2 < minimum[nextStart]) continue
-                        val lower = resolve(second, null)
-                        val row = upper ?: resolve(first, lower.angle)
-                        if (!row.fits(den) || !lower.fits(den)) continue
-                        val stack = row.ink.heightOnPaper(den) + lower.ink.heightOnPaper(den) + betweenRows(row, lower)
-                        if (stack > availableHeight) continue
-                        val tail = search(nextStart, remaining - 2, lower.angle)
-                        if (tail != null || nextStart == end && remaining == 2) consider(row, lower, tail)
+                    // Stack further rows while the usable height holds them; close the sheet after any row.
+                    fun stack(rows: List<Run>, height: Double, at: Int, left: Int) {
+                        if (rows.size > 1) {
+                            val tail = search(at, left, rows.last().angle)
+                            if (tail != null || at == end && left == 0) consider(rows, tail)
+                        }
+                        if (left < 1 || at == end) return
+                        for (next in candidates[at]) {
+                            val after = next.indices.last + 1
+                            if (next.short || left - 1 < minimum[after]) continue
+                            val lower = resolve(next, null)
+                            if (!lower.fits(den)) continue
+                            val row = if (rows.size == 1 && upper == null) resolve(first, lower.angle) else rows.last()
+                            if (!row.fits(den)) continue
+                            val base = if (rows.size == 1) row.ink.heightOnPaper(den) else height
+                            val grown = base + lower.ink.heightOnPaper(den) + betweenRows(row, lower)
+                            if (grown > availableHeight) continue
+                            stack(rows.dropLast(1) + row + lower, grown, after, left - 1)
+                        }
                     }
+                    stack(listOf(upper ?: resolve(first, null)), 0.0, split, remaining - 1)
                 }
                 memo[state] = best
                 return best
@@ -327,11 +338,11 @@ internal object RouteLayoutPlanner {
         }
 
         for (sheet in generateSequence(firstSheet) { it.next }) {
-            val upper = place(sheet.upper, top)
-            val bands = mutableListOf(upper)
-            sheet.lower?.let {
-                val rowTop = top - upper.paperHeight - betweenRows(sheet.upper, it)
-                bands += place(it, rowTop)
+            val bands = mutableListOf<PaperLayoutPlanner.ViewportBand>()
+            var rowTop = top
+            sheet.rows.forEachIndexed { index, run ->
+                if (index > 0) rowTop -= bands.last().paperHeight + betweenRows(sheet.rows[index - 1], run)
+                bands += place(run, rowTop)
             }
             // Center the stack in the free area, so a short last sheet is not pinned under the title.
             val stackBottom = bands.minOf { it.paperCenterY - it.paperHeight / 2 }
