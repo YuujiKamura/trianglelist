@@ -18,6 +18,29 @@ import kotlin.test.assertTrue
  */
 class WebDrawingExportNumReverseTest {
 
+    @Test
+    fun paperDimensionHeightUsesViewportScale() {
+        val csv = "1,72,54,54,-1,-1\nTextSize, 99\n"
+        fun measure(requested: Float?): Pair<Double, Double> {
+            val groups = WebDrawingExport.buildDxfText(csv, "", false, requested)
+                .lines().chunked(2).filter { it.size == 2 }
+            val entities = groups.indices.filter { groups[it][0].trim() == "0" }.map { start ->
+                groups[start][1].trim() to groups.subList(start + 1, groups.size)
+                    .takeWhile { it[0].trim() != "0" }.associate { it[0].trim() to it[1].trim() }
+            }
+            val viewport = entities.first { (type, fields) -> type == "VIEWPORT" && fields["69"] == "2" }.second
+            val denominator = viewport.getValue("45").toDouble() / viewport.getValue("41").toDouble()
+            val dimension = entities.first { (type, fields) ->
+                type == "TEXT" && fields["1"]?.trim()?.toDoubleOrNull() == 72.0
+            }.second
+            return denominator to dimension.getValue("40").toDouble() / denominator
+        }
+        val (denominator, automatic) = measure(null)
+        assertEquals(300.0, denominator, 1e-4)
+        assertEquals(2.5, automatic, 1e-4)
+        assertEquals(1.8, measure(1f).second, 1e-4)
+    }
+
     private val fixtureCsv = """
         市道○○号線 舗装打換工事
         市道○○号線

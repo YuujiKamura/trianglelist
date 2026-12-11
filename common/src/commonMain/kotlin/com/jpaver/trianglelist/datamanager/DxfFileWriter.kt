@@ -1,6 +1,10 @@
 package com.jpaver.trianglelist.datamanager
 
+import com.example.trilib.PointXY
 import com.jpaver.trianglelist.dxf.DxfConstants
+import com.jpaver.trianglelist.editmodel.CycleShape
+import com.jpaver.trianglelist.editmodel.EditList
+import com.jpaver.trianglelist.label.LabelArrange
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
@@ -36,7 +40,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     // Entity writer
     private lateinit var dxfEntity: DxfEntity
 
-    override var textscale_ = trilist_.getPrintTextScale( 1f , "dxf")
+    private var modelTextSize: Float? = null
+    override var textscale_: Float
+        get() = modelTextSize ?: trilist_.getPrintTextScale(1f, "dxf")
+        set(value) { modelTextSize = value }
+
+    var dimensionTextPaperMm: Float? = null
+    internal var arrangeLabels: Boolean = true
     override var printscale_ = trilist_.getPrintScale(1f)
     // 注意: printscale_は縮尺分母の逆数 (0.5 = 1/50, 0.04 = 1/25など)
     // DXF はモデル空間 mm 単位なので cm→出力は ×1000 (基底/PDF/SFC の ×10 とは違う)。
@@ -71,7 +81,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
     override fun save() {
         // Initialize entity writer
-        dxfEntity = DxfEntity(handleGen, unitscale_, activeLayer)
+        dxfEntity = DxfEntity(handleGen, unitscale_, activeLayer, preciseModelTextHeight = paperSpaceAutoLayout || dimensionTextPaperMm != null)
 
         if (!paperSpaceAutoLayout) {
             saveLegacyModelSpaceFrame()
@@ -83,7 +93,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val myDXFDedList = dedlist_.clone()
         myDXFDedList.scale(com.example.trilib.PointXY(0f, 0f), 1 / viewscale_, -1 / viewscale_)
 
-        val baseScale = printscale_ * 100f
         val center = com.example.trilib.PointXY(
             paperWcm / 2f * printscale_,
             paperHcm / 2f * printscale_
@@ -103,15 +112,53 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val deductions = dedlist_.dedlist_
         calculateAndSetZumenAreaText(shapes, deductions)
 
-        // 2. モデル空間の全頂点 (mm) を収集し、自動ビューポート計画を算出
-        val modelPointsMm = collectModelPointsMm(trilistNumbered, traps_, trapTris_, myDXFDedList)
+        val triangles = trilistNumbered.trilist + trapTris_.map { it.clone() }
+        val shapesForLayout = triangles + traps_
+        val modelPointsMm = shapesForLayout.flatMap { it.vertices() }.map { it.scale(1000.0, 1000.0) }
+        val upperTitlePoints = buildTopTitlePrims().flatMap { prim ->
+            when (prim) {
+                is DrawPrim.Text -> textOutlineMm(prim, 10.0)
+                is DrawPrim.Line -> listOf(prim.p1.scale(10.0), prim.p2.scale(10.0))
+                else -> emptyList()
+            }
+        }
+        val upperTitle = PaperLayoutPlanner.PaperRect(
+            upperTitlePoints.minOf { it.x } - 2, upperTitlePoints.maxOf { it.x } + 2,
+            upperTitlePoints.minOf { it.y } - 2, upperTitlePoints.maxOf { it.y } + 2,
+        )
         val requestedDen = customPrintScale?.let { (it.paper / it.model).toDouble() }
         val plan = PaperLayoutPlanner.plan(
             modelPointsMm = modelPointsMm,
             paper = paper,
             requestedScaleDen = requestedDen,
             outerMarginMm = outerMarginCm * 10.0,
-        )
+            upperTitle = upperTitle,
+        ) { denominator ->
+            textscale_ = dimensionTextModelSize(denominator)
+            if (arrangeLabels) {
+                val labels = EditList<CycleShape>()
+                shapesForLayout.forEach { labels.add(it) }
+                LabelArrange.run(labels, textscale_, enabled = true)
+            }
+            triangles.forEach { it.applyDimTextSize(textscale_) }
+            PaperLayoutPlanner.Content(
+                geometryOutlinesMm = shapesForLayout.flatMap { shape ->
+                    val vertices = shape.vertices()
+                    vertices.indices.map { i ->
+                        listOf(vertices[i].scale(1000.0), vertices[(i + 1) % vertices.size].scale(1000.0))
+                    }
+                },
+                labelOutlinesMm = buildList {
+                    myDXFDedList.dedlist_.forEach { addAll(deductionOutlinesMm(it)) }
+                    triangles.forEach { addAll(buildTrianglePrims(it).mapNotNull(::labelOutlineMm)) }
+                    traps_.forEachIndexed { index, rect ->
+                        addAll(buildRectanglePrims(rect, trilistNumbered.size() + index + 1).mapNotNull(::labelOutlineMm))
+                    }
+                },
+                stationsMm = triangles.filter { it.name.isNotBlank() }
+                    .map { PointXY((it.pointAB.x + it.point[0].x) / 2, (it.pointAB.y + it.point[0].y) / 2).scale(1000.0, 1000.0) },
+            )
+        }
         lastLayoutPlan = plan
 
         val printScale = PrintScale(1f, plan.scaleDen.toFloat())
@@ -282,7 +329,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         activeLayer = "0"
         dxfEntity.setActiveLayer(activeLayer)
-        drawAllMainEntities(trilistNumbered, traps_, trapTris_, myDXFDedList)
+        drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
 
         if (isReverse_) {
             trilistNumbered = trilistNumbered.reverse()
@@ -309,6 +356,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val actualScale = printscale_ * 100f
         val printScale = customPrintScale ?: PrintScale(1f, actualScale)
         currentPrintScale = printScale
+        if (dimensionTextPaperMm != null) {
+            textscale_ = dimensionTextModelSize(printScale.paper.toDouble() / printScale.model)
+        }
 
         println("=== DXF生成設定 ===")
         println("用紙: ${paper.name} (${paper.width}×${paper.height}mm)")
@@ -326,37 +376,60 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32", useLegacyLayoutHandles = true)
     }
 
-    private fun collectModelPointsMm(
-        trilistNumbered: TriangleList,
-        traps: List<Rectangle>,
-        trapTris: List<Triangle>,
-        dedlist: DeductionList,
-    ): List<com.example.trilib.PointXY> {
-        val pts = mutableListOf<com.example.trilib.PointXY>()
-        val s = 1000.0
-        for (i in 1..trilistNumbered.size()) {
-            val t = trilistNumbered.get(i)
-            for (v in t.vertices()) {
-                pts.add(com.example.trilib.PointXY(v.x * s, v.y * s))
-            }
-            pts.add(com.example.trilib.PointXY(t.pointnumber.x * s, t.pointnumber.y * s))
-        }
-        for (r in traps) {
-            for (v in r.vertices()) {
-                pts.add(com.example.trilib.PointXY(v.x * s, v.y * s))
-            }
-        }
-        for (t in trapTris) {
-            for (v in t.vertices()) {
-                pts.add(com.example.trilib.PointXY(v.x * s, v.y * s))
-            }
-        }
-        for (d in dedlist.dedlist_) {
-            pts.add(com.example.trilib.PointXY(d.point.x * s, d.point.y * s))
-        }
-        return pts
+    private fun dimensionTextModelSize(denominator: Double): Float {
+        val paperMm = dimensionTextPaperMm ?: 2.5f
+        require(paperMm.isFinite()) { "DXF dimension text height must be finite" }
+        return (paperMm.coerceAtLeast(1.8f) * denominator / 1000.0).toFloat()
     }
 
+    private fun deductionOutlinesMm(deduction: Deduction): List<List<PointXY>> = buildList {
+        val (start, end) = deductionLabelLine(deduction)
+        add(listOf(deduction.point, deduction.pointFlag).map { it.scale(1000.0) })
+        add(listOf(start.scale(1000.0), end.scale(1000.0)))
+        val textAnchor = start.plus(textscale_.toDouble(), textscale_.toDouble() * 0.2)
+        add(textOutlineMm(DrawPrim.Text(deduction.infoStr, textAnchor, RED, textscale_, 0, 1)))
+        when (deduction.type) {
+            "Circle" -> add(circleOutlineMm(deduction.point, deduction.lengthX / 2))
+            "Box" -> {
+                val box = deduction.clone()
+                box.shapeAngle = -box.shapeAngle
+                box.setBox(1.0)
+                add(listOf(box.pLTop, box.pRTop, box.pRBtm, box.pLBtm).map { it.scale(1000.0) })
+            }
+        }
+    }
+
+    private fun circleOutlineMm(center: PointXY, size: Float): List<PointXY> {
+        val r = size.toDouble()
+        return listOf(PointXY(center.x - r, center.y - r), PointXY(center.x + r, center.y - r),
+            PointXY(center.x + r, center.y + r), PointXY(center.x - r, center.y + r)).map { it.scale(1000.0) }
+    }
+
+    private fun labelOutlineMm(prim: DrawPrim): List<PointXY>? = when (prim) {
+        is DrawPrim.Circle -> circleOutlineMm(prim.center, prim.size)
+        is DrawPrim.Text -> textOutlineMm(prim)
+        else -> null
+    }
+
+    private fun textOutlineMm(text: DrawPrim.Text, units: Double = 1000.0): List<PointXY> {
+        val width = TextFit.estimateWidth(text.text, CapHeight(text.size)).toDouble()
+        val height = text.size.toDouble()
+        val left = when (text.alignH) {
+            1 -> -width / 2
+            2 -> -width
+            else -> 0.0
+        }
+        val bottom = when (text.alignV) {
+            2 -> -height / 2
+            3 -> -height
+            else -> 0.0
+        }
+        val adjusted = if (text.alignV == 3 && text.angle < 0) {
+            PointXY(text.pos.x - 50 / units, text.pos.y - 50 / units)
+        } else text.pos
+        return listOf(left to bottom, left + width to bottom, left + width to bottom + height, left to bottom + height)
+            .map { (x, y) -> PointXY(adjusted.x + x, adjusted.y + y).rotate(adjusted, text.angle).scale(units, units) }
+    }
 
     fun verticalFromBaseline(vertical: Int, p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY): Int{
         // 垂直方向の文字位置合わせタイプ(省略可能、既定 = 0): 整数コード(ビットコードではありません):

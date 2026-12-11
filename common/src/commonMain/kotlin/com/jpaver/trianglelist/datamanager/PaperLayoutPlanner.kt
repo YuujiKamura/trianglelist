@@ -43,6 +43,15 @@ object PaperLayoutPlanner {
         val sheets: List<SheetPlan>,
     )
 
+    data class PaperRect(val left: Double, val right: Double, val bottom: Double, val top: Double)
+
+    data class Content(
+        val labelOutlinesMm: List<List<PointXY>> = emptyList(),
+        val stationsMm: List<PointXY> = emptyList(),
+        val geometryOutlinesMm: List<List<PointXY>> = emptyList(),
+    )
+
+    private const val MAX_SHEETS = 100
     private val STANDARD_SCALES = listOf(50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 1000.0, 2000.0)
 
     /**
@@ -56,12 +65,14 @@ object PaperLayoutPlanner {
         paper: Paper,
         requestedScaleDen: Double? = null,
         outerMarginMm: Double = 15.0,
+        upperTitle: PaperRect? = null,
+        placeLabels: (Double) -> Content = { Content() },
     ): PaperLayoutPlan {
         val usableLeft = outerMarginMm + 5.0
         val usableRight = paper.width.toDouble() - outerMarginMm - 5.0
         val usableBottom = outerMarginMm + 5.0
-        // 上部タイトル (面積展開図 + 路線名・面積) の下端を空ける
-        val usableTop = paper.height.toDouble() - outerMarginMm - 42.0
+        val paperTop = paper.height.toDouble() - outerMarginMm - 5.0
+        val usableTop = min(paperTop, upperTitle?.bottom ?: (paperTop - 37.0))
         val usableW = max(20.0, usableRight - usableLeft)
         val usableH = max(20.0, usableTop - usableBottom)
         val usableCenterX = (usableLeft + usableRight) / 2.0
@@ -72,10 +83,14 @@ object PaperLayoutPlanner {
         val titleTop = outerMarginMm + 60.0
         val safeAboveTitleBottom = min(usableTop - 20.0, titleTop + 5.0)
         val safeAboveTitleH = max(20.0, usableTop - safeAboveTitleBottom)
-        val leftOfTitleW = max(20.0, (titleLeft - 5.0) - usableLeft)
+        val lowerTitle = PaperRect(titleLeft - 2.0, usableRight + 5.0, usableBottom - 5.0, titleTop + 2.0)
+        val obstacles = listOfNotNull(lowerTitle, upperTitle)
 
+        require(requestedScaleDen == null || requestedScaleDen.isFinite() && requestedScaleDen > 0)
+        require(modelPointsMm.all { it.x.isFinite() && it.y.isFinite() }) { "Non-finite DXF vertex" }
         if (modelPointsMm.isEmpty()) {
             val den = requestedScaleDen ?: 100.0
+            placeLabels(den)
             val band = ViewportBand(
                 paperCenterX = usableCenterX,
                 paperCenterY = usableCenterY,
@@ -130,8 +145,8 @@ object PaperLayoutPlanner {
         }
 
         val pcaBounds = projectBounds(axisRad)
-        val rawSpanU = max(1000.0, pcaBounds.maxU - pcaBounds.minU)
-        val rawSpanV = max(1000.0, pcaBounds.maxV - pcaBounds.minV)
+        val rawSpanU = pcaBounds.maxU - pcaBounds.minU
+        val rawSpanV = max(1e-6, pcaBounds.maxV - pcaBounds.minV)
         val aspect = rawSpanU / rawSpanV
 
         // 細長路線でない（アスペクト比 < 2.2）なら回転なしの通常 1 枚レイアウト
@@ -142,15 +157,10 @@ object PaperLayoutPlanner {
 
         val b = projectBounds(effectiveAxisRad)
         // 寸法値・番号サークル用の余白 (各方向 12%、最低 2000mm)
-        val padU = max(2000.0, (b.maxU - b.minU) * 0.06)
-        val padV = max(2000.0, (b.maxV - b.minV) * 0.18)
-        val minU = b.minU - padU
-        val maxU = b.maxU + padU
-        val minV = b.minV - padV
-        val maxV = b.maxV + padV
-        val spanU = max(1000.0, maxU - minU)
-        val spanV = max(1000.0, maxV - minV)
-        val midV = (minV + maxV) / 2.0
+        val widthU = b.maxU - b.minU
+        val heightV = b.maxV - b.minV
+        val spanU = widthU + max(4000.0, widthU * 0.12)
+        val spanV = heightV + max(4000.0, heightV * 0.36)
 
         fun uvToModel(u: Double, v: Double): PointXY {
             val ca = cos(effectiveAxisRad)
@@ -161,158 +171,192 @@ object PaperLayoutPlanner {
             )
         }
 
-        // 2. 縮尺の選定
+        // Scale selection uses vertex extents and a fixed allowance for annotations.
         val bandGapMm = 8.0
-        // 表題欄の上 (y >= titleTop+5) に2段収まる帯高 (A3 なら (160-8)/2 = 76mm)
-        val safeTwoBandH = max(20.0, (safeAboveTitleH - bandGapMm) / 2.0)
-        val fullTwoBandH = max(20.0, (usableH - bandGapMm) / 2.0)
-
-        val scaleDen = requestedScaleDen ?: run {
-            if (!useAlignedAxis) {
-                // 1枚1枠に収まる最小の標準縮尺
-                STANDARD_SCALES.firstOrNull { den ->
-                    spanU / den <= usableW && spanV / den <= usableH
-                } ?: max(spanU / usableW, spanV / usableH)
-            } else {
-                // 細長路線:
-                //   (a) 1枚1枠で 1/300 以内に収まるならそのまま
-                //   (b) そうでなければ可読縮尺 (1/200〜1/500) を維持し、1シート2段または複数シートへ分割
-                //   (c) どうしても幅方向が収まらない場合のみ 1/600 以上へフォールバック
-                val singleFit = STANDARD_SCALES.firstOrNull { den ->
-                    den <= 300.0 && spanU / den <= usableW && spanV / den <= safeAboveTitleH
-                } ?: STANDARD_SCALES.firstOrNull { den ->
-                    den <= 300.0 && spanU / den <= usableW && spanV / den <= usableH
-                }
-                if (singleFit != null) {
-                    singleFit
-                } else {
-                    val readableCorridorScales = listOf(200.0, 250.0, 300.0, 400.0, 500.0)
-                    // まず表題欄の上で1シート2段に収まる最小縮尺
-                    readableCorridorScales.firstOrNull { den ->
-                        spanV / den <= safeTwoBandH && spanU / den <= usableW * 2.0 * 0.96
-                    } ?: readableCorridorScales.firstOrNull { den ->
-                        // 次に複数シート2段 (可読縮尺 1/200〜1/500 を死守)
-                        spanV / den <= safeTwoBandH
-                    } ?: readableCorridorScales.firstOrNull { den ->
-                        // 幅が広い曲がり路線は 1段/シートで可読縮尺 1/200〜1/500 を死守
-                        spanV / den <= usableH
-                    } ?: STANDARD_SCALES.firstOrNull { den ->
-                        spanV / den <= usableH
-                    } ?: max(spanU / usableW, spanV / usableH)
-                }
-            }
+        val safeTwoBandH = (safeAboveTitleH - bandGapMm) / 2.0
+        val fullTwoBandH = (usableH - bandGapMm) / 2.0
+        val singleDen = if (useAlignedAxis) max(spanU / usableW, spanV / safeAboveTitleH)
+            else max((widthU + 4000.0) / (usableW - 8.0), (heightV + 2000.0) / (safeAboveTitleH - 8.0))
+        val corridorScales = listOf(200.0, 250.0)
+        val scaleDen = if (useAlignedAxis) {
+            requestedScaleDen?.coerceAtMost(250.0)
+                ?: STANDARD_SCALES.firstOrNull { it <= 250.0 && it >= singleDen }
+                ?: corridorScales.firstOrNull { spanV / it <= safeTwoBandH && spanU / it <= usableW * 1.92 }
+                ?: corridorScales.firstOrNull { spanV / it <= safeTwoBandH }
+                ?: 250.0
+        } else {
+            val fit = STANDARD_SCALES.firstOrNull { it >= singleDen } ?: singleDen
+            requestedScaleDen?.coerceAtLeast(singleDen) ?: fit
         }
 
-        // 3. 1枚1枠に収まるならそのまま1帯で返す (表題欄の上に収まるなら上寄せして被りを防ぐ)
-        if (spanU / scaleDen <= usableW && spanV / scaleDen <= usableH) {
-            val midU = (minU + maxU) / 2.0
-            val centerModel = uvToModel(midU, midV)
-            val fitsAboveTitle = (spanV / scaleDen) <= safeAboveTitleH
-            val bandH = if (fitsAboveTitle) safeAboveTitleH else usableH
-            val bandCy = if (fitsAboveTitle) (safeAboveTitleBottom + usableTop) / 2.0 else usableCenterY
-            val band = ViewportBand(
-                paperCenterX = usableCenterX,
-                paperCenterY = bandCy,
-                paperWidth = usableW,
-                paperHeight = bandH,
-                viewCenterX = centerModel.x,
-                viewCenterY = centerModel.y,
-                viewHeight = bandH * scaleDen,
-                twistAngleDeg = twistDeg,
-            )
-            return PaperLayoutPlan(scaleDen, listOf(SheetPlan("Layout1", 1, 1, listOf(band))))
+        fun project(p: PointXY): PointXY {
+            val dx = p.x - cx
+            val dy = p.y - cy
+            return PointXY(dx * cos(effectiveAxisRad) + dy * sin(effectiveAxisRad),
+                -dx * sin(effectiveAxisRad) + dy * cos(effectiveAxisRad))
         }
 
-        // 4. 帯分割:
-        //   - 実高ベースで詰めて配置し、表題欄の上 (y >= safeAboveTitleBottom) に2段収まるならそこに詰める
-        //   - 下段が表題欄に掛かる場合のみ、下段の幅を titleLeft-5 に絞って表題欄との重複を回避
-        //   - 重複幅は最小 (最大 2.5m) に抑え、最終帯は実長に合わせて右端を切る (余計なダブりを出さない)
-        val needBandH = spanV / scaleDen
-        val fitsTwoAboveTitle = needBandH <= safeTwoBandH
-        val fitsTwoFull = needBandH <= fullTwoBandH
-        val bandsPerSheet = if (fitsTwoAboveTitle || fitsTwoFull) 2 else 1
+        val content = placeLabels(scaleDen)
+        val outlines = (modelPointsMm.map(::listOf) + content.geometryOutlinesMm + content.labelOutlinesMm)
+            .map { outline -> outline.map(::project) }
+        val footprints = outlines.map(::bounds)
+        val startU = footprints.minOf { it.minU } - 2 * scaleDen
+        val endU = footprints.maxOf { it.maxU } + 2 * scaleDen
+        val stations = content.stationsMm.map { project(it).x }.sorted()
+        val midV = (footprints.minOf { it.minV } + footprints.maxOf { it.maxV }) / 2.0
+        val needBandH = (footprints.maxOf { it.maxV } - footprints.minOf { it.minV }) / scaleDen + 4.0
+        val modelWidth = usableW * scaleDen
+        val overlap = min(modelWidth * 0.03, 2500.0)
+        val fitsAboveTitle = needBandH <= safeAboveTitleH
+        val fitsSingle = endU - startU <= modelWidth && fitsAboveTitle
 
-        val bandPaperH = when {
-            bandsPerSheet == 2 && fitsTwoAboveTitle -> needBandH.coerceIn(48.0, safeTwoBandH)
-            bandsPerSheet == 2 -> needBandH.coerceIn(48.0, fullTwoBandH)
-            needBandH <= safeAboveTitleH -> safeAboveTitleH
+        fun band(leftU: Double, width: Double, centerV: Double, bottom: Double, height: Double, left: Double): ViewportBand {
+            val center = uvToModel(leftU + width * scaleDen / 2, centerV)
+            return ViewportBand(left + width / 2, bottom + height / 2, width, height,
+                center.x, center.y, height * scaleDen, twistDeg)
+        }
+
+        if (!useAlignedAxis || fitsSingle) {
+            check(fitsSingle) { "DXF annotations exceed the single-sheet drawing area at 1/$scaleDen" }
+            val single = band((startU + endU - modelWidth) / 2, usableW, midV,
+                safeAboveTitleBottom, safeAboveTitleH, usableLeft)
+            return PaperLayoutPlan(scaleDen, listOf(SheetPlan("Layout1", 1, 1, listOf(single))))
+        }
+
+        val twoAbove = needBandH <= safeTwoBandH
+        val twoFull = needBandH <= fullTwoBandH
+        val perSheet = if (twoAbove || twoFull) 2 else 1
+        val height = when {
+            twoAbove -> max(needBandH, min(48.0, safeTwoBandH))
+            twoFull -> max(needBandH, min(48.0, fullTwoBandH))
+            fitsAboveTitle -> safeAboveTitleH
             else -> usableH
         }
-
-        val overlapModel = min(usableW * scaleDen * 0.03, 2500.0)
-        // 各シートの各帯を順に切り出す (表題欄に掛かる帯だけ幅を leftOfTitleW に制限)
         val sheets = mutableListOf<SheetPlan>()
-        var cursorU = minU
-        var sheetIdx = 0
-        val maxSheetsGuard = 20
 
-        while (cursorU < maxU - 1e-3 && sheetIdx < maxSheetsGuard) {
-            val bands = mutableListOf<ViewportBand>()
-            for (localIdx in 0 until bandsPerSheet) {
-                if (cursorU >= maxU - 1e-3) break
-                val paperCy = when {
-                    bandsPerSheet == 2 && fitsTwoAboveTitle -> {
-                        // 表題欄の上 [safeAboveTitleBottom .. usableTop] の中で2段をバランス良く配置
-                        val blockH = bandPaperH * 2.0 + bandGapMm
-                        val blockTop = (usableTop + safeAboveTitleBottom + blockH) / 2.0
-                        if (localIdx == 0) blockTop - bandPaperH / 2.0
-                        else blockTop - bandPaperH - bandGapMm - bandPaperH / 2.0
-                    }
-                    bandsPerSheet == 2 -> {
-                        if (localIdx == 0) usableTop - bandPaperH / 2.0
-                        else usableBottom + bandPaperH / 2.0
-                    }
-                    bandPaperH <= safeAboveTitleH -> (safeAboveTitleBottom + usableTop) / 2.0
-                    else -> usableCenterY
-                }
-                val bandBottom = paperCy - bandPaperH / 2.0
-                val overlapsTitleY = bandBottom < titleTop + 2.0
-                val maxBandPaperW = if (overlapsTitleY) leftOfTitleW else usableW
-                val maxBandModelW = maxBandPaperW * scaleDen
-
-                val remainingU = maxU - cursorU
-                val actualModelW = min(maxBandModelW, remainingU)
-                val actualPaperW = max(30.0, actualModelW / scaleDen)
-                val paperCx = usableLeft + actualPaperW / 2.0
-                val uCenter = cursorU + actualModelW / 2.0
-                val centerModel = uvToModel(uCenter, midV)
-
-                bands.add(
-                    ViewportBand(
-                        paperCenterX = paperCx,
-                        paperCenterY = paperCy,
-                        paperWidth = actualPaperW,
-                        paperHeight = bandPaperH,
-                        viewCenterX = centerModel.x,
-                        viewCenterY = centerModel.y,
-                        viewHeight = bandPaperH * scaleDen,
-                        twistAngleDeg = twistDeg,
-                    )
-                )
-
-                val nextCursor = cursorU + actualModelW
-                if (nextCursor >= maxU - 1e-3) {
-                    cursorU = maxU
-                } else {
-                    cursorU = (nextCursor - overlapModel).coerceAtLeast(cursorU + 1000.0)
-                }
-            }
-            if (bands.isNotEmpty()) {
-                sheetIdx++
-                sheets.add(
-                    SheetPlan(
-                        layoutName = "Layout$sheetIdx",
-                        sheetNumber = sheetIdx,
-                        totalSheets = 0, // 後で確定枚数を埋める
-                        bands = bands,
-                    )
-                )
-            }
+        fun addSheet(bands: List<ViewportBand>) {
+            check(sheets.size < MAX_SHEETS) { "DXF auto-layout exceeds $MAX_SHEETS sheets at 1/$scaleDen" }
+            val number = sheets.size + 1
+            sheets += SheetPlan("Layout$number", number, 0, bands)
         }
 
-        val totalSheets = sheets.size
-        val finalizedSheets = sheets.map { it.copy(totalSheets = totalSheets) }
-        return PaperLayoutPlan(scaleDen, finalizedSheets)
+        fun seamAfter(cursor: Double, limit: Double): Double {
+            if (limit >= endU) return endU
+            return stations.lastOrNull {
+                it <= limit && it >= limit - 15.0 * scaleDen && it > cursor + overlap
+            } ?: limit
+        }
+
+        // A winding route can span more than a page even within one longitudinal slice.
+        // Tile those slices across the transverse direction at the same scale.
+        if (needBandH > usableH) {
+            var left = startU
+            while (left < endU - 1e-3) {
+                val right = seamAfter(left, min(left + modelWidth, endU))
+                val slice = outlines.mapNotNull { outline ->
+                    val clipped = clip(clip(outline, left, keepAbove = true) { it.x }, right, keepAbove = false) { it.x }
+                    if (clipped.isEmpty()) null else bounds(clipped)
+                }
+                val depth = safeAboveTitleH * scaleDen
+                if (slice.isNotEmpty()) {
+                    var low = slice.minOf { it.minV } - 2 * scaleDen
+                    val high = slice.maxOf { it.maxV } + 2 * scaleDen
+                    while (true) {
+                        val center = min(low + depth / 2, max(low, high - depth / 2))
+                        addSheet(listOf(band(left, (right - left) / scaleDen, center,
+                            safeAboveTitleBottom, safeAboveTitleH, usableLeft)))
+                        if (center + depth / 2 >= high - 1e-3) break
+                        low = center + depth / 2 - overlap
+                    }
+                }
+                if (right >= endU - 1e-3) break
+                left = right - overlap
+            }
+            return PaperLayoutPlan(scaleDen, sheets.map { it.copy(totalSheets = sheets.size) })
+        }
+
+        var cursor = startU
+        while (cursor < endU - 1e-3) {
+            check(sheets.size < MAX_SHEETS) { "DXF auto-layout exceeds $MAX_SHEETS sheets at 1/$scaleDen" }
+            val bands = mutableListOf<ViewportBand>()
+            for (index in 0 until perSheet) {
+                if (cursor >= endU - 1e-3) break
+                val safeBottom = when {
+                    twoAbove -> (usableTop + safeAboveTitleBottom - (height * 2 + bandGapMm)) / 2 +
+                        (1 - index) * (height + bandGapMm)
+                    perSheet == 2 -> if (index == 0) usableTop - height else usableBottom
+                    fitsAboveTitle -> safeAboveTitleBottom
+                    else -> usableBottom
+                }
+                val naturalEnd = min(cursor + modelWidth, endU)
+                fun endAt(bottom: Double): Double {
+                    var limit = naturalEnd
+                    for (obstacle in obstacles) {
+                        if (bottom >= obstacle.top || bottom + height <= obstacle.bottom) continue
+                        val leftU = cursor + (obstacle.left - usableLeft) * scaleDen
+                        val rightU = cursor + (obstacle.right - usableLeft) * scaleDen
+                        val lowV = midV + (obstacle.bottom - bottom - height / 2) * scaleDen
+                        val highV = midV + (obstacle.top - bottom - height / 2) * scaleDen
+                        for (i in outlines.indices) {
+                            val box = footprints[i]
+                            if (box.minV >= highV || box.maxV <= lowV || box.maxU <= leftU || box.minU >= rightU) continue
+                            val lowClip = clip(outlines[i], lowV, keepAbove = true) { it.y }
+                            val intersection = clip(lowClip, highV, keepAbove = false) { it.y }
+                            val firstU = intersection.minOfOrNull { it.x } ?: continue
+                            val lastU = intersection.maxOf { it.x }
+                            if (lastU > leftU && firstU < rightU) {
+                                limit = min(limit, max(leftU, firstU) - scaleDen * 0.01)
+                            }
+                        }
+                    }
+                    return limit
+                }
+                // Try the upper part of the page for a tall two-band layout.
+                // When the title would block the start, move the viewport below it.
+                val preferredBottom = if (upperTitle != null && perSheet == 2 && !twoAbove && index == 0)
+                    paperTop - height else safeBottom
+                val preferredEnd = endAt(preferredBottom)
+                val bottom = if (preferredEnd > cursor + overlap) preferredBottom else safeBottom
+                val end = seamAfter(cursor, if (bottom == preferredBottom) preferredEnd else endAt(safeBottom))
+                check(end > cursor) { "DXF band is blocked by a title at 1/$scaleDen" }
+                bands += band(cursor, (end - cursor) / scaleDen, midV, bottom, height, usableLeft)
+                if (end >= endU - 1e-3) {
+                    cursor = endU
+                } else {
+                    check(end - cursor > overlap) { "DXF band cannot advance at 1/$scaleDen" }
+                    cursor = end - overlap
+                }
+            }
+            addSheet(bands)
+        }
+        return PaperLayoutPlan(scaleDen, sheets.map { it.copy(totalSheets = sheets.size) })
+    }
+
+    private fun bounds(points: List<PointXY>) = BoundsUV(
+        points.minOf { it.x }, points.maxOf { it.x }, points.minOf { it.y }, points.maxOf { it.y },
+    )
+
+    private inline fun clip(
+        points: List<PointXY>,
+        edge: Double,
+        keepAbove: Boolean,
+        coordinate: (PointXY) -> Double,
+    ): List<PointXY> = buildList {
+        if (points.isEmpty()) return@buildList
+        var previous = points.last()
+        var oldDistance = coordinate(previous) - edge
+        for (point in points) {
+            val distance = coordinate(point) - edge
+            val inside = if (keepAbove) distance >= 0 else distance <= 0
+            val wasInside = if (keepAbove) oldDistance >= 0 else oldDistance <= 0
+            if (inside != wasInside) {
+                val t = oldDistance / (oldDistance - distance)
+                add(PointXY(previous.x + t * (point.x - previous.x), previous.y + t * (point.y - previous.y)))
+            }
+            if (inside) add(point)
+            previous = point
+            oldDistance = distance
+        }
     }
 
     private data class BoundsUV(val minU: Double, val maxU: Double, val minV: Double, val maxV: Double)

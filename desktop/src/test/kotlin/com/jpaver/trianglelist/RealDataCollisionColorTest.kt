@@ -34,7 +34,8 @@ class RealDataCollisionColorTest {
         val csvFile = File(repoRoot(), "samples/8.25_bad.csv")
         assertTrue(csvFile.exists(), "実データが無い: ${csvFile.absolutePath}")
 
-        val dxf = WebDrawingExport.buildDxfText(csvFile.readText(ms932))
+        // 自動退避を切り、衝突する配置をオーバーレイ検証に使う。
+        val dxf = WebDrawingExport.buildDxfText(csvFile.readText(ms932), "", false, 3.5f, false)
         val parsed = DxfParser().parse(dxf)
         val report = DxfOverlapAnalyzer.analyze(parsed)
         val kinds = report.collisionKindByText

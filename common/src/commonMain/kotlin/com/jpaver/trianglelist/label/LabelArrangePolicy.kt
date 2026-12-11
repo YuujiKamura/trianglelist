@@ -73,9 +73,10 @@ object LabelArrange {
     fun run(
         list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>,
         textSize: Float,
+        enabled: Boolean = LabelArrangePolicy.enabled,
     ) {
         if (textSize <= 0f) return
-        if (!LabelArrangePolicy.enabled) return
+        if (!enabled) return
         LabelArrangeReset.reset(list)
         NumberCircleEscape.apply(list, NumberCircleEscape.solve(list, textSize))
         DimensionTextEscape.apply(list, DimensionTextEscape.solve(list, textSize))

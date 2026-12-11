@@ -1,9 +1,6 @@
 package com.jpaver.trianglelist.web
 
 import com.jpaver.trianglelist.datamanager.CsvCodec
-import com.jpaver.trianglelist.label.DimensionTextEscape
-import com.jpaver.trianglelist.label.NumberCircleEscape
-import com.jpaver.trianglelist.scale.TextSizePolicy
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
 import com.jpaver.trianglelist.datamanager.SfcWriter
 import com.jpaver.trianglelist.editmodel.Rectangle
@@ -41,7 +38,7 @@ object WebDrawingExport {
      * これらをヘッダ値として誤読しない — 誤読すると図面番号欄に "TextSize, 30"、
      * 施工者欄に "ListAngle, 0" が印字される (2026-06-12 図面枠の画面目視で発見)
      */
-    private val META_LABELS = setOf("ListAngle", "TextSize", "Deduction")
+    private val META_LABELS = setOf("ListAngle", "TextSize", "TextSizeMm", "Deduction")
 
     /**
      * CSV ヘッダ行 → 工事名/路線名/業者名/図面番号。
@@ -135,32 +132,16 @@ object WebDrawingExport {
     fun buildDxfText(csv: String, overridesJson: String, numReverse: Boolean): String =
         buildDxfText(csv, overridesJson, numReverse, null)
 
-    /**
-     * 寸法値を紙 mm 指定で書き出す経路 (2026-08-27)。dimTextPaperMm に値を渡すと、
-     * 寸法値・番号・測点名の大きさを TextScaleCalculator の固定表ではなく
-     * 「紙面基準」で決める ── JIS Z 8313 の 3.5mm が「視認できる最低限」であり、
-     * 図面の縮尺が決まれば model 上の大きさは一意に決まるため (TextSizePolicy 参照)。
-     *
-     * null なら従来どおり (固定表)。既定を紙面基準へ切り替えるのは、寸法値どうしの
-     * 自動退避が入ってから ── 今切り替えると重なったままの図面が出るだけになる
-     * (実データ 8.25 は JIS サイズで 57 寸法中 16 件が衝突)。
-     */
+    /** Desktop callers can set the paper height. Web exports use the automatic height. */
     fun buildDxfText(csv: String, overridesJson: String, numReverse: Boolean, dimTextPaperMm: Float?): String =
-        buildDxfText(csv, overridesJson, numReverse, dimTextPaperMm, false)
+        buildDxfText(csv, overridesJson, numReverse, dimTextPaperMm, null)
 
-    /**
-     * escapeNumbers=true で自動退避を掛ける。順番は user 指示の梯子どおり:
-     *   1. 番号サークルを辺方向へスライド (NumberCircleEscape) ── 自由に動ける方が先
-     *   2. 残った文字どうしの重なりを寸法値の配置変更で解く (DimensionTextEscape、
-     *      少しスライド → だめなら旗揚げ)
-     * 既定 false = 従来出力そのまま。
-     */
     fun buildDxfText(
         csv: String,
         overridesJson: String,
         numReverse: Boolean,
         dimTextPaperMm: Float?,
-        escapeNumbers: Boolean,
+        escapeNumbers: Boolean?,
     ): String = buildDxfText(csv, overridesJson, numReverse, dimTextPaperMm, escapeNumbers, paperSpaceAutoLayout = true)
 
     fun buildDxfText(
@@ -168,7 +149,7 @@ object WebDrawingExport {
         overridesJson: String,
         numReverse: Boolean,
         dimTextPaperMm: Float?,
-        escapeNumbers: Boolean,
+        escapeNumbers: Boolean?,
         paperSpaceAutoLayout: Boolean,
     ): String {
         val header = parseHeader(csv)
@@ -184,22 +165,11 @@ object WebDrawingExport {
             isReverse_ = numReverse
             this.paperSpaceAutoLayout = paperSpaceAutoLayout
         }
-        if (escapeNumbers) {
-            // arrangePointNumbers (既定位置の決定) の後に掛ける。退避は「既定位置で
-            // 衝突している時だけ」動くので、既定位置が確定していないと判定できない
-            val dimModelSize = dimTextPaperMm?.let {
-                TextSizePolicy.paperToModel(it, trilist.getPrintScale(1f) * 100f) /
-                    TextSizePolicy.MM_PER_MODEL_UNIT
-            } ?: trilist.getPrintTextScale(1f, "dxf")
-            // アプリ経路と同じ入口を通す (手順と設定判定は LabelArrange が持つ)
-            com.jpaver.trianglelist.label.LabelArrange.run(mixedDxf, dimModelSize)
-        }
-        if (dimTextPaperMm != null && dimTextPaperMm > 0f) {
-            // 縮尺分母 = getPrintScale の倍率 × 100 (0.5 → 1/50、1.5 → 1/150。
-            // getPrintTextScale が printScale × 10 を表の key にしているのと同じ対応)
-            val denominator = trilist.getPrintScale(1f) * 100f
-            writer.textscale_ = TextSizePolicy.paperToModel(dimTextPaperMm, denominator) /
-                TextSizePolicy.MM_PER_MODEL_UNIT
+        writer.dimensionTextPaperMm = dimTextPaperMm
+        writer.arrangeLabels = escapeNumbers == null ||
+            (escapeNumbers && com.jpaver.trianglelist.label.LabelArrangePolicy.enabled)
+        if (!paperSpaceAutoLayout && escapeNumbers == true) {
+            com.jpaver.trianglelist.label.LabelArrange.run(mixedDxf, writer.textscale_)
         }
         writer.titleTri_ = TitleParamStr()
         writer.titleDed_ = TitleParamStr()

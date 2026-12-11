@@ -6,7 +6,8 @@ import com.jpaver.trianglelist.viewmodel.formattedString
 class DxfEntity(
     private val handleGen: HandleGen,
     private var unitscale_: Float,
-    private var activeLayer: String = "0"
+    private var activeLayer: String = "0",
+    private val preciseModelTextHeight: Boolean = false,
 ) {
     private var ownerHandle: String = "36"
     private var isPaperSpace: Boolean = false
@@ -38,7 +39,7 @@ class DxfEntity(
 
         val handle = handleGen.new()
         handleSink?.add(handle)
-        val heightStr = if (isPaperSpace) ts.formattedString(2) else ts.formattedString(0)
+        val heightStr = if (isPaperSpace || preciseModelTextHeight) ts.formattedString(2) else ts.formattedString(0)
 
         val styleName = if (isPaperSpace) "Standard" else "DimStandard"
         writer.append("0\nTEXT\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")

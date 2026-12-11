@@ -372,35 +372,24 @@ open class DrawingFileWriter {
      * 旗線・情報テキスト・円 (Circle) / 矩形 (Box) を RED で描く。
      */
     open fun writeDeduction( ded: Deduction){
-        val textSize = textscale_
-        val infoStrLength = ded.infoStr.length * textSize + 0.3f
-        val point = ded.point
-        val pointFlag = ded.pointFlag
-        var textOffsetX = 0f
-        if (ded.type == "Box") textOffsetX = -0.5f
+        val (labelStart, labelEnd) = deductionLabelLine(ded)
+        writeLine(ded.point, ded.pointFlag, RED)
+        writeTextAndLine(ded.infoStr, labelStart, labelEnd, textscale_, 1f)
 
-        if (point.x <= pointFlag.x) {  // pointFlag が pt より右
-            writeLine(point, pointFlag, RED)
-            writeTextAndLine(
-                ded.infoStr,
-                pointFlag,
-                pointFlag.plus((infoStrLength + textOffsetX).toDouble(), 0.0),
-                textSize,
-                1f
-            )
-        } else {                       // pointFlag が pt より左
-            writeLine(point, pointFlag, RED)
-            writeTextAndLine(
-                ded.infoStr,
-                pointFlag.plus((-ded.getInfo().length * textSize - textOffsetX).toDouble(), 0.0),
-                pointFlag,
-                textSize,
-                1f
-            )
-        }
-
-        if (ded.type == "Circle") writeCircle(point, ded.lengthX / 2, RED, 1f)
+        if (ded.type == "Circle") writeCircle(ded.point, ded.lengthX / 2, RED, 1f)
         if (ded.type == "Box") writeDedRect(ded)
+    }
+
+    protected fun deductionLabelLine(ded: Deduction): Pair<com.example.trilib.PointXY, com.example.trilib.PointXY> {
+        val flag = ded.pointFlag
+        val offset = if (ded.type == "Box") -0.5f else 0f
+        return if (ded.point.x <= flag.x) {
+            val length = ded.infoStr.length * textscale_ + 0.3f + offset
+            flag to flag.plus(length.toDouble(), 0.0)
+        } else {
+            val length = -ded.getInfo().length * textscale_ - offset
+            flag.plus(length.toDouble(), 0.0) to flag
+        }
     }
 
     /** Box 控除の矩形 4 辺。setBox はモデル単位 1.0 で箱を作る (DXF を正) */
@@ -533,7 +522,11 @@ open class DrawingFileWriter {
         ))
     }
 
-    fun writeTopTitle(scale: Float = 1f, textsize: Float ){
+    fun writeTopTitle(scale: Float = 1f, textsize: Float) {
+        drawScene(buildTopTitlePrims(scale))
+    }
+
+    protected fun buildTopTitlePrims(scale: Float = 1f): List<DrawPrim> {
         // 上のタイトル (用紙上中央アンカー)。 cx = 用紙横中心、 y は外枠上辺基準で配置。
         // 2026-06-18 user 方針「画面と図面で同じレイアウト (冪等)」 + 「すべての部品が外枠基準」 ──
         // outerMarginCm を変えれば title 群も外枠上辺に追従する。 旧コードは y=paperHcm-2.6 直値
@@ -620,7 +613,7 @@ open class DrawingFileWriter {
             prims.add(DrawPrim.Text(subtitleText, com.example.trilib.PointXY(cx, ty - subtitleLineGap, scale), WHITE, areaFs.value * scale, 1, 1, 0.0, scale))
         }
 
-        drawScene(prims)
+        return prims
     }
 
     fun calculateAndSetZumenAreaText(shapes: List<CycleShape>, deductions: List<Deduction>) {

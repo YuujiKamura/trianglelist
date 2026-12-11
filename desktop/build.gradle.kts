@@ -115,6 +115,14 @@ tasks.register<JavaExec>("csvToDxf") {
     mainClass.set("CsvToDxfMainKt")
 }
 
+tasks.register<JavaExec>("autoLayoutDxf") {
+    group = "application"
+    description = "CSV から自動レイアウト DXF を生成"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("AutoLayoutDxfMainKt")
+    workingDir = rootProject.projectDir
+}
+
 // テストタスクの設定
 // 依存は junit:junit:4.13.2 のため useJUnit() (Platform=JUnit 5 ではない)
 tasks.test {

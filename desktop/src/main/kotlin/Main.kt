@@ -42,7 +42,7 @@ fun main(args: Array<String>) = application {
     val useAwtViewer = args.contains("--viewer=awt")
     // DXF/SFCファイルパスを取得（オプション以外の引数）
     // --textmm=<紙 mm>: CSV から起こす時の寸法値サイズを紙面基準で指定する。
-    // 既定 (未指定) は従来の固定表。JIS Z 8313 の寸法値は 3.5mm
+    // 既定 (未指定) は紙面 2.5 mm
     val dimTextPaperMm = args.firstOrNull { it.startsWith("--textmm=") }?.substringAfter("=")?.toFloatOrNull()
     // --escape: 番号サークルの自動退避を掛けて書き出す (CSV から起こす時のみ)
     val escapeNumbers = args.contains("--escape")
@@ -96,7 +96,7 @@ private fun csvToDxfForViewer(
     val ms932 = java.nio.charset.Charset.forName("MS932")
     val csvFile = File(csvPath).absoluteFile
     val dxf = com.jpaver.trianglelist.web.WebDrawingExport
-        .buildDxfText(csvFile.readText(ms932), "", false, dimTextPaperMm, escapeNumbers)
+        .buildDxfText(csvFile.readText(ms932), "", false, dimTextPaperMm)
     val outDir = File(System.getProperty("user.dir"), "build/viewer-dxf").apply { mkdirs() }
     val suffix = (dimTextPaperMm?.let { "_" + it.toString().replace('.', 'p') + "mm" } ?: "") +
         (if (escapeNumbers) "_esc" else "")

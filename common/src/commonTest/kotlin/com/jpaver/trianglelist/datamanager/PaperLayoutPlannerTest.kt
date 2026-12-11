@@ -71,4 +71,37 @@ class PaperLayoutPlannerTest {
         assertEquals("Layout2", plan.sheets[1].layoutName)
         assertEquals(plan.sheets.size, plan.sheets[0].totalSheets)
     }
+    @Test
+    fun corridorScaleIsCappedEvenWhenExplicitlyRequested() {
+        val points = listOf(PointXY(0.0, 0.0), PointXY(900000.0, 0.0), PointXY(900000.0, 4000.0))
+        assertEquals(250.0, PaperLayoutPlanner.plan(points, Paper.A3_LAND, 500.0).scaleDen)
+    }
+
+    @Test
+    fun longCorridorUsesMoreThanTwentySheetsOrReportsSafetyLimit() {
+        fun corridor(length: Double) = listOf(
+            PointXY(0.0, 0.0), PointXY(length, 0.0), PointXY(length, 4000.0), PointXY(0.0, 4000.0),
+        )
+        assertTrue(PaperLayoutPlanner.plan(corridor(5000000.0), Paper.A3_LAND).sheets.size > 20)
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            PaperLayoutPlanner.plan(corridor(50000000.0), Paper.A3_LAND)
+        }
+    }
+
+    @Test
+    fun nearbyStationSetsBandEndWithoutChangingVertexScale() {
+        val points = (0..30).flatMap { i ->
+            listOf(PointXY(i * 10000.0, 0.0), PointXY(i * 10000.0, 4000.0))
+        }
+        val baseline = PaperLayoutPlanner.plan(points, Paper.A3_LAND)
+        val first = baseline.sheets.first().bands.first()
+        val end = first.viewCenterX + first.paperWidth * baseline.scaleDen / 2
+        val station = PointXY(end - 1000.0, 2000.0)
+        val withStation = PaperLayoutPlanner.plan(points, Paper.A3_LAND) {
+            PaperLayoutPlanner.Content(stationsMm = listOf(station))
+        }
+        val snapped = withStation.sheets.first().bands.first()
+        assertEquals(baseline.scaleDen, withStation.scaleDen)
+        assertEquals(station.x, snapped.viewCenterX + snapped.paperWidth * withStation.scaleDen / 2, 1e-6)
+    }
 }
