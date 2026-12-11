@@ -1,0 +1,27 @@
+package com.jpaver.trianglelist.datamanager
+
+data class DrawingConventions(
+    val dimensionTextMm: Float = 2.5f,
+    val minimumDimensionTextMm: Float = 1.8f,
+    val routeScaleLimit: Double = 250.0,
+    val routeAspectRatio: Double = 2.2,
+    val maxSheets: Int = 100,
+    val layoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
+    val bandGapMm: Double = 4.0,
+    val detachedBandGapMm: Double = 10.0,
+    val legacyBandGapMm: Double = 8.0,
+    val nextSheetText: String = "{page}/{total}へ続く",
+    val previousSheetText: String = "{page}/{total}からの続き",
+    val nextRowText: String = "下段へ続く",
+    val previousRowText: String = "上段からの続き",
+    val seamTextMm: Double = 3.5,
+    val seamPaddingMm: Double = 1.5,
+    val seamClearanceMm: Double = 2.0,
+    val seamExtensionMm: Double = 6.0,
+    val seamSlideLimitMm: Double = 30.0,
+    val repeatSeamDimension: Boolean = true,
+) {
+    companion object {
+        val STANDARD = DrawingConventions()
+    }
+}

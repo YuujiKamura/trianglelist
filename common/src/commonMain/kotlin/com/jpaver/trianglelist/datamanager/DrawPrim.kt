@@ -23,6 +23,7 @@ sealed interface DrawPrim {
         val p2: PointXY,
         val color: Int,
         val scale: Float = 1f,
+        val annotation: Boolean = false,
     ) : DrawPrim
 
     data class Rect(

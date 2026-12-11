@@ -5,6 +5,8 @@ import com.jpaver.trianglelist.dxf.DxfConstants
 import com.jpaver.trianglelist.editmodel.CycleShape
 import com.jpaver.trianglelist.editmodel.EditList
 import com.jpaver.trianglelist.label.LabelArrange
+import com.jpaver.trianglelist.label.CollisionField
+import com.jpaver.trianglelist.label.LabelBox
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
@@ -18,7 +20,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     override var dedlist_: DeductionList = DeductionList(),
                     override var zumeninfo: ZumenInfo = ZumenInfo(),
                     override var titleTri_: TitleParamStr = TitleParamStr(),
-                    override var titleDed_: TitleParamStr = TitleParamStr()
+                    override var titleDed_: TitleParamStr = TitleParamStr(),
+                    val conventions: DrawingConventions = DrawingConventions.STANDARD
 ): DrawingFileWriter() {
     //region parameters
     lateinit var writer: Appendable
@@ -70,7 +73,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
      * に分割する。false の場合は従来のモデル空間枠出力を維持する。
      */
     var paperSpaceAutoLayout: Boolean = true
-    var routeLayoutMode = RouteLayoutMode.VIEWPORT
+    var routeLayoutMode = conventions.layoutMode
 
     // save() で確定した縮尺。writeEntities のペーパー空間 VIEWPORT が同じ値を使う
     private var currentPrintScale: PrintScale = PrintScale(1f, 50f)
@@ -140,7 +143,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         // Keep route order when reverse numbering changes only the displayed labels.
         val routeTriangles = trilistNumbered.trilist
-        val route = if (RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() })) {
+        val route = if (RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() }, conventions)) {
             planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
                 shift, upperTitle.bottom, requestedDen, prepareLabels)
         } else null
@@ -151,6 +154,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             outerMarginMm = outerMarginCm * 10.0,
             upperTitle = upperTitle,
             splitLongRoutes = false,
+            conventions = conventions,
         ) { denominator ->
             prepareLabels(denominator)
             PaperLayoutPlanner.Content(
@@ -200,6 +204,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
 
         val clips = route?.clips.orEmpty().iterator()
+        val frozen = route?.frozenLayers.orEmpty().iterator()
         for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
             val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
             val layoutHandle = if (sheetIndex == 0) "35" else handleGen.new()
@@ -243,6 +248,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         ownerHandle = blockRecordHandle,
                         twistAngleDeg = band.twistAngleDeg,
                         clipHandle = clipHandle,
+                        frozenLayers = if (frozen.hasNext()) frozen.next() else emptyList(),
                     )
                 )
             }
@@ -336,6 +342,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 if (route?.clips.isNullOrEmpty()) emptyList() else listOf("C-VPRT-CLIP"),
             primaryPaperExtDictHandle = layout1ExtDictHandle,
             extraLayouts = extraLayoutBlocks,
+            additionalLayers = route?.layerHandles.orEmpty(),
         )
 
         writer.append("0\nSECTION\n2\nENTITIES\n")
@@ -344,12 +351,20 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         activeLayer = "C-COL-HATCH"
         dxfEntity.setActiveLayer(activeLayer)
         if (route == null) drawAllHatches(trilistNumbered, traps_, trapTris_)
-        else drawScene(route.primitives.filterIsInstance<DrawPrim.Hatch>())
+        else drawScene(route.runs.flatMap { it.geometry }.filterIsInstance<DrawPrim.Hatch>())
 
         activeLayer = "0"
         dxfEntity.setActiveLayer(activeLayer)
         if (route == null) drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
-        else drawScene(route.primitives.filterNot { it is DrawPrim.Hatch })
+        else {
+            for ((index, run) in route.runs.withIndex()) {
+                dxfEntity.setActiveLayer("0")
+                drawScene(run.geometry.filterNot { it is DrawPrim.Hatch })
+                dxfEntity.setActiveLayer(routeLayer(index).takeIf { it in route.layerHandles } ?: "0")
+                drawScene(run.annotations)
+            }
+            dxfEntity.setActiveLayer("0")
+        }
 
         if (isReverse_) {
             trilistNumbered = trilistNumbered.reverse()
@@ -358,7 +373,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val last = plan.sheets.last().bands.last()
             val right = if (route.clips.isEmpty()) {
                 (last.viewCenterX + last.paperWidth * plan.scaleDen / 2) / 1000
-            } else route.primitives.flatMap(::routeOutline).maxOf { it.x }
+            } else route.runs.flatMap { it.geometry + it.annotations }.flatMap(::routeOutline).maxOf { it.x }
             calculationOffset = PointXY(right + 10, 0.0)
         }
         try {
@@ -383,11 +398,23 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         )
     }
 
+    private data class RouteRun(val geometry: List<DrawPrim>, val annotations: List<DrawPrim>) {
+        fun map(transform: (DrawPrim) -> DrawPrim) = RouteRun(geometry.map(transform), annotations.map(transform))
+    }
+
     private data class RouteOutput(
         val plan: PaperLayoutPlanner.PaperLayoutPlan,
-        val primitives: List<DrawPrim>,
+        val runs: List<RouteRun>,
         val clips: List<List<PointXY>>,
+        val layerHandles: Map<String, String>,
+        val frozenLayers: List<List<String>>,
     )
+
+    private fun routeLayer(run: Int) = "C-ROUTE-ANNOT-${run + 1}"
+
+    private fun isRouteAnnotation(primitive: DrawPrim): Boolean =
+        primitive is DrawPrim.Text || primitive is DrawPrim.Circle ||
+            primitive is DrawPrim.Line && primitive.annotation
 
     private fun routeOutline(prim: DrawPrim): List<PointXY> = when (prim) {
         is DrawPrim.Line -> listOf(prim.p1, prim.p2)
@@ -422,13 +449,25 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         var seamSideA = emptyList<List<DrawPrim>>()
         val indexByNumber = triangles.withIndex().associate { (index, triangle) -> triangle.mynumber to index }
         val parentIndex = triangles.map { indexByNumber[it.parentnumber] }
+        val vertices = triangles.map { it.vertices() }
+        data class Seam(val child: Int, val parent: Int, val edge: Pair<PointXY, PointXY>)
+        val incident = List(triangles.size) { mutableListOf<Seam>() }
+        for ((child, parent) in parentIndex.withIndex()) {
+            if (parent == null || child == parent) continue
+            val edge = sharedEdge(vertices[child], vertices[parent]) ?: (vertices[child][0] to vertices[child][1])
+            val seam = Seam(child, parent, edge)
+            incident[child] += seam
+            incident[parent] += seam
+        }
         val origin = PointXY(0.0, 0.0)
+        lateinit var seamSigns: RouteSeamSigns
+        var paperUnits = 1.0
 
         fun scene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
             for (index in indices) {
                 addAll(shapes[index].map { it.place(angle, origin) })
                 // The parent sits in another band: write the shared side here too.
-                if (parentIndex[index]?.let { it !in indices } == true) {
+                if (conventions.repeatSeamDimension && parentIndex[index]?.let { it !in indices } == true) {
                     addAll(seamSideA[index].map { it.place(angle, origin) })
                 }
             }
@@ -440,8 +479,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 // The DXF box writer reverses the stored angle.
                 deduction.shapeAngle = -(source.shapeAngle) + angle
                 val (start, end) = deductionLabelLine(deduction)
-                add(DrawPrim.Line(deduction.point, deduction.pointFlag, RED))
-                add(DrawPrim.Line(start, end, RED))
+                add(DrawPrim.Line(deduction.point, deduction.pointFlag, RED, annotation = true))
+                add(DrawPrim.Line(start, end, RED, annotation = true))
                 val anchor = start.plus(textscale_.toDouble(), textscale_.toDouble() * 0.2)
                 add(DrawPrim.Text(deduction.infoStr, anchor, RED, textscale_, 0, 1))
                 when (deduction.type) {
@@ -454,11 +493,50 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             }
         }
+        fun crossedSeams(indices: IntRange) = indices.asSequence().flatMap { incident[it].asSequence() }
+            .filter { (it.child in indices) != (it.parent in indices) }
+
+        fun signs(
+            indices: IntRange,
+            angle: Double,
+            base: List<DrawPrim>,
+            text: (Seam) -> String,
+            planning: Boolean = false,
+        ): List<DrawPrim> {
+            val seams = crossedSeams(indices).toList()
+            if (seams.isEmpty()) return emptyList()
+            val geometry = CollisionField()
+            val labels = CollisionField()
+            for (primitive in base) {
+                when (primitive) {
+                    is DrawPrim.Line -> (if (isRouteAnnotation(primitive)) labels else geometry)
+                        .addEdge("line", primitive.p1, primitive.p2)
+                    is DrawPrim.Text -> {
+                        val corners = routeOutline(primitive)
+                        val center = corners[0].plus(corners[2]).scale(0.5)
+                        labels.addBox("text", LabelBox(center, corners[0].lengthTo(corners[1]),
+                            corners[1].lengthTo(corners[2]), primitive.angle))
+                    }
+                    is DrawPrim.Circle -> labels.addCircle("circle", primitive.center, primitive.size.toDouble())
+                    else -> Unit
+                }
+            }
+            val first = centers[indices.first].rotate(origin, angle)
+            val last = centers[indices.last].rotate(origin, angle)
+            val center = first.plus(last).scale(0.5)
+            return seams.flatMap { seam ->
+                val edge = seam.edge.first.rotate(origin, angle) to seam.edge.second.rotate(origin, angle)
+                seamSigns.place(edge, text(seam), center, geometry, labels, planning)
+            }
+        }
         val route = RouteLayoutPlanner.plan(
-            triangles.map { it.vertices() }, triangles.indices.filter { triangles[it].name.isNotBlank() }.toSet(),
+            vertices, triangles.indices.filter { triangles[it].name.isNotBlank() }.toSet(),
             paper, outerMarginCm * 10.0, upperTitleBottom, requestedDen,
+            conventions = conventions,
             prepare = { den ->
                 prepareLabels(den)
+                seamSigns = RouteSeamSigns(conventions, den, WHITE)
+                paperUnits = 1000 / den
                 shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
                 seamSideA = triangles.map(::buildSuppressedSideAPrims)
                 traps_.forEachIndexed { index, rectangle ->
@@ -473,59 +551,47 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     )
                 }
             },
+            cleanStationCut = { indices, angle ->
+                if (routeLayoutMode == RouteLayoutMode.FILLET) true else {
+                    val next = indices.last + 1
+                    val base = scene(indices, angle)
+                    val own = base + signs(indices, angle, base, { "" }, planning = true)
+                    val other = scene(next..next, angle).filter(::isRouteAnnotation)
+                    fun outlines(items: List<DrawPrim>) = items.map(::routeOutline).filter { it.isNotEmpty() }
+                        .map { points -> points.map { it.scale(paperUnits) } }
+                    val intersections = RouteClipIntersections(routeClipPolygon(outlines(own)))
+                    outlines(other).none(intersections::intersects)
+                }
+            },
             outline = { indices, angle ->
-                scene(indices, angle).flatMap(::routeOutline)
+                val base = scene(indices, angle)
+                (base + signs(indices, angle, base, { "" }, planning = true)).flatMap(::routeOutline)
             },
         )
-        val placements = route.placements.iterator()
         val clips = mutableListOf<List<PointXY>>()
-        val primitives = mutableListOf<DrawPrim>()
-        // Where each run is printed: sheet number and row, to say where a cut route continues.
-        val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.indices.map { row -> sheet.sheetNumber to row } }
+        val paperTransforms = mutableListOf<(PointXY) -> PointXY>()
+        val runs = mutableListOf<RouteRun>()
+        val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }
         val runOf = IntArray(triangles.size).also { owner ->
             route.placements.forEachIndexed { run, placement -> placement.indices.forEach { owner[it] = run } }
         }
-        val sheetCount = route.plan.sheets.size
-        fun seamNotes(run: Int, placement: RouteLayoutPlanner.Placement): List<DrawPrim> = buildList {
-            val (sheet, row) = runSheets[run]
-            val ownCenter = placement.indices.flatMap { triangles[it].vertices() }
-                .let { points -> PointXY(points.map { it.x }.average(), points.map { it.y }.average()) }
-                .rotate(origin, placement.angle)
-            for (child in triangles.indices) {
-                val parent = parentIndex[child] ?: continue
-                val other = when {
-                    runOf[child] == run && runOf[parent] != run -> runOf[parent]
-                    runOf[parent] == run && runOf[child] != run -> runOf[child]
-                    else -> continue
-                }
-                val (otherSheet, otherRow) = runSheets[other]
-                val where = when {
-                    otherSheet != sheet -> "$otherSheet/$sheetCount"
-                    otherRow < row -> "上段"
-                    else -> "下段"
-                }
-                val note = if (other < run) "${where}から続く" else "${where}へ続く"
-                val edge = sharedEdge(triangles[child].vertices(), triangles[parent].vertices()) ?: continue
-                val a = edge.first.rotate(origin, placement.angle)
-                val b = edge.second.rotate(origin, placement.angle)
-                val lower = if (a.y < b.y) a else b
-                val height = textscale_.toDouble()
-                val width = note.length * height
-                // Below the seam's lower end (flags of deductions usually go up), reaching into this run's side.
-                val x = if (ownCenter.x >= lower.x) lower.x + height else lower.x - width - height
-                add(DrawPrim.Text(note, PointXY(x, lower.y - height * 2.5), WHITE, textscale_, 0, 1))
-            }
-        }
+        var nextRun = 0
         val plan = route.plan.copy(sheets = route.plan.sheets.map { sheet ->
             sheet.copy(bands = sheet.bands.map { band ->
-                val placement = placements.next()
-                val run = route.placements.indexOf(placement)
-                val aligned = scene(placement.indices, placement.angle) + seamNotes(run, placement)
+                val run = nextRun++
+                val placement = route.placements[run]
+                val base = scene(placement.indices, placement.angle)
+                val (annotations, geometry) = base.partition(::isRouteAnnotation)
+                val seamPrimitives = signs(placement.indices, placement.angle, base, { seam ->
+                    val target = if (runOf[seam.child] == run) runOf[seam.parent] else runOf[seam.child]
+                    seamSigns.text(target > run, sheet.sheetNumber, runSheets[target], runSheets.last())
+                })
+                val aligned = RouteRun(geometry, annotations + seamPrimitives)
                 if (routeLayoutMode == RouteLayoutMode.FILLET) {
-                    primitives += aligned.map { it.place(0.0, placement.offset) }
+                    runs += aligned.map { it.place(0.0, placement.offset) }
                     band
                 } else {
-                    primitives += aligned.map { it.fromPaperAlignment(placement.angle) }
+                    runs += aligned.map { it.fromPaperAlignment(placement.angle) }
                     val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
                         .minus(placement.offset)
                     val center = centered.rotate(origin, -placement.angle).scale(1000.0)
@@ -534,28 +600,24 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         band.paperCenterX + (point.x - centered.x) * scale,
                         band.paperCenterY + (point.y - centered.y) * scale,
                     )
-                    fun paperVertices(index: Int) = triangles[index].vertices().map { toPaper(it.rotate(origin, placement.angle)) }
-                    var clip = routeClipPolygon(aligned.map(::routeOutline).filter { it.isNotEmpty() }.map { outline ->
-                        outline.map(::toPaper)
-                    })
-                    // Cut the clip at the seams with the neighbouring runs, so their triangles and numbers stay out.
-                    val own = placement.indices.flatMap(::paperVertices)
-                    val keep = PointXY(own.map { it.x }.average(), own.map { it.y }.average())
-                    val seams = buildList {
-                        for (outside in triangles.indices) {
-                            if (outside in placement.indices) continue
-                            for (inside in placement.indices) {
-                                sharedEdge(paperVertices(inside), paperVertices(outside))?.let { add(it) }
-                            }
-                        }
-                    }
-                    for (edge in seams) clip = cutAtSeam(clip, edge, keep, own, slack = 0.0)
-                    clips += clip
+                    paperTransforms += { toPaper(it.rotate(origin, placement.angle)) }
+                    val outlines = (base + seamPrimitives).map(::routeOutline).filter { it.isNotEmpty() }
+                        .map { it.map(::toPaper) }
+                    clips += routeClipPolygon(outlines)
                     band.copy(viewCenterX = center.x, viewCenterY = center.y, twistAngleDeg = placement.angle)
                 }
             })
         })
-        return RouteOutput(plan, primitives, clips)
+        val annotationOutlines = runs.map { run -> run.annotations.map(::routeOutline).filter { it.isNotEmpty() } }
+        val frozenRuns = clips.mapIndexed { own, clip ->
+            val toPaper = paperTransforms[own]
+            val intersections = RouteClipIntersections(clip)
+            runs.indices.filter { other ->
+                other != own && annotationOutlines[other].any { intersections.intersects(it.map(toPaper)) }
+            }
+        }
+        val handles = frozenRuns.flatten().distinct().associate { routeLayer(it) to handleGen.new() }
+        return RouteOutput(plan, runs, clips, handles, frozenRuns.map { list -> list.map { handles.getValue(routeLayer(it)) } })
     }
 
     private fun DrawPrim.fromPaperAlignment(twist: Double): DrawPrim {
@@ -616,9 +678,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     private fun dimensionTextModelSize(denominator: Double): Float {
-        val paperMm = dimensionTextPaperMm ?: 2.5f
+        val paperMm = dimensionTextPaperMm ?: conventions.dimensionTextMm
         require(paperMm.isFinite()) { "DXF dimension text height must be finite" }
-        return (paperMm.coerceAtLeast(1.8f) * denominator / 1000.0).toFloat()
+        return (paperMm.coerceAtLeast(conventions.minimumDimensionTextMm) * denominator / 1000.0).toFloat()
     }
 
     private fun deductionOutlinesMm(deduction: Deduction): List<List<PointXY>> = buildList {
@@ -867,6 +929,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         ownerHandle: String = "32",
         twistAngleDeg: Double = 0.0,
         clipHandle: String? = null,
+        frozenLayers: List<String> = emptyList(),
     ): String {
         fun p(gc: Int, v: Any) { writer.append("${gc.toString().padStart(3)}\n$v\n") }
 
@@ -898,6 +961,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         p(45, viewHeight)            // モデル空間の表示高さ → 倍率 = 41/45
         p(50, 0.0); p(51, twistAngleDeg)       // snap angle / view twist
         p(72, 100)                   // circle zoom percent
+        frozenLayers.forEach { p(331, it) }
         p(90, if (clipHandle == null) flags else flags or 0x10000)
         clipHandle?.let { p(340, it) }
         p(1, "")                     // plot style sheet

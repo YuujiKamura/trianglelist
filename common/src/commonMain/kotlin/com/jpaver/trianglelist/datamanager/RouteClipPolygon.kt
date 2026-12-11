@@ -106,3 +106,51 @@ internal fun cutAtSeam(
     }
     return if (out.size >= 3) out else polygon
 }
+
+/** Intersections include partial labels and leaders that cross the clip with both endpoints outside. */
+internal class RouteClipIntersections(private val clip: List<PointXY>) {
+    private val bounds = Bounds(clip)
+    private val edges = clip.indices.map { Edge(clip[it], clip[(it + 1) % clip.size]) }
+
+    fun intersects(outline: List<PointXY>): Boolean {
+        if (!bounds.intersects(Bounds(outline))) return false
+        if (outline.any { contains(clip, it) }) return true
+        if (outline.size > 2 && clip.any { contains(outline, it) }) return true
+        return outline.indices.any { i ->
+            val edge = Edge(outline[i], outline[(i + 1) % outline.size])
+            edges.any(edge::intersects)
+        }
+    }
+
+    private fun contains(polygon: List<PointXY>, point: PointXY): Boolean {
+        var inside = false
+        var previous = polygon.last()
+        for (current in polygon) {
+            if ((previous.y > point.y) != (current.y > point.y)) {
+                val x = current.x + (previous.x - current.x) * (point.y - current.y) / (previous.y - current.y)
+                if (point.x < x) inside = !inside
+            }
+            previous = current
+        }
+        return inside
+    }
+
+    private data class Bounds(val left: Double, val right: Double, val bottom: Double, val top: Double) {
+        constructor(points: List<PointXY>) : this(
+            points.minOf { it.x }, points.maxOf { it.x }, points.minOf { it.y }, points.maxOf { it.y },
+        )
+        fun intersects(other: Bounds) =
+            left <= other.right && other.left <= right && bottom <= other.top && other.bottom <= top
+    }
+
+    private class Edge(val a: PointXY, val b: PointXY) {
+        val bounds = Bounds(minOf(a.x, b.x), maxOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.y, b.y))
+
+        fun intersects(other: Edge): Boolean {
+            if (!bounds.intersects(other.bounds)) return false
+            return side(other.a) * side(other.b) <= 0 && other.side(a) * other.side(b) <= 0
+        }
+
+        private fun side(p: PointXY) = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    }
+}

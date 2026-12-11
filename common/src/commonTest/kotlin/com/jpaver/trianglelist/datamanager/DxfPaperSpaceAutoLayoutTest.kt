@@ -10,6 +10,23 @@ import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
     @Test
+    fun drawingConventionsChangeDimensionHeightAndContinuationText() {
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(
+            trilist_ = buildRouteList(segmentCount = 64),
+            conventions = DrawingConventions.STANDARD.copy(
+                dimensionTextMm = 3f,
+                nextRowText = "次の段へ",
+                nextSheetText = "次の用紙 {page}/{total}",
+            ),
+        ).apply { writer = output }
+        dxf.save()
+        assertEquals(0.75, dxf.textscale_.toDouble(), 0.0001)
+        assertTrue(Regex("""40\n *750\.0+\n1\n\d+\.\d+\n""").containsMatchIn(output))
+        assertTrue("次の段へ" in output || "次の用紙 " in output)
+    }
+
+    @Test
     fun diagonalRouteDefaultsToClippedTwistedViewports() {
         val route = buildRouteList(segmentCount = 64)
         route.rotate(PointXY(0f, 0f), 35f, 1)

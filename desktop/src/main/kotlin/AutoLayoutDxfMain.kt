@@ -1,4 +1,5 @@
 import com.jpaver.trianglelist.datamanager.RouteLayoutMode
+import com.jpaver.trianglelist.datamanager.DrawingConventions
 import com.jpaver.trianglelist.web.WebDrawingExport
 import java.io.File
 import java.nio.charset.Charset
@@ -30,7 +31,8 @@ fun main(args: Array<String>) {
 }
 
 internal fun parseRouteLayoutMode(option: String?): RouteLayoutMode = when (option) {
-    null, "--layout=viewport" -> RouteLayoutMode.VIEWPORT
+    null -> DrawingConventions.STANDARD.layoutMode
+    "--layout=viewport" -> RouteLayoutMode.VIEWPORT
     "--layout=fillet" -> RouteLayoutMode.FILLET
     else -> error("Expected --layout=viewport or --layout=fillet")
 }

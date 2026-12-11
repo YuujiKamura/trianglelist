@@ -51,7 +51,6 @@ object PaperLayoutPlanner {
         val geometryOutlinesMm: List<List<PointXY>> = emptyList(),
     )
 
-    private const val MAX_SHEETS = 100
     internal val STANDARD_SCALES = listOf(50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 1000.0, 2000.0)
 
     /**
@@ -67,6 +66,7 @@ object PaperLayoutPlanner {
         outerMarginMm: Double = 15.0,
         upperTitle: PaperRect? = null,
         splitLongRoutes: Boolean = true,
+        conventions: DrawingConventions = DrawingConventions.STANDARD,
         placeLabels: (Double) -> Content = { Content() },
     ): PaperLayoutPlan {
         val usableLeft = outerMarginMm + 5.0
@@ -151,7 +151,7 @@ object PaperLayoutPlanner {
         val aspect = rawSpanU / rawSpanV
 
         // 細長路線でない（アスペクト比 < 2.2）なら回転なしの通常 1 枚レイアウト
-        val useAlignedAxis = splitLongRoutes && aspect >= 2.2
+        val useAlignedAxis = splitLongRoutes && aspect >= conventions.routeAspectRatio
         val effectiveAxisRad = if (useAlignedAxis && abs(axisDeg) >= 3.0) axisRad else 0.0
         val effectiveAxisDeg = effectiveAxisRad * 180.0 / PI
         val twistDeg = if (abs(effectiveAxisDeg) < 1e-6) 0.0 else -effectiveAxisDeg
@@ -173,18 +173,19 @@ object PaperLayoutPlanner {
         }
 
         // Scale selection uses vertex extents and a fixed allowance for annotations.
-        val bandGapMm = 8.0
+        val bandGapMm = conventions.legacyBandGapMm
         val safeTwoBandH = (safeAboveTitleH - bandGapMm) / 2.0
         val fullTwoBandH = (usableH - bandGapMm) / 2.0
         val singleDen = if (useAlignedAxis) max(spanU / usableW, spanV / safeAboveTitleH)
             else max((widthU + 4000.0) / (usableW - 8.0), (heightV + 2000.0) / (safeAboveTitleH - 8.0))
-        val corridorScales = listOf(200.0, 250.0)
+        val limit = conventions.routeScaleLimit
+        val corridorScales = (listOf(200.0).filter { it < limit } + limit)
         val scaleDen = if (useAlignedAxis) {
-            requestedScaleDen?.coerceAtMost(250.0)
-                ?: STANDARD_SCALES.firstOrNull { it <= 250.0 && it >= singleDen }
+            requestedScaleDen?.coerceAtMost(limit)
+                ?: STANDARD_SCALES.firstOrNull { it <= limit && it >= singleDen }
                 ?: corridorScales.firstOrNull { spanV / it <= safeTwoBandH && spanU / it <= usableW * 1.92 }
                 ?: corridorScales.firstOrNull { spanV / it <= safeTwoBandH }
-                ?: 250.0
+                ?: limit
         } else {
             val fit = STANDARD_SCALES.firstOrNull { it >= singleDen } ?: singleDen
             requestedScaleDen?.coerceAtLeast(singleDen) ?: fit
@@ -236,7 +237,7 @@ object PaperLayoutPlanner {
         val sheets = mutableListOf<SheetPlan>()
 
         fun addSheet(bands: List<ViewportBand>) {
-            check(sheets.size < MAX_SHEETS) { "DXF auto-layout exceeds $MAX_SHEETS sheets at 1/$scaleDen" }
+            check(sheets.size < conventions.maxSheets) { "DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$scaleDen" }
             val number = sheets.size + 1
             sheets += SheetPlan("Layout$number", number, 0, bands)
         }
@@ -278,7 +279,7 @@ object PaperLayoutPlanner {
 
         var cursor = startU
         while (cursor < endU - 1e-3) {
-            check(sheets.size < MAX_SHEETS) { "DXF auto-layout exceeds $MAX_SHEETS sheets at 1/$scaleDen" }
+            check(sheets.size < conventions.maxSheets) { "DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$scaleDen" }
             val bands = mutableListOf<ViewportBand>()
             for (index in 0 until perSheet) {
                 if (cursor >= endU - 1e-3) break

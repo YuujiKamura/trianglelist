@@ -28,6 +28,7 @@ class TablesBuilder {
         @Suppress("UNUSED_PARAMETER") layers: List<String> = listOf("0"),
         primaryPaperExtDictHandle: String? = null,
         extraLayouts: List<ExtraLayoutBlock> = emptyList(),
+        additionalLayers: Map<String, String> = emptyMap(),
     ): String {
         // Use the exact same format as DxfTable - string literal approach
         w.append("""
@@ -199,6 +200,9 @@ class TablesBuilder {
             46
         """.trimIndent())
         w.append('\n')
+        for ((name, handle) in additionalLayers) {
+            w.append("0\nLAYER\n5\n$handle\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n$name\n70\n0\n62\n7\n6\nContinuous\n370\n-3\n390\nF\n")
+        }
         if ("VIEWPORTS" in layers) {
             w.append("  0\nLAYER\n  5\n7A\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nVIEWPORTS\n 70\n0\n 62\n7\n  6\nContinuous\n370\n-3\n390\nF\n")
         }

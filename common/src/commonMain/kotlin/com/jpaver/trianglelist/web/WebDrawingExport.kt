@@ -3,6 +3,7 @@ package com.jpaver.trianglelist.web
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
 import com.jpaver.trianglelist.datamanager.RouteLayoutMode
+import com.jpaver.trianglelist.datamanager.DrawingConventions
 import com.jpaver.trianglelist.datamanager.SfcWriter
 import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
@@ -152,7 +153,8 @@ object WebDrawingExport {
         dimTextPaperMm: Float?,
         escapeNumbers: Boolean?,
         paperSpaceAutoLayout: Boolean,
-        routeLayoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
+        routeLayoutMode: RouteLayoutMode? = null,
+        conventions: DrawingConventions = DrawingConventions.STANDARD,
     ): String {
         val header = parseHeader(csv)
         val doc = CsvCodec.parse(csv)
@@ -160,13 +162,13 @@ object WebDrawingExport {
         val mixedDxf = CsvCodec.buildMixed(doc, trilist, 1f)
         WebOverrides.applyJson(mixedDxf, overridesJson)
         trilist.arrangePointNumbers()
-        val writer = DxfFileWriter(trilist).apply {
+        val writer = DxfFileWriter(trilist, conventions = conventions).apply {
             dedlist_ = dedsForExport(csv)
             viewscale_ = 1f // web の ded はビュー倍率 1 (アプリ既定 47.6 のままだと座標が 1/47.6 に縮む)
             startTriNumber_ = 1
             isReverse_ = numReverse
             this.paperSpaceAutoLayout = paperSpaceAutoLayout
-            this.routeLayoutMode = routeLayoutMode
+            this.routeLayoutMode = routeLayoutMode ?: conventions.layoutMode
         }
         writer.dimensionTextPaperMm = dimTextPaperMm
         writer.arrangeLabels = escapeNumbers == null ||

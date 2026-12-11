@@ -28,11 +28,11 @@ internal object RouteLayoutPlanner {
         return -0.5 * atan2(2 * xy, xx - yy) * 180 / PI
     }
 
-    fun isRoute(points: List<PointXY>): Boolean {
+    fun isRoute(points: List<PointXY>, conventions: DrawingConventions = DrawingConventions.STANDARD): Boolean {
         if (points.isEmpty()) return false
         val angle = alignment(points)
         val b = bounds(points.map { it.rotate(origin, angle) })
-        return b.width >= 2.2 * maxOf(b.height, 1e-9)
+        return b.width >= conventions.routeAspectRatio * maxOf(b.height, 1e-9)
     }
 
     private data class Run(val indices: IntRange, val angle: Double, val bounds: Bounds) {
@@ -48,6 +48,8 @@ internal object RouteLayoutPlanner {
         upperTitleBottom: Double,
         requestedDen: Double?,
         prepare: (Double) -> Unit,
+        conventions: DrawingConventions = DrawingConventions.STANDARD,
+        cleanStationCut: (IntRange, Double) -> Boolean = { _, _ -> true },
         outline: (IntRange, Double) -> List<PointXY>,
     ): Result {
         val left = margin + 5
@@ -78,22 +80,23 @@ internal object RouteLayoutPlanner {
         val whole = bounds(allPoints.map { it.rotate(origin, alignment(allPoints)) })
         val vertexDen = maxOf(whole.width * 1000 / (availableWidth - 4),
             whole.height * 1000 / (availableHeight - 4))
+        val scaleLimit = conventions.routeScaleLimit
         val candidates = if (requestedDen == null) {
-            PaperLayoutPlanner.STANDARD_SCALES.filter { it < 250.0 && it >= vertexDen } + 250.0
-        } else listOf(requestedDen.coerceAtMost(250.0))
+            PaperLayoutPlanner.STANDARD_SCALES.filter { it < scaleLimit && it >= vertexDen } + scaleLimit
+        } else listOf(requestedDen.coerceAtMost(scaleLimit))
         var den = candidates.first()
         for (candidate in candidates) {
             den = candidate
             prepare(den)
-            if (den == 250.0 || requestedDen != null) break
+            if (den == scaleLimit || requestedDen != null) break
             val full = run(indices)
             if (full.fits(den)) break
         }
 
         // Choose one scale for all sheets, including any triangle that needs a band of its own.
-        if (den >= 250.0 || requestedDen != null) {
+        if (den >= scaleLimit || requestedDen != null) {
             val standardScales = PaperLayoutPlanner.STANDARD_SCALES.iterator()
-            while (indices.any { !run(it..it).fits(den) }) {
+            while (!run(indices).fits(den) && indices.any { !run(it..it).fits(den) }) {
                 den = standardScales.asSequence().firstOrNull { it > den } ?: den * 2
                 prepare(den)
             }
@@ -107,7 +110,7 @@ internal object RouteLayoutPlanner {
         fun takeRun(maxHeight: Double): Run? {
             if (cursor > indices.last || maxHeight <= 4) return null
             var longest: Run? = null
-            var station: Run? = null
+            val fitting = mutableListOf<Run>()
             val maxDiagonal = hypot(availableWidth - 4, maxHeight - 4) * den / 1000
             var envelope = bounds(vertices[cursor])
             for (end in cursor..indices.last) {
@@ -121,13 +124,23 @@ internal object RouteLayoutPlanner {
                 val candidate = run(cursor..end)
                 if (!candidate.fits(den, maxHeight)) continue
                 longest = candidate
-                if (end + 1 in stations) station = candidate
+                fitting += candidate
             }
             val last = longest ?: return null
-            return station?.takeIf {
-                last.indices.last != indices.last && it.indices.last > cursor &&
+            if (last.indices.last == indices.last) return last
+            val station = fitting.lastOrNull {
+                it.indices.last + 1 in stations && it.indices.last > cursor &&
                     last.width(den) - it.width(den) <= 15.0
-            } ?: last
+            } ?: return last
+            if (cleanStationCut(station.indices, station.angle)) return station
+            val stationPoint = centers[station.indices.last + 1]
+            return fitting.asSequence()
+                .filter { it.indices.last != station.indices.last && it.indices.last < indices.last }
+                .map { it to centers[it.indices.last + 1].lengthTo(stationPoint) * 1000 / den }
+                .filter { it.second <= 15.0 }
+                .sortedBy { it.second }
+                .map { it.first }
+                .firstOrNull { cleanStationCut(it.indices, it.angle) } ?: station
         }
 
         fun place(run: Run, rowTop: Double): PaperLayoutPlanner.ViewportBand {
@@ -137,7 +150,7 @@ internal object RouteLayoutPlanner {
             val centerX = nextModelLeft * 1000 + width * den / 2
             val centerY = run.bounds.height * 500
             placements += Placement(run.indices, run.angle, offset)
-            nextModelLeft += (width + 10) * den / 1000
+            nextModelLeft += (width + conventions.detachedBandGapMm) * den / 1000
             cursor = run.indices.last + 1
             return PaperLayoutPlanner.ViewportBand(
                 (left + right) / 2, rowTop - height / 2, width, height,
@@ -146,12 +159,12 @@ internal object RouteLayoutPlanner {
         }
 
         while (cursor <= indices.last) {
-            check(sheets.size < 100) { "DXF auto-layout exceeds 100 sheets at 1/$den" }
+            check(sheets.size < conventions.maxSheets) { "DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$den" }
             val first = checkNotNull(takeRun(availableHeight)) {
                 "DXF triangle ${cursor + 1} and its annotations exceed the band at 1/$den"
             }
             val bands = mutableListOf(place(first, top))
-            val secondTop = top - first.height(den) - 4
+            val secondTop = top - first.height(den) - conventions.bandGapMm
             takeRun(secondTop - bottom)?.let { bands += place(it, secondTop) }
             // Center the stack in the free area, so a short last sheet is not pinned under the title.
             val stackBottom = bands.minOf { it.paperCenterY - it.paperHeight / 2 }

@@ -158,7 +158,7 @@ open class DrawingFileWriter {
         fun dim(start: com.example.trilib.PointXY, end: com.example.trilib.PointXY, v: Int, h: Int, len: Float) {
             val place = DimensionLayout.layout(end, start, v, h, ds, dh, 0.0)
             prims += DrawPrim.Text(len.formattedString(2), place.dimpoint, WHITE, ts, 1, place.verticalDxf, start.calcDimAngle(end), 1f)
-            if (h > 2) prims += DrawPrim.Line(place.pointA, place.pointB, WHITE)
+            if (h > 2) prims += DrawPrim.Line(place.pointA, place.pointB, WHITE, annotation = true)
         }
         dim(bl, br, rect.dimVertical.a, rect.dimHorizontal.a, bl.lengthTo(br).toFloat())
         dim(tr, tl, rect.dimVertical.c, rect.dimHorizontal.c, tr.lengthTo(tl).toFloat())
@@ -249,9 +249,9 @@ open class DrawingFileWriter {
         placeC: DimensionPlacement,
         color: Int
     ): List<DrawPrim> = buildList {
-        if (tri.dim.horizontal.a > 2) add(DrawPrim.Line(placeA.pointA, placeA.pointB, color))
-        if (tri.dim.horizontal.b > 2) add(DrawPrim.Line(placeB.pointA, placeB.pointB, color))
-        if (tri.dim.horizontal.c > 2) add(DrawPrim.Line(placeC.pointA, placeC.pointB, color))
+        if (tri.dim.horizontal.a > 2) add(DrawPrim.Line(placeA.pointA, placeA.pointB, color, annotation = true))
+        if (tri.dim.horizontal.b > 2) add(DrawPrim.Line(placeB.pointA, placeB.pointB, color, annotation = true))
+        if (tri.dim.horizontal.c > 2) add(DrawPrim.Line(placeC.pointA, placeC.pointB, color, annotation = true))
     }
 
     /** 番号サークル + 番号 + (重なり時のみ) 引き出し矢印線 (旧 writePointNumber) */
@@ -271,8 +271,8 @@ open class DrawingFileWriter {
             val pcOffsetToN = pc.offset(pn, circleSize.toDouble())
             val pnOffsetToC = pn.offset(pc, circleSize.toDouble())
             val arrowTail = pcOffsetToN.offset(pn, pcOffsetToN.lengthTo(pnOffsetToC) * 0.5).rotate(pcOffsetToN, 5.0)
-            add(DrawPrim.Line(pcOffsetToN, pnOffsetToC, color))
-            add(DrawPrim.Line(pcOffsetToN, arrowTail, color))
+            add(DrawPrim.Line(pcOffsetToN, pnOffsetToC, color, annotation = true))
+            add(DrawPrim.Line(pcOffsetToN, arrowTail, color, annotation = true))
         }
     }
 
@@ -309,7 +309,7 @@ open class DrawingFileWriter {
         val pb = place.pointB
         return listOf(
             DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, pa.calcSokAngle(pb, 1), 1f),
-            DrawPrim.Line(pa, pb, color),
+            DrawPrim.Line(pa, pb, color, annotation = true),
         )
     }
 
