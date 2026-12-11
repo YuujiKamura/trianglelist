@@ -215,28 +215,6 @@ class DxfEntity(
         }
     }
 
-    /**
-     * ペーパー空間の矩形ベタ塗り HATCH (タイトル枠背面マスク C-TTL-MASK 等)。
-     * R2000 (AC1015) で true_color(420) に頼らず純白を出すため ACI 255 を使用する。
-     */
-    fun writePaperSolidRectHatch(
-        writer: Appendable,
-        x1: Double,
-        y1: Double,
-        x2: Double,
-        y2: Double,
-        color: Int = 255
-    ): String {
-        val handle = handleGen.new()
-        handleSink?.add(handle)
-        writer.append("0\nHATCH\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
-        if (isPaperSpace) writer.append("67\n1\n")
-        // ACI 255 is white in AutoCAD but black in CADWe'll; true color (420) pins it white everywhere.
-        val trueColor = if (color == 255) "420\n16777215\n" else ""
-        writer.append("8\n$activeLayer\n62\n$color\n$trueColor" + "100\nAcDbHatch\n10\n0.0\n20\n0.0\n30\n0.0\n210\n0.0\n220\n0.0\n230\n1.0\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n10\n$x1\n20\n$y1\n10\n$x2\n20\n$y1\n10\n$x2\n20\n$y2\n10\n$x1\n20\n$y2\n97\n0\n75\n0\n76\n1\n98\n0\n")
-        return handle
-    }
-
     // Setter methods for updating values
     fun setUnitScale(unitscale: Float) {
         this.unitscale_ = unitscale

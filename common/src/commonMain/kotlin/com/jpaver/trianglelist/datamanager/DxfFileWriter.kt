@@ -68,7 +68,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     var customPrintScale: PrintScale? = null
 
     /**
-     * true の場合、枠・既存6行タイトル枠（白マスク付き）をペーパー空間に配置し、
+     * true の場合、枠・既存6行タイトル枠をペーパー空間に配置し、
      * 細長い路線は PaperLayoutPlanner で自動的に多段／複数レイアウト (Layout1, Layout2, ...)
      * に分割する。false の場合は従来のモデル空間枠出力を維持する。
      */
@@ -204,6 +204,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
 
         val clips = route?.clips.orEmpty().iterator()
+        var clipsWritten = false
         val frozen = route?.frozenLayers.orEmpty().iterator()
         for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
             val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
@@ -211,7 +212,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val extDictHandle = handleGen.new()
             val sheetBuf = StringBuilder()
             val allSheetHandles = mutableListOf<String>()
-            val maskHandles = mutableListOf<String>()
             val titleHandles = mutableListOf<String>()
 
             writer = sheetBuf
@@ -230,9 +230,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 )
             )
             for ((bIdx, band) in sheet.bands.withIndex()) {
-                val clipHandle = if (clips.hasNext()) {
-                    writeViewportClip(clips.next(), blockRecordHandle).also { allSheetHandles.add(it) }
-                } else null
+                val clipPoints = if (clips.hasNext()) clips.next()
+                    else titleNotchClip(band, txMin, tyMax)
+                val clipHandle = clipPoints?.let {
+                    clipsWritten = true
+                    writeViewportClip(it, blockRecordHandle).also { h -> allSheetHandles.add(h) }
+                }
                 allSheetHandles.add(
                     writeViewportEntity(
                         centerX = band.paperCenterX.toFloat(),
@@ -272,14 +275,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 1f,
             )
 
-            // Draw order 3: 6行タイトル枠背面の白マスク (C-TTL-MASK, ACI 255)
-            activeLayer = "C-TTL-MASK"
-            dxfEntity.setActiveLayer(activeLayer)
-            dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = maskHandles)
-            dxfEntity.writePaperSolidRectHatch(sheetBuf, txMin, tyMin, txMax, tyMax, color = 255)
-            allSheetHandles.addAll(maskHandles)
-
-            // Draw order 4: 既存6行タイトル枠本体 (C-TTL-FRAM、レイアウト完全維持)
+            // 表題欄の背面マスクは置かない: CADWe'll は白の塗り (ACI 7/255、トゥルーカラー無視) を黒で描く。
+            // 表題欄にかかるビューポートは titleNotchClip で切り欠く。
+            // Draw order 3: 既存6行タイトル枠本体 (C-TTL-FRAM、レイアウト完全維持)
             activeLayer = "C-TTL-FRAM"
             dxfEntity.setActiveLayer(activeLayer)
             dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
@@ -289,8 +287,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             titleGroups.add(
                 ObjectsBuilder.TitleGroupSpec(
                     name = "TITLE_BLOCK_${sheet.layoutName}",
-                    description = "Original 6-row title block + white mask (${sheet.layoutName})",
-                    entityHandles = maskHandles + titleHandles,
+                    description = "Original 6-row title block (${sheet.layoutName})",
+                    entityHandles = titleHandles,
                 )
             )
             sortTables.add(
@@ -338,8 +336,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         DxfHeader(handleGen).header(writer, paper, printScale)
         tablesBuilder.writeMinimalTables(
             w = writer,
-            layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "VIEWPORTS", "C-TTL-OUTR", "C-TTL-MASK", "C-COL-HATCH") +
-                if (route?.clips.isNullOrEmpty()) emptyList() else listOf("C-VPRT-CLIP"),
+            layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "VIEWPORTS", "C-TTL-OUTR", "C-COL-HATCH") +
+                if (clipsWritten) listOf("C-VPRT-CLIP") else emptyList(),
             primaryPaperExtDictHandle = layout1ExtDictHandle,
             extraLayouts = extraLayoutBlocks,
             additionalLayers = route?.layerHandles.orEmpty(),
@@ -977,6 +975,23 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             viewCenterX = paper.width * den / 2f, viewCenterY = paper.height * den / 2f,
             viewHeight = paper.height * den,
             status = 2, id = 2, flags = 0
+        )
+    }
+
+    /**
+     * 帯のビューポート矩形が右下の表題欄にかかる時、表題欄の分を切り欠いた L 字の切り抜き (紙面 mm)。
+     * かからなければ null (矩形のまま)。
+     */
+    internal fun titleNotchClip(band: PaperLayoutPlanner.ViewportBand, titleLeft: Double, titleTop: Double): List<PointXY>? {
+        val left = band.paperCenterX - band.paperWidth / 2
+        val right = band.paperCenterX + band.paperWidth / 2
+        val bottom = band.paperCenterY - band.paperHeight / 2
+        val top = band.paperCenterY + band.paperHeight / 2
+        if (right <= titleLeft || bottom >= titleTop) return null
+        if (left >= titleLeft || top <= titleTop) return null
+        return listOf(
+            PointXY(left, bottom), PointXY(titleLeft, bottom), PointXY(titleLeft, titleTop),
+            PointXY(right, titleTop), PointXY(right, top), PointXY(left, top),
         )
     }
 

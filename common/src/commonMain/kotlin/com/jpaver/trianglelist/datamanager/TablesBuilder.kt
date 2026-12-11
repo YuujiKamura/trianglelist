@@ -209,9 +209,6 @@ class TablesBuilder {
         if ("C-TTL-OUTR" in layers) {
             w.append("  0\nLAYER\n  5\n7B\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nC-TTL-OUTR\n 70\n0\n 62\n7\n  6\nContinuous\n370\n-3\n390\nF\n")
         }
-        if ("C-TTL-MASK" in layers) {
-            w.append("  0\nLAYER\n  5\n7C\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n  2\nC-TTL-MASK\n 70\n0\n 62\n255\n  6\nContinuous\n370\n-3\n390\nF\n")
-        }
         if ("C-VPRT-CLIP" in layers) {
             w.append("0\nLAYER\n5\n7E\n330\n2\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\nC-VPRT-CLIP\n70\n0\n62\n-7\n6\nContinuous\n290\n0\n370\n-3\n390\nF\n")
         }

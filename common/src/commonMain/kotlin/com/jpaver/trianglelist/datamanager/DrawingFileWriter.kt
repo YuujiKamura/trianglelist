@@ -713,8 +713,8 @@ open class DrawingFileWriter {
     /**
      * 既存の 6 行タイトル枠本体（外枠を除く）を描画する。
      * レイアウト・寸法比率・TextFit は一切変更せず、ペーパー空間で
-     * 外枠 (C-TTL-OUTR) とタイトル枠 (C-TTL-FRAM) の間に白マスク (C-TTL-MASK) を
-     * 挟めるように分離した共通実装。
+     * 外枠 (C-TTL-OUTR) とタイトル枠 (C-TTL-FRAM) を別レイヤで
+     * 書けるように分離した共通実装。
      */
     protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true) {
         // 2026-08-13 発見のバグ修正 (writeTopTitle と同根): ここも常に scale=1 で resolve する。

@@ -425,14 +425,34 @@ class DxfPaperSpaceAutoLayoutTest {
         assertEquals(1, dxf.lastLayoutPlan?.sheets?.size)
         assertEquals(1, dxf.lastLayoutPlan?.sheets?.first()?.bands?.size)
         assertTrue(out.contains("C-TTL-OUTR"), "missing C-TTL-OUTR layer")
-        assertTrue(out.contains("C-TTL-MASK"), "missing C-TTL-MASK layer")
-        // CADWe'll paints ACI 255 black; the mask also carries true-color white so every CAD shows it white.
-        val mask = out.substringAfter("8\nC-TTL-MASK\n").substringBefore("100\nAcDbHatch")
-        assertTrue(mask.contains("420\n16777215\n"), "title mask lacks true-color white: $mask")
+        // CADWe'll paints every white fill black (ACI 7/255, true color ignored), so no title mask:
+        // the drawing viewport is clipped around the title block instead.
+        assertTrue(!out.contains("C-TTL-MASK"), "title mask must not be written")
+        val band = dxf.lastLayoutPlan!!.sheets.first().bands.first()
+        val titleLeft = Paper.A3_LAND.width * 0.75
+        val titleTop = (dxf.outerMarginCm + 6.0) * 10.0
+        assertTrue(dxf.titleNotchClip(band, titleLeft, titleTop) == null, "compact band should stay off the title block: $band")
         assertTrue(out.contains("C-TTL-FRAM"), "missing C-TTL-FRAM layer")
         assertTrue(out.contains("TITLE_BLOCK_Layout1"), "missing ACAD_GROUP TITLE_BLOCK_Layout1")
         assertTrue(out.contains("SORTENTSTABLE"), "missing SORTENTSTABLE draw order")
         assertTrue(out.contains("VIEWPORTS"), "missing VIEWPORTS")
+    }
+
+    @Test
+    fun titleNotchClipCutsTheTitleCornerOutOfABandThatReachesIt() {
+        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 2, segLen = 8f, width = 6f))
+        fun band(l: Double, b: Double, r: Double, t: Double) =
+            PaperLayoutPlanner.ViewportBand((l + r) / 2, (b + t) / 2, r - l, t - b, 0.0, 0.0, 1.0, 0.0)
+        // reaches into the bottom-right title block: L with the corner at the title's top-left
+        val l = dxf.titleNotchClip(band(10.0, 10.0, 410.0, 250.0), 315.0, 67.5)!!
+        assertEquals(listOf(10.0 to 10.0, 315.0 to 10.0, 315.0 to 67.5, 410.0 to 67.5, 410.0 to 250.0, 10.0 to 250.0),
+            l.map { it.x to it.y })
+        // clear of it on either axis: no clip
+        assertEquals(null, dxf.titleNotchClip(band(10.0, 10.0, 300.0, 250.0), 315.0, 67.5))
+        assertEquals(null, dxf.titleNotchClip(band(10.0, 80.0, 410.0, 250.0), 315.0, 67.5))
+        // wholly inside the title column or below its top: nothing sensible to notch
+        assertEquals(null, dxf.titleNotchClip(band(320.0, 10.0, 410.0, 250.0), 315.0, 67.5))
+        assertEquals(null, dxf.titleNotchClip(band(10.0, 10.0, 410.0, 60.0), 315.0, 67.5))
     }
 
     @Test
