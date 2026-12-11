@@ -419,10 +419,19 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         val deductionOwners = deductions.dedlist_.map { owner(it.point) }
         var shapes = emptyList<MutableList<DrawPrim>>()
+        var seamSideA = emptyList<List<DrawPrim>>()
+        val indexByNumber = triangles.withIndex().associate { (index, triangle) -> triangle.mynumber to index }
+        val parentIndex = triangles.map { indexByNumber[it.parentnumber] }
         val origin = PointXY(0.0, 0.0)
 
         fun scene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
-            for (index in indices) addAll(shapes[index].map { it.place(angle, origin) })
+            for (index in indices) {
+                addAll(shapes[index].map { it.place(angle, origin) })
+                // The parent sits in another band: write the shared side here too.
+                if (parentIndex[index]?.let { it !in indices } == true) {
+                    addAll(seamSideA[index].map { it.place(angle, origin) })
+                }
+            }
             deductions.dedlist_.forEachIndexed { index, source ->
                 if (deductionOwners[index] !in indices) return@forEachIndexed
                 val deduction = source.clone()
@@ -451,6 +460,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             prepare = { den ->
                 prepareLabels(den)
                 shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
+                seamSideA = triangles.map(::buildSuppressedSideAPrims)
                 traps_.forEachIndexed { index, rectangle ->
                     shapes[rectangleOwners[index]].addAll(
                         (buildRectangleHatchPrims(rectangle) +
@@ -470,10 +480,47 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val placements = route.placements.iterator()
         val clips = mutableListOf<List<PointXY>>()
         val primitives = mutableListOf<DrawPrim>()
+        // Where each run is printed: sheet number and row, to say where a cut route continues.
+        val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.indices.map { row -> sheet.sheetNumber to row } }
+        val runOf = IntArray(triangles.size).also { owner ->
+            route.placements.forEachIndexed { run, placement -> placement.indices.forEach { owner[it] = run } }
+        }
+        val sheetCount = route.plan.sheets.size
+        fun seamNotes(run: Int, placement: RouteLayoutPlanner.Placement): List<DrawPrim> = buildList {
+            val (sheet, row) = runSheets[run]
+            val ownCenter = placement.indices.flatMap { triangles[it].vertices() }
+                .let { points -> PointXY(points.map { it.x }.average(), points.map { it.y }.average()) }
+                .rotate(origin, placement.angle)
+            for (child in triangles.indices) {
+                val parent = parentIndex[child] ?: continue
+                val other = when {
+                    runOf[child] == run && runOf[parent] != run -> runOf[parent]
+                    runOf[parent] == run && runOf[child] != run -> runOf[child]
+                    else -> continue
+                }
+                val (otherSheet, otherRow) = runSheets[other]
+                val where = when {
+                    otherSheet != sheet -> "$otherSheet/$sheetCount"
+                    otherRow < row -> "上段"
+                    else -> "下段"
+                }
+                val note = if (other < run) "${where}から続く" else "${where}へ続く"
+                val edge = sharedEdge(triangles[child].vertices(), triangles[parent].vertices()) ?: continue
+                val a = edge.first.rotate(origin, placement.angle)
+                val b = edge.second.rotate(origin, placement.angle)
+                val lower = if (a.y < b.y) a else b
+                val height = textscale_.toDouble()
+                val width = note.length * height
+                // Below the seam's lower end (flags of deductions usually go up), reaching into this run's side.
+                val x = if (ownCenter.x >= lower.x) lower.x + height else lower.x - width - height
+                add(DrawPrim.Text(note, PointXY(x, lower.y - height * 2.5), WHITE, textscale_, 0, 1))
+            }
+        }
         val plan = route.plan.copy(sheets = route.plan.sheets.map { sheet ->
             sheet.copy(bands = sheet.bands.map { band ->
                 val placement = placements.next()
-                val aligned = scene(placement.indices, placement.angle)
+                val run = route.placements.indexOf(placement)
+                val aligned = scene(placement.indices, placement.angle) + seamNotes(run, placement)
                 if (routeLayoutMode == RouteLayoutMode.FILLET) {
                     primitives += aligned.map { it.place(0.0, placement.offset) }
                     band

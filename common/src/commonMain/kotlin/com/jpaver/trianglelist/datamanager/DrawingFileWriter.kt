@@ -182,6 +182,18 @@ open class DrawingFileWriter {
      * drawScene 経由でも出力はバイト不変 (DXF/SFC golden で担保)。混在リスト化の際は、ここを
      * 図形種別ごとの buildPrims に分岐させれば backend (各 writer) は触らずに済む。
      */
+    /**
+     * A 辺の寸法値。連結した子の A 辺は親の辺と同じなので buildTrianglePrims では書かない。
+     * 親が別の帯・別の用紙に載る時は、その帯だけで寸法が読めるように、これを足す。
+     */
+    protected fun buildSuppressedSideAPrims(tri: Triangle): List<DrawPrim> {
+        if (tri.mynumber == 1 || tri.connectionSide > 2) return emptyList()
+        val (pca, pab, _) = xyPointXYTriple(tri)
+        val (placeA, _, _) = layoutTriple(tri)
+        val (la, _, _) = stringTriple(tri)
+        return listOf(dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, pab.calcDimAngle(pca)))
+    }
+
     protected open fun buildTrianglePrims(tri: Triangle): List<DrawPrim> {
         val (pca, pab, pbc) = xyPointXYTriple(tri)
         val (placeA, placeB, placeC) = layoutTriple(tri)

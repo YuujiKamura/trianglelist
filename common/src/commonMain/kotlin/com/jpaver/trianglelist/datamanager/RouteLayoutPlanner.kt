@@ -153,7 +153,10 @@ internal object RouteLayoutPlanner {
             val bands = mutableListOf(place(first, top))
             val secondTop = top - first.height(den) - 4
             takeRun(secondTop - bottom)?.let { bands += place(it, secondTop) }
-            sheets += bands
+            // Center the stack in the free area, so a short last sheet is not pinned under the title.
+            val stackBottom = bands.minOf { it.paperCenterY - it.paperHeight / 2 }
+            val drop = (stackBottom - bottom) / 2
+            sheets += bands.map { it.copy(paperCenterY = it.paperCenterY - drop) }
         }
         val plan = PaperLayoutPlanner.PaperLayoutPlan(den, sheets.mapIndexed { index, bands ->
             PaperLayoutPlanner.SheetPlan("Layout${index + 1}", index + 1, sheets.size, bands)

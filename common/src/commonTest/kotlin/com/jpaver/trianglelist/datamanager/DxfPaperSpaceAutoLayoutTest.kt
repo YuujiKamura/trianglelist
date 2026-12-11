@@ -32,6 +32,25 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     @Test
+    fun bandStackIsCenteredVerticallyInTheFreeArea() {
+        val origin = PointXY(0.0, 0.0)
+        val vertices = listOf(0.0, 10.0, 20.0).map { x ->
+            listOf(PointXY(x, 0.0), PointXY(x + 10, 0.0), PointXY(x, 2.0))
+        }
+        val margin = 10.0
+        val upperTitleBottom = 270.0
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, margin, upperTitleBottom, 250.0,
+            prepare = {},
+            outline = { indices, angle -> indices.flatMap { vertices[it] }.map { it.rotate(origin, angle) } },
+        )
+        val band = result.plan.sheets.single().bands.single()
+        val top = minOf(Paper.A3_LAND.height - margin - 5, upperTitleBottom)
+        val bottom = margin + 65
+        assertEquals((top + bottom) / 2, band.paperCenterY, 1e-6)
+    }
+
+    @Test
     fun routeBandPointsFromFirstTriangleToLast() {
         val origin = PointXY(0.0, 0.0)
         val vertices = listOf(40.0, 20.0, 0.0).map { x ->
