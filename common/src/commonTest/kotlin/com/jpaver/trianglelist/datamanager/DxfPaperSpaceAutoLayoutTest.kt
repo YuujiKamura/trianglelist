@@ -1,5 +1,6 @@
 package com.jpaver.trianglelist.datamanager
 
+import com.example.trilib.PointXY
 import com.jpaver.trianglelist.editmodel.ConnParam
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
@@ -8,6 +9,50 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
+
+    @Test
+    fun oversizedTriangleUsesTheFirstFittingStandardScaleAndKeepsPaperTextHeight() {
+        val route = buildRouteList(segmentCount = 1, segLen = 170f)
+        val dxf = DxfFileWriter(trilist_ = route).apply { writer = StringBuilder() }
+        dxf.save()
+        assertEquals(500.0, dxf.lastLayoutPlan!!.scaleDen)
+        assertEquals(1.25, dxf.textscale_.toDouble(), 0.0001)
+    }
+
+    @Test
+    fun routeBandPointsFromFirstTriangleToLast() {
+        val origin = PointXY(0.0, 0.0)
+        val vertices = listOf(40.0, 20.0, 0.0).map { x ->
+            listOf(PointXY(x, 0.0), PointXY(x + 10, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, angle -> indices.flatMap { vertices[it] }.map { it.rotate(origin, angle) } },
+        )
+        val band = result.placements.single()
+        val first = vertices.first().first().rotate(origin, band.angle)
+        val last = vertices.last().first().rotate(origin, band.angle)
+        assertTrue(first.x < last.x)
+    }
+
+    @Test
+    fun diagonalRouteUsesDisjointModelSpaceBandsWithNoViewportTwist() {
+        val route = buildRouteList(segmentCount = 64)
+        route.rotate(com.example.trilib.PointXY(0f, 0f), 35f, 1)
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = route).apply { writer = output }
+        dxf.save()
+        val plan = dxf.lastLayoutPlan!!
+        val bands = plan.sheets.flatMap { it.bands }
+        assertTrue(bands.size > 1)
+        assertTrue(bands.all { it.twistAngleDeg == 0.0 })
+        for ((previous, next) in bands.zipWithNext()) {
+            val previousRight = previous.viewCenterX + previous.paperWidth * plan.scaleDen / 2
+            val nextLeft = next.viewCenterX - next.paperWidth * plan.scaleDen / 2
+            assertTrue(previousRight < nextLeft)
+        }
+    }
 
     private fun buildRouteList(segmentCount: Int, segLen: Float = 10f, width: Float = 4f): TriangleList {
         val list = TriangleList()

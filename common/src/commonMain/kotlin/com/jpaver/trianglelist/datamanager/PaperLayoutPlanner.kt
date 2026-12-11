@@ -52,7 +52,7 @@ object PaperLayoutPlanner {
     )
 
     private const val MAX_SHEETS = 100
-    private val STANDARD_SCALES = listOf(50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 1000.0, 2000.0)
+    internal val STANDARD_SCALES = listOf(50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 1000.0, 2000.0)
 
     /**
      * @param modelPointsMm モデル空間の全頂点（mm 単位）。空の場合は用紙中央1枚を返す。
@@ -66,6 +66,7 @@ object PaperLayoutPlanner {
         requestedScaleDen: Double? = null,
         outerMarginMm: Double = 15.0,
         upperTitle: PaperRect? = null,
+        splitLongRoutes: Boolean = true,
         placeLabels: (Double) -> Content = { Content() },
     ): PaperLayoutPlan {
         val usableLeft = outerMarginMm + 5.0
@@ -150,7 +151,7 @@ object PaperLayoutPlanner {
         val aspect = rawSpanU / rawSpanV
 
         // 細長路線でない（アスペクト比 < 2.2）なら回転なしの通常 1 枚レイアウト
-        val useAlignedAxis = aspect >= 2.2
+        val useAlignedAxis = splitLongRoutes && aspect >= 2.2
         val effectiveAxisRad = if (useAlignedAxis && abs(axisDeg) >= 3.0) axisRad else 0.0
         val effectiveAxisDeg = effectiveAxisRad * 180.0 / PI
         val twistDeg = if (abs(effectiveAxisDeg) < 1e-6) 0.0 else -effectiveAxisDeg

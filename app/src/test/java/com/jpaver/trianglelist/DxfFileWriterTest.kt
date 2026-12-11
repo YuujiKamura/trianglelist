@@ -8,6 +8,7 @@ import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -120,8 +121,10 @@ class DxfFileWriterTest {
 
     @Test
     fun writeDxf_scale_large() {
-        // 辺長 200m 前後 → 1/500 程度の想定
-        writeAndValidate(newWriter(sideLength = 200f), "test-scale-large.dxf")
+        // 単独の三角形が 1/250 で収まらないので、収まる最初の標準縮尺に下げる。
+        val w = newWriter(sideLength = 200f)
+        writeAndValidate(w, "test-scale-large.dxf")
+        assertEquals(600.0, w.lastLayoutPlan!!.scaleDen, 0.0)
     }
 
     // ---- user 実用域 fixtures (2026-06-10 追加) ----
@@ -142,8 +145,10 @@ class DxfFileWriterTest {
 
     @Test
     fun writeDxf_scale_practical_500() {
-        // 辺長 170m 前後 → 1/500 想定 (printscale_ ≈ 5.0)
-        writeAndValidate(newWriter(sideLength = 170f), "test-scale-practical-500.dxf")
+        // 単独の三角形が 1/250 で収まらないので、収まる最初の標準縮尺に下げる。
+        val w = newWriter(sideLength = 170f)
+        writeAndValidate(w, "test-scale-practical-500.dxf")
+        assertEquals(500.0, w.lastLayoutPlan!!.scaleDen, 0.0)
     }
 
     // ---- 用紙サイズ可変 (2026-06-12 追加) ----

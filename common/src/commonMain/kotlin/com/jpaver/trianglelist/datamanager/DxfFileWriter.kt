@@ -39,6 +39,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     
     // Entity writer
     private lateinit var dxfEntity: DxfEntity
+    private var calculationOffset: PointXY? = null
 
     private var modelTextSize: Float? = null
     override var textscale_: Float
@@ -127,13 +128,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             upperTitlePoints.minOf { it.y } - 2, upperTitlePoints.maxOf { it.y } + 2,
         )
         val requestedDen = customPrintScale?.let { (it.paper / it.model).toDouble() }
-        val plan = PaperLayoutPlanner.plan(
-            modelPointsMm = modelPointsMm,
-            paper = paper,
-            requestedScaleDen = requestedDen,
-            outerMarginMm = outerMarginCm * 10.0,
-            upperTitle = upperTitle,
-        ) { denominator ->
+        val prepareLabels: (Double) -> Unit = { denominator ->
             textscale_ = dimensionTextModelSize(denominator)
             if (arrangeLabels) {
                 val labels = EditList<CycleShape>()
@@ -141,6 +136,22 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 LabelArrange.run(labels, textscale_, enabled = true)
             }
             triangles.forEach { it.applyDimTextSize(textscale_) }
+        }
+        // Keep route order when reverse numbering changes only the displayed labels.
+        val routeTriangles = trilistNumbered.trilist
+        val route = if (RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() })) {
+            planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
+                shift, upperTitle.bottom, requestedDen, prepareLabels)
+        } else null
+        val plan = route?.first?.plan ?: PaperLayoutPlanner.plan(
+            modelPointsMm = modelPointsMm,
+            paper = paper,
+            requestedScaleDen = requestedDen,
+            outerMarginMm = outerMarginCm * 10.0,
+            upperTitle = upperTitle,
+            splitLongRoutes = false,
+        ) { denominator ->
+            prepareLabels(denominator)
             PaperLayoutPlanner.Content(
                 geometryOutlinesMm = shapesForLayout.flatMap { shape ->
                     val vertices = shape.vertices()
@@ -325,16 +336,26 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         // モデル空間: 図形本体 (HATCH -> 線・寸法・番号) + 数量計算表
         activeLayer = "C-COL-HATCH"
         dxfEntity.setActiveLayer(activeLayer)
-        drawAllHatches(trilistNumbered, traps_, trapTris_)
+        if (route == null) drawAllHatches(trilistNumbered, traps_, trapTris_)
+        else drawScene(route.second.filterIsInstance<DrawPrim.Hatch>())
 
         activeLayer = "0"
         dxfEntity.setActiveLayer(activeLayer)
-        drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
+        if (route == null) drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
+        else drawScene(route.second.filterNot { it is DrawPrim.Hatch })
 
         if (isReverse_) {
             trilistNumbered = trilistNumbered.reverse()
         }
-        writeCalcSheet(1f, textscale_, trilistNumbered, myDXFDedList)
+        if (route != null) {
+            val last = plan.sheets.last().bands.last()
+            calculationOffset = PointXY((last.viewCenterX + last.paperWidth * plan.scaleDen / 2) / 1000 + 10, 0.0)
+        }
+        try {
+            writeCalcSheet(1f, textscale_, trilistNumbered, myDXFDedList)
+        } finally {
+            calculationOffset = null
+        }
 
         // Layout1 ペーパー空間エンティティ
         writer.append(layout1Entities)
@@ -350,6 +371,110 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             groups = titleGroups,
             sortTables = sortTables,
         )
+    }
+
+    private fun planRoute(
+        triangles: List<Triangle>,
+        children: List<Triangle>,
+        deductions: DeductionList,
+        triangleShift: PointXY,
+        upperTitleBottom: Double,
+        requestedDen: Double?,
+        prepareLabels: (Double) -> Unit,
+    ): Pair<RouteLayoutPlanner.Result, List<DrawPrim>> {
+        fun center(shape: CycleShape): PointXY {
+            val vertices = shape.vertices()
+            return PointXY(vertices.map { it.x }.average(), vertices.map { it.y }.average())
+        }
+        val centers = triangles.map(::center)
+        fun owner(point: PointXY): Int = triangles.indexOfFirst { it.containsPoint(point) }
+            .takeIf { it >= 0 } ?: centers.indices.minBy { centers[it].lengthTo(point) }
+
+        val rectangleOwners = traps_.map { owner(center(it).plus(triangleShift)) }
+        val childOwners = children.map { child ->
+            val parent = traps_.indexOfFirst { it === child.node.a }
+            if (parent >= 0) rectangleOwners[parent] else owner(center(child).plus(triangleShift))
+        }
+        val deductionOwners = deductions.dedlist_.map { owner(it.point) }
+        var shapes = emptyList<MutableList<DrawPrim>>()
+        val origin = PointXY(0.0, 0.0)
+
+        fun scene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
+            for (index in indices) addAll(shapes[index].map { it.place(angle, origin) })
+            deductions.dedlist_.forEachIndexed { index, source ->
+                if (deductionOwners[index] !in indices) return@forEachIndexed
+                val deduction = source.clone()
+                deduction.point = source.point.rotate(origin, angle)
+                deduction.pointFlag = source.pointFlag.rotate(origin, angle)
+                // The DXF box writer reverses the stored angle.
+                deduction.shapeAngle = -(source.shapeAngle) + angle
+                val (start, end) = deductionLabelLine(deduction)
+                add(DrawPrim.Line(deduction.point, deduction.pointFlag, RED))
+                add(DrawPrim.Line(start, end, RED))
+                val anchor = start.plus(textscale_.toDouble(), textscale_.toDouble() * 0.2)
+                add(DrawPrim.Text(deduction.infoStr, anchor, RED, textscale_, 0, 1))
+                when (deduction.type) {
+                    "Circle" -> add(DrawPrim.Circle(deduction.point, deduction.lengthX / 2, RED))
+                    "Box" -> {
+                        deduction.setBox(1.0)
+                        val corners = listOf(deduction.pLTop, deduction.pRTop, deduction.pRBtm, deduction.pLBtm)
+                        corners.indices.forEach { add(DrawPrim.Line(corners[it], corners[(it + 1) % 4], RED)) }
+                    }
+                }
+            }
+        }
+        val route = RouteLayoutPlanner.plan(
+            triangles.map { it.vertices() }, triangles.indices.filter { triangles[it].name.isNotBlank() }.toSet(),
+            paper, outerMarginCm * 10.0, upperTitleBottom, requestedDen,
+            prepare = { den ->
+                prepareLabels(den)
+                shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
+                traps_.forEachIndexed { index, rectangle ->
+                    shapes[rectangleOwners[index]].addAll(
+                        (buildRectangleHatchPrims(rectangle) +
+                            buildRectanglePrims(rectangle, triangles.size + index + 1)).map { it.place(0.0, triangleShift) },
+                    )
+                }
+                children.forEachIndexed { index, child ->
+                    shapes[childOwners[index]].addAll(
+                        (buildTriangleHatchPrims(child) + buildTrianglePrims(child)).map { it.place(0.0, triangleShift) },
+                    )
+                }
+            },
+            outline = { indices, angle ->
+                scene(indices, angle).flatMap { prim ->
+                    when (prim) {
+                        is DrawPrim.Line -> listOf(prim.p1, prim.p2)
+                        is DrawPrim.Hatch -> prim.points
+                        else -> labelOutlineMm(prim).orEmpty().map { it.scale(0.001) }
+                    }
+                }
+            },
+        )
+        return route to route.placements.flatMap { placement ->
+            scene(placement.indices, placement.angle).map { it.place(0.0, placement.offset) }
+        }
+    }
+
+    private fun DrawPrim.place(angle: Double, offset: PointXY): DrawPrim {
+        fun place(point: PointXY) = point.rotate(PointXY(0.0, 0.0), angle).plus(offset)
+        return when (this) {
+            is DrawPrim.Line -> copy(p1 = place(p1), p2 = place(p2))
+            is DrawPrim.Hatch -> copy(points = points.map(::place))
+            is DrawPrim.Circle -> copy(center = place(center))
+            is DrawPrim.Text -> {
+                val rotated = ((this.angle + angle) % 360 + 540) % 360 - 180
+                val flip = rotated > 90 || rotated < -90
+                if (color == BLUE && alignH == 1 && alignV == 2) copy(pos = place(pos), angle = 0.0)
+                else copy(
+                    pos = place(pos),
+                    angle = if (flip) rotated - 180 * kotlin.math.sign(rotated) else rotated,
+                    alignH = if (flip) 2 - alignH else alignH,
+                    alignV = if (flip && (alignV == 1 || alignV == 3)) 4 - alignV else alignV,
+                )
+            }
+            is DrawPrim.Rect -> error("Unexpected route rectangle primitive")
+        }
     }
 
     private fun saveLegacyModelSpaceFrame() {
@@ -466,11 +591,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         angle: Double,
         scale: Float
     ){
-        dxfEntity.writeTextHV(writer, text, point, color, textsize, alignH, alignV, angle)
+        dxfEntity.writeTextHV(writer, text, calculationOffset?.let { point.plus(it) } ?: point, color, textsize, alignH, alignV, angle)
     }
 
     override fun writeLine(p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY, color: Int, scale: Float ) {
-        dxfEntity.writeLine(writer, p1, p2, color)
+        val offset = calculationOffset
+        dxfEntity.writeLine(writer, offset?.let { p1.plus(it) } ?: p1, offset?.let { p2.plus(it) } ?: p2, color)
     }
 
     override fun writeCircle(point: com.example.trilib.PointXY, size: Float, color: Int, scale: Float){
