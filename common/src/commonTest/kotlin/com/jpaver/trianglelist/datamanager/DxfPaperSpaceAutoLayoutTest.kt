@@ -436,6 +436,21 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     @Test
+    fun textStylesNameAHorizontalFontNotTheVerticalAtFont() {
+        // "@MS Gothic" is the vertical-writing face: CADWe'll lays every full-width glyph on its side.
+        val list = buildRouteList(segmentCount = 2, segLen = 8f, width = 6f)
+        val sb = StringBuilder()
+        DxfFileWriter(trilist_ = list).apply {
+            writer = sb
+            paper = Paper.A3_LAND
+        }.save()
+        val out = sb.toString()
+
+        assertTrue(out.contains("1000\nMS Gothic\n"), "STYLE xdata should name MS Gothic")
+        assertTrue(!Regex("1000\\n\\s*@").containsMatchIn(out), "a STYLE names a vertical @ font")
+    }
+
+    @Test
     fun longRouteAutoSplitsIntoMultiplePaperLayouts() {
         // 320m 路線 @ 1/250 → Layout1 + Layout2 以上
         val list = buildRouteList(segmentCount = 64, segLen = 10f, width = 4f)

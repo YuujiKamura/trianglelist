@@ -264,7 +264,7 @@ class TablesBuilder {
             1001
             ACAD
             1000
-            @MS Gothic
+            MS Gothic
             1071
                 32817
               0
