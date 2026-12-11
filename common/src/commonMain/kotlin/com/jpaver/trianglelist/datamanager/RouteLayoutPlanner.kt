@@ -45,9 +45,7 @@ internal object RouteLayoutPlanner {
 
     private data class Band(val indices: IntRange, val angle: Double, val length: Double, val short: Boolean)
 
-    private data class Run(val band: Band, val angle: Double, val bounds: Bounds, val ink: Bounds) {
-        fun width(den: Double) = bounds.widthOnPaper(den)
-    }
+    private data class Run(val band: Band, val angle: Double, val bounds: Bounds, val ink: Bounds)
 
     private data class Sheet(
         val upper: Run,
@@ -78,10 +76,10 @@ internal object RouteLayoutPlanner {
         seamOutline: (IntRange, Double) -> List<PointXY> = { _, _ -> emptyList() },
         outline: (IntRange, Double) -> List<PointXY>,
     ): Result {
-        val left = margin + 5
+        val left = margin + conventions.routeFrameClearanceMm
         val right = paper.width - left
-        val top = minOf(paper.height - margin - 5, upperTitleBottom)
-        val bottom = margin + 65
+        val top = minOf(paper.height - left, upperTitleBottom)
+        val bottom = maxOf(left, margin + 65)
         val availableWidth = right - left
         val availableHeight = top - bottom
         require(availableWidth > 4 && availableHeight > 4) { "DXF route has no usable paper area" }
@@ -106,7 +104,6 @@ internal object RouteLayoutPlanner {
             return Band(range, angle, widthMm, short && range != indices)
         }
 
-        val widthWithMargins = paper.width - 2 * margin
         fun measure(band: Band, angle: Double, den: Double): Run {
             val core = bounds(outline(band.indices, angle))
             if (core.widthOnPaper(den) > availableWidth || core.heightOnPaper(den) > availableHeight) {
@@ -116,8 +113,8 @@ internal object RouteLayoutPlanner {
             return Run(band, angle, core, if (seam.isEmpty()) core else core.including(bounds(seam)))
         }
 
-        fun Run.fits(den: Double) = width(den) <= availableWidth &&
-            ink.widthOnPaper(den) <= widthWithMargins && ink.heightOnPaper(den) <= availableHeight
+        fun Run.fits(den: Double) =
+            ink.widthOnPaper(den) <= availableWidth && ink.heightOnPaper(den) <= availableHeight
 
         val whole = bounds(allPoints.map { it.rotate(origin, alignment(allPoints)) })
         val vertexDen = maxOf(whole.width * 1000 / (availableWidth - 4),
@@ -210,6 +207,16 @@ internal object RouteLayoutPlanner {
                 endOverhang(0, 1) + endOverhang(indices.last, indices.last - 1)
         }
         val cleanCuts = mutableMapOf<Pair<IntRange, Double>, Boolean>()
+        val shapeCosts = mutableMapOf<Pair<IntRange, Double>, Double>()
+        val modelArea = availableWidth * availableHeight * (den / 1000) * (den / 1000)
+        fun shapeCost(run: Run): Double = shapeCosts.getOrPut(run.band.indices to run.angle) {
+            val range = run.band.indices
+            val heading = if (conventions.routeHeadingWeight == 0.0) 0.0
+                else routeHeadingDeviation(centers, range, run.angle)
+            val emptyArea = if (conventions.routeEmptyAreaWeight == 0.0) 0.0
+                else routeEmptyArea(range.map { vertices[it] }, run.angle) / modelArea
+            heading * conventions.routeHeadingWeight + emptyArea * conventions.routeEmptyAreaWeight
+        }
         fun select(count: Int, minimum: IntArray, allowShort: Boolean): Sheet? {
             if (count < minimum[0]) return null
             val target = routeLength * 1000 / den / count
@@ -218,7 +225,7 @@ internal object RouteLayoutPlanner {
                 val difference = (run.bounds.width * 1000 / den - target) / availableWidth
                 val missesStation = run.band.indices.last + 1 < end && stations.isNotEmpty() &&
                     run.band.indices.last + 1 !in stations
-                return conventions.bandBalanceWeight * difference * difference +
+                return conventions.bandBalanceWeight * difference * difference + shapeCost(run) +
                     if (missesStation) conventions.stationCutWeight else 0.0
             }
             fun cleanCost(run: Run): Double {
@@ -299,7 +306,8 @@ internal object RouteLayoutPlanner {
             val centerX = nextModelLeft * 1000 + width * den / 2
             val centerY = occupied.height * 500
             val shiftX = (occupied.left + occupied.right - run.bounds.left - run.bounds.right) * 500 / den
-            val paperX = (paper.width / 2 + shiftX).coerceIn(margin + width / 2, paper.width - margin - width / 2)
+            val maxShift = (availableWidth - width) / 2
+            val paperX = paper.width / 2 + shiftX.coerceIn(-maxShift, maxShift)
             placements += Placement(run.band.indices, run.angle, offset)
             nextModelLeft += (width + conventions.detachedBandGapMm) * den / 1000
             return PaperLayoutPlanner.ViewportBand(

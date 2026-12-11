@@ -2,6 +2,8 @@ package com.jpaver.trianglelist.datamanager
 
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.editmodel.ConnParam
+import com.jpaver.trianglelist.editmodel.Deduction
+import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import kotlin.test.Test
@@ -9,6 +11,112 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
+    @Test
+    fun marksThatWouldUseTheDrawingFrameClearanceRequireAnotherBand() {
+        val vertices = List(4) { index ->
+            val x = index * 23.0
+            listOf(PointXY(x, 0.0), PointXY(x + 21, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 15.0, 270.0, 250.0,
+            prepare = {},
+            seamOutline = { _, _ -> listOf(PointXY(-6.0, 0.0)) },
+            outline = { indices, _ -> listOf(PointXY(0.0, 0.0), PointXY(indices.count() * 22.5, 8.0)) },
+        )
+        val bands = result.plan.sheets.flatMap { it.bands }
+        assertEquals(2, bands.size)
+        assertTrue(bands.all { it.paperCenterX - it.paperWidth / 2 >= 20.0 })
+        assertTrue(bands.all { it.paperCenterX + it.paperWidth / 2 <= 400.0 })
+    }
+
+    @Test
+    fun nearbyDeductionFlagsHaveSeparateLabelsInTheSameBand() {
+        val route = buildRouteList(segmentCount = 64)
+        val point = route.getBy(10).pointcenter
+        val deductions = DeductionList().apply {
+            for ((index, name) in listOf("Valve", "Hydrant").withIndex()) {
+                val offset = index * 0.05
+                add(Deduction(index + 1, name, 0.7f, type = "Circle",
+                    point = PointXY(point.x + offset, -point.y),
+                    pointFlag = PointXY(point.x + 2 + offset, -point.y - 3)))
+            }
+        }
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = route, dedlist_ = deductions).apply {
+            writer = output
+            routeLayoutMode = RouteLayoutMode.FILLET
+            viewscale_ = 1f
+        }
+        dxf.save()
+        val labels = records(output).map { it.toMap() }.filter {
+            it[0] == "TEXT" && it[62] == "1" && it[72] == "0" &&
+                listOf("Valve", "Hydrant").any { name -> name in it[1].orEmpty() }
+        }
+        assertEquals(2, labels.size)
+        val (a, b) = labels
+        fun left(record: Map<Int, String>) = record.getValue(11).toDouble()
+        fun low(record: Map<Int, String>) = record.getValue(21).toDouble()
+        fun height(record: Map<Int, String>) = record.getValue(40).toDouble()
+        fun right(record: Map<Int, String>) = left(record) +
+            TextFit.estimateWidth(record.getValue(1), CapHeight(height(record).toFloat()))
+        assertTrue(right(a) <= left(b) || right(b) <= left(a) ||
+            low(a) + height(a) <= low(b) || low(b) + height(b) <= low(a))
+    }
+
+    @Test
+    fun theLastTriangleNumberAndTheQuantityRowHaveSeparateViewportVisibility() {
+        val output = StringBuilder()
+        DxfFileWriter(trilist_ = buildRouteList(segmentCount = 64)).apply { writer = output }.save()
+        val records = records(output)
+        val entities = records.map { it.toMap() }
+        val label = entities.single { it[0] == "TEXT" && it[1] == "64" && it[62] == "5" }
+        val row = entities.single { it[0] == "TEXT" && it[1] == "64" && it[62] != "5" }
+        val circle = entities.single {
+            it[0] == "CIRCLE" && it[62] == "5" && it[10] == label[11] && it[20] == label[21]
+        }
+        assertEquals(label[8], circle[8])
+        assertTrue(label.getValue(8).startsWith("C-ROUTE-ANNOT-"))
+        val handles = entities.filter { it[0] == "LAYER" }.associate { it[2] to it[5] }
+        val rowHandle = handles[row[8]]
+        val labelHandle = handles[label[8]]
+        val viewports = records.filter { vp ->
+            vp.first() == (0 to "VIEWPORT") && vp.any { it.first == 69 && it.second.toInt() >= 2 }
+        }
+        assertTrue(viewports.size > 1)
+        assertTrue(viewports.all { it.contains(331 to rowHandle) })
+        assertEquals(1, viewports.count { !it.contains(331 to labelHandle) })
+    }
+
+    @Test
+    fun anUnevenBendIsSplitIntoTwoStraightBands() {
+        val centers = (0..3).map { PointXY(it * 15.0, 0.0) } +
+            (0..5).map { PointXY(53.0 + (it + 0.5) * 9, (it + 0.5) * 12) }
+        val vertices = centers.map { center ->
+            listOf(center.plus(-4.0, -2.0), center.plus(4.0, -2.0), center.plus(0.0, 4.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, angle ->
+                indices.flatMap { vertices[it] }.map { it.rotate(PointXY(0.0, 0.0), angle) }
+            },
+        )
+        assertEquals(listOf(0..3, 4..9), result.placements.map { it.indices })
+    }
+
+    private fun records(output: CharSequence): List<List<Pair<Int, String>>> = buildList {
+        var record = mutableListOf<Pair<Int, String>>()
+        for ((rawCode, value) in output.lineSequence().chunked(2).filter { it.size == 2 }) {
+            val code = rawCode.trim().toInt()
+            if (code == 0 && record.isNotEmpty()) {
+                add(record)
+                record = mutableListOf()
+            }
+            record += code to value.trim()
+        }
+        add(record)
+    }
+
     @Test
     fun shortLowerBandStartsOnTheNextSheetWithTheRestOfItsRoute() {
         val vertices = (0..5).map { index ->

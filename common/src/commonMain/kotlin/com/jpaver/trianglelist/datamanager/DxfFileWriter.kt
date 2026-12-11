@@ -375,11 +375,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 (last.viewCenterX + last.paperWidth * plan.scaleDen / 2) / 1000
             } else route.runs.flatMap { it.geometry + it.annotations }.flatMap(::routeOutline).maxOf { it.x }
             calculationOffset = PointXY(right + 10, 0.0)
+            if (route.clips.isNotEmpty()) dxfEntity.setActiveLayer(calculationLayer)
         }
         try {
             writeCalcSheet(1f, textscale_, trilistNumbered, myDXFDedList)
         } finally {
             calculationOffset = null
+            dxfEntity.setActiveLayer("0")
         }
 
         // Layout1 ペーパー空間エンティティ
@@ -411,6 +413,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     )
 
     private fun routeLayer(run: Int) = "C-ROUTE-ANNOT-${run + 1}"
+    private val calculationLayer = "C-ROUTE-CALC"
 
     private fun isRouteAnnotation(primitive: DrawPrim): Boolean =
         primitive is DrawPrim.Text || primitive is DrawPrim.Circle ||
@@ -471,6 +474,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     addAll(seamSideA[index].map { it.place(angle, origin) })
                 }
             }
+            val flags = RouteDeductionFlags(textscale_, RED, ::deductionLabelLine)
             deductions.dedlist_.forEachIndexed { index, source ->
                 if (deductionOwners[index] !in indices) return@forEachIndexed
                 val deduction = source.clone()
@@ -478,11 +482,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 deduction.pointFlag = source.pointFlag.rotate(origin, angle)
                 // The DXF box writer reverses the stored angle.
                 deduction.shapeAngle = -(source.shapeAngle) + angle
-                val (start, end) = deductionLabelLine(deduction)
-                add(DrawPrim.Line(deduction.point, deduction.pointFlag, RED, annotation = true))
-                add(DrawPrim.Line(start, end, RED, annotation = true))
-                val anchor = start.plus(textscale_.toDouble(), textscale_.toDouble() * 0.2)
-                add(DrawPrim.Text(deduction.infoStr, anchor, RED, textscale_, 0, 1))
+                addAll(flags.place(deduction))
                 when (deduction.type) {
                     "Circle" -> add(DrawPrim.Circle(deduction.point, deduction.lengthX / 2, RED))
                     "Box" -> {
@@ -583,7 +583,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             outline = { indices, angle -> scene(indices, angle).flatMap(::routeOutline) },
         )
         val clips = mutableListOf<List<PointXY>>()
-        val paperTransforms = mutableListOf<(PointXY) -> PointXY>()
         val runs = mutableListOf<RouteRun>()
         val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }
         val runOf = IntArray(triangles.size).also { owner ->
@@ -614,7 +613,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         band.paperCenterX + (point.x - centered.x) * scale,
                         band.paperCenterY + (point.y - centered.y) * scale,
                     )
-                    paperTransforms += { toPaper(it.rotate(origin, placement.angle)) }
                     val outlines = (base + seamPrimitives).map(::routeOutline).filter { it.isNotEmpty() }
                         .map { it.map(::toPaper) }
                     clips += routeClipPolygon(outlines)
@@ -622,16 +620,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             })
         })
-        val annotationOutlines = runs.map { run -> run.annotations.map(::routeOutline).filter { it.isNotEmpty() } }
-        val frozenRuns = clips.mapIndexed { own, clip ->
-            val toPaper = paperTransforms[own]
-            val intersections = RouteClipIntersections(clip)
-            runs.indices.filter { other ->
-                other != own && annotationOutlines[other].any { intersections.intersects(it.map(toPaper)) }
-            }
+        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList())
+        val handles = (runs.indices.map(::routeLayer) + calculationLayer).associateWith { handleGen.new() }
+        val frozenLayers = runs.indices.map { own ->
+            // Annotation ownership is independent of clip shape or the viewer's clip tolerance.
+            handles.filterKeys { it != routeLayer(own) }.values.toList()
         }
-        val handles = frozenRuns.flatten().distinct().associate { routeLayer(it) to handleGen.new() }
-        return RouteOutput(plan, runs, clips, handles, frozenRuns.map { list -> list.map { handles.getValue(routeLayer(it)) } })
+        return RouteOutput(plan, runs, clips, handles, frozenLayers)
     }
 
     private fun DrawPrim.fromPaperAlignment(twist: Double): DrawPrim {

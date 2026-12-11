@@ -25,6 +25,9 @@ data class DrawingConventions(
     val bandBalanceWeight: Double = 1.0,
     val stationCutWeight: Double = 0.0015,
     val cleanCutWeight: Double = 0.003,
+    val routeFrameClearanceMm: Double = 5.0,
+    val routeHeadingWeight: Double = 0.8,
+    val routeEmptyAreaWeight: Double = 0.6,
 ) {
     companion object {
         val STANDARD = DrawingConventions()
