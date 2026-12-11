@@ -66,3 +66,43 @@ internal fun routeClipPolygon(outlines: List<List<PointXY>>): List<PointXY> {
     }
     return bottom + top.asReversed()
 }
+
+/** Shared edge of two triangles (two coincident vertices), or null. */
+internal fun sharedEdge(a: List<PointXY>, b: List<PointXY>, tolerance: Double = 1e-3): Pair<PointXY, PointXY>? {
+    val shared = a.filter { p -> b.any { q -> kotlin.math.abs(p.x - q.x) < tolerance && kotlin.math.abs(p.y - q.y) < tolerance } }
+    return if (shared.size >= 2) shared[0] to shared[1] else null
+}
+
+/**
+ * Cut [polygon] along the line through a seam edge, keeping the side of [keep], with the line moved
+ * [slack] toward the other side. Skipped when it would cut any of [own] points, so far parts of a
+ * curved run are never removed, and when the line crosses the outline more than twice.
+ */
+internal fun cutAtSeam(
+    polygon: List<PointXY>, edge: Pair<PointXY, PointXY>, keep: PointXY, own: List<PointXY>, slack: Double,
+): List<PointXY> {
+    val (a, b) = edge
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val length = kotlin.math.sqrt(dx * dx + dy * dy)
+    if (length < 1e-9) return polygon
+    val sign = if ((dx * (keep.y - a.y) - dy * (keep.x - a.x)) >= 0) 1.0 else -1.0
+    fun side(p: PointXY) = sign * (dx * (p.y - a.y) - dy * (p.x - a.x)) / length + slack
+    if (own.any { side(it) < 0 }) return polygon
+    // A cut line crossing the outline more than twice would leave a self-touching polygon.
+    val crossings = polygon.indices.count { (side(polygon[it]) >= 0) != (side(polygon[(it + 1) % polygon.size]) >= 0) }
+    if (crossings != 2) return polygon
+    val out = mutableListOf<PointXY>()
+    for (i in polygon.indices) {
+        val p = polygon[i]
+        val q = polygon[(i + 1) % polygon.size]
+        val sp = side(p)
+        val sq = side(q)
+        if (sp >= 0) out += p
+        if ((sp >= 0) != (sq >= 0)) {
+            val t = sp / (sp - sq)
+            out += PointXY(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t)
+        }
+    }
+    return if (out.size >= 3) out else polygon
+}

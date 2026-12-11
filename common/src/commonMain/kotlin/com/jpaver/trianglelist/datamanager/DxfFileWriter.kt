@@ -483,14 +483,27 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         .minus(placement.offset)
                     val center = centered.rotate(origin, -placement.angle).scale(1000.0)
                     val scale = 1000 / route.plan.scaleDen
-                    clips += routeClipPolygon(aligned.map(::routeOutline).filter { it.isNotEmpty() }.map { outline ->
-                        outline.map { point ->
-                            PointXY(
-                                band.paperCenterX + (point.x - centered.x) * scale,
-                                band.paperCenterY + (point.y - centered.y) * scale,
-                            )
-                        }
+                    fun toPaper(point: PointXY) = PointXY(
+                        band.paperCenterX + (point.x - centered.x) * scale,
+                        band.paperCenterY + (point.y - centered.y) * scale,
+                    )
+                    fun paperVertices(index: Int) = triangles[index].vertices().map { toPaper(it.rotate(origin, placement.angle)) }
+                    var clip = routeClipPolygon(aligned.map(::routeOutline).filter { it.isNotEmpty() }.map { outline ->
+                        outline.map(::toPaper)
                     })
+                    // Cut the clip at the seams with the neighbouring runs, so their triangles and numbers stay out.
+                    val own = placement.indices.flatMap(::paperVertices)
+                    val keep = PointXY(own.map { it.x }.average(), own.map { it.y }.average())
+                    val seams = buildList {
+                        for (outside in triangles.indices) {
+                            if (outside in placement.indices) continue
+                            for (inside in placement.indices) {
+                                sharedEdge(paperVertices(inside), paperVertices(outside))?.let { add(it) }
+                            }
+                        }
+                    }
+                    for (edge in seams) clip = cutAtSeam(clip, edge, keep, own, slack = 0.0)
+                    clips += clip
                     band.copy(viewCenterX = center.x, viewCenterY = center.y, twistAngleDeg = placement.angle)
                 }
             })
