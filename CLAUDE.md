@@ -1,5 +1,8 @@
 # Claude Code セッション記録
 
+@AGENTS.md
+@docs/dxf-auto-layout-handoff.md
+
 ## commit/push権限 — commitは指示不要 (セーブポイント)、pushは毎回指示必要 (2026-08-12 user指示)
 
 - `git commit` は許可を求めず自由に行ってよい。ローカルのセーブポイントに過ぎず、取り消しが容易なため
