@@ -9,6 +9,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
+    @Test
+    fun diagonalRouteDefaultsToClippedTwistedViewports() {
+        val route = buildRouteList(segmentCount = 64)
+        route.rotate(PointXY(0f, 0f), 35f, 1)
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = route).apply { writer = output }
+        dxf.save()
+        assertTrue(dxf.lastLayoutPlan!!.sheets.flatMap { it.bands }.any { it.twistAngleDeg != 0.0 })
+        assertTrue(output.toString().contains("LWPOLYLINE"))
+        assertTrue(output.toString().contains("65536"))
+    }
+
 
     @Test
     fun oversizedTriangleUsesTheFirstFittingStandardScaleAndKeepsPaperTextHeight() {
@@ -41,7 +53,10 @@ class DxfPaperSpaceAutoLayoutTest {
         val route = buildRouteList(segmentCount = 64)
         route.rotate(com.example.trilib.PointXY(0f, 0f), 35f, 1)
         val output = StringBuilder()
-        val dxf = DxfFileWriter(trilist_ = route).apply { writer = output }
+        val dxf = DxfFileWriter(trilist_ = route).apply {
+            writer = output
+            routeLayoutMode = RouteLayoutMode.FILLET
+        }
         dxf.save()
         val plan = dxf.lastLayoutPlan!!
         val bands = plan.sheets.flatMap { it.bands }

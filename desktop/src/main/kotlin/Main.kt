@@ -1,3 +1,4 @@
+import com.jpaver.trianglelist.datamanager.RouteLayoutMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.*
@@ -48,7 +49,8 @@ fun main(args: Array<String>) = application {
     val escapeNumbers = args.contains("--escape")
     val dxfFilePath = args.firstOrNull { !it.startsWith("-") && (it.endsWith(".dxf", ignoreCase = true) || it.endsWith(".sfc", ignoreCase = true)) }
         ?: args.firstOrNull { !it.startsWith("-") && it.endsWith(".csv", ignoreCase = true) }
-            ?.let { csvToDxfForViewer(it, dimTextPaperMm, escapeNumbers) }
+            ?.let { csvToDxfForViewer(it, dimTextPaperMm, escapeNumbers,
+                parseRouteLayoutMode(args.firstOrNull { arg -> arg.startsWith("--layout=") })) }
 
     // デスクトップサイズを取得して左下1/4に配置
     val screenSize = Toolkit.getDefaultToolkit().screenSize
@@ -92,13 +94,16 @@ private fun csvToDxfForViewer(
     csvPath: String,
     dimTextPaperMm: Float? = null,
     escapeNumbers: Boolean = false,
+    routeLayoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
 ): String? = try {
     val ms932 = java.nio.charset.Charset.forName("MS932")
     val csvFile = File(csvPath).absoluteFile
     val dxf = com.jpaver.trianglelist.web.WebDrawingExport
-        .buildDxfText(csvFile.readText(ms932), "", false, dimTextPaperMm)
+        .buildDxfText(csvFile.readText(ms932), "", false, dimTextPaperMm, null,
+            paperSpaceAutoLayout = true, routeLayoutMode = routeLayoutMode)
     val outDir = File(System.getProperty("user.dir"), "build/viewer-dxf").apply { mkdirs() }
-    val suffix = (dimTextPaperMm?.let { "_" + it.toString().replace('.', 'p') + "mm" } ?: "") +
+    val suffix = (if (routeLayoutMode == RouteLayoutMode.FILLET) "_fillet" else "") +
+        (dimTextPaperMm?.let { "_" + it.toString().replace('.', 'p') + "mm" } ?: "") +
         (if (escapeNumbers) "_esc" else "")
     val out = File(outDir, csvFile.nameWithoutExtension + suffix + ".dxf")
     out.writeText(dxf, ms932)

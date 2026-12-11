@@ -2,6 +2,7 @@ package com.jpaver.trianglelist.web
 
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
+import com.jpaver.trianglelist.datamanager.RouteLayoutMode
 import com.jpaver.trianglelist.datamanager.SfcWriter
 import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
@@ -151,6 +152,7 @@ object WebDrawingExport {
         dimTextPaperMm: Float?,
         escapeNumbers: Boolean?,
         paperSpaceAutoLayout: Boolean,
+        routeLayoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
     ): String {
         val header = parseHeader(csv)
         val doc = CsvCodec.parse(csv)
@@ -164,6 +166,7 @@ object WebDrawingExport {
             startTriNumber_ = 1
             isReverse_ = numReverse
             this.paperSpaceAutoLayout = paperSpaceAutoLayout
+            this.routeLayoutMode = routeLayoutMode
         }
         writer.dimensionTextPaperMm = dimTextPaperMm
         writer.arrangeLabels = escapeNumbers == null ||

@@ -70,6 +70,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
      * に分割する。false の場合は従来のモデル空間枠出力を維持する。
      */
     var paperSpaceAutoLayout: Boolean = true
+    var routeLayoutMode = RouteLayoutMode.VIEWPORT
 
     // save() で確定した縮尺。writeEntities のペーパー空間 VIEWPORT が同じ値を使う
     private var currentPrintScale: PrintScale = PrintScale(1f, 50f)
@@ -143,7 +144,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
                 shift, upperTitle.bottom, requestedDen, prepareLabels)
         } else null
-        val plan = route?.first?.plan ?: PaperLayoutPlanner.plan(
+        val plan = route?.plan ?: PaperLayoutPlanner.plan(
             modelPointsMm = modelPointsMm,
             paper = paper,
             requestedScaleDen = requestedDen,
@@ -198,6 +199,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val tyMax = ((outerMarginCm + 6f) * 10f).toDouble()
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
 
+        val clips = route?.clips.orEmpty().iterator()
         for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
             val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
             val layoutHandle = if (sheetIndex == 0) "35" else handleGen.new()
@@ -223,6 +225,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 )
             )
             for ((bIdx, band) in sheet.bands.withIndex()) {
+                val clipHandle = if (clips.hasNext()) {
+                    writeViewportClip(clips.next(), blockRecordHandle).also { allSheetHandles.add(it) }
+                } else null
                 allSheetHandles.add(
                     writeViewportEntity(
                         centerX = band.paperCenterX.toFloat(),
@@ -237,6 +242,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         flags = 0,
                         ownerHandle = blockRecordHandle,
                         twistAngleDeg = band.twistAngleDeg,
+                        clipHandle = clipHandle,
                     )
                 )
             }
@@ -326,7 +332,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         DxfHeader(handleGen).header(writer, paper, printScale)
         tablesBuilder.writeMinimalTables(
             w = writer,
-            layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "VIEWPORTS", "C-TTL-OUTR", "C-TTL-MASK", "C-COL-HATCH"),
+            layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "VIEWPORTS", "C-TTL-OUTR", "C-TTL-MASK", "C-COL-HATCH") +
+                if (route?.clips.isNullOrEmpty()) emptyList() else listOf("C-VPRT-CLIP"),
             primaryPaperExtDictHandle = layout1ExtDictHandle,
             extraLayouts = extraLayoutBlocks,
         )
@@ -337,19 +344,22 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         activeLayer = "C-COL-HATCH"
         dxfEntity.setActiveLayer(activeLayer)
         if (route == null) drawAllHatches(trilistNumbered, traps_, trapTris_)
-        else drawScene(route.second.filterIsInstance<DrawPrim.Hatch>())
+        else drawScene(route.primitives.filterIsInstance<DrawPrim.Hatch>())
 
         activeLayer = "0"
         dxfEntity.setActiveLayer(activeLayer)
         if (route == null) drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
-        else drawScene(route.second.filterNot { it is DrawPrim.Hatch })
+        else drawScene(route.primitives.filterNot { it is DrawPrim.Hatch })
 
         if (isReverse_) {
             trilistNumbered = trilistNumbered.reverse()
         }
         if (route != null) {
             val last = plan.sheets.last().bands.last()
-            calculationOffset = PointXY((last.viewCenterX + last.paperWidth * plan.scaleDen / 2) / 1000 + 10, 0.0)
+            val right = if (route.clips.isEmpty()) {
+                (last.viewCenterX + last.paperWidth * plan.scaleDen / 2) / 1000
+            } else route.primitives.flatMap(::routeOutline).maxOf { it.x }
+            calculationOffset = PointXY(right + 10, 0.0)
         }
         try {
             writeCalcSheet(1f, textscale_, trilistNumbered, myDXFDedList)
@@ -373,6 +383,18 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         )
     }
 
+    private data class RouteOutput(
+        val plan: PaperLayoutPlanner.PaperLayoutPlan,
+        val primitives: List<DrawPrim>,
+        val clips: List<List<PointXY>>,
+    )
+
+    private fun routeOutline(prim: DrawPrim): List<PointXY> = when (prim) {
+        is DrawPrim.Line -> listOf(prim.p1, prim.p2)
+        is DrawPrim.Hatch -> prim.points
+        else -> labelOutlineMm(prim).orEmpty().map { it.scale(0.001) }
+    }
+
     private fun planRoute(
         triangles: List<Triangle>,
         children: List<Triangle>,
@@ -381,7 +403,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         upperTitleBottom: Double,
         requestedDen: Double?,
         prepareLabels: (Double) -> Unit,
-    ): Pair<RouteLayoutPlanner.Result, List<DrawPrim>> {
+    ): RouteOutput {
         fun center(shape: CycleShape): PointXY {
             val vertices = shape.vertices()
             return PointXY(vertices.map { it.x }.average(), vertices.map { it.y }.average())
@@ -442,18 +464,50 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             },
             outline = { indices, angle ->
-                scene(indices, angle).flatMap { prim ->
-                    when (prim) {
-                        is DrawPrim.Line -> listOf(prim.p1, prim.p2)
-                        is DrawPrim.Hatch -> prim.points
-                        else -> labelOutlineMm(prim).orEmpty().map { it.scale(0.001) }
-                    }
-                }
+                scene(indices, angle).flatMap(::routeOutline)
             },
         )
-        return route to route.placements.flatMap { placement ->
-            scene(placement.indices, placement.angle).map { it.place(0.0, placement.offset) }
-        }
+        val placements = route.placements.iterator()
+        val clips = mutableListOf<List<PointXY>>()
+        val primitives = mutableListOf<DrawPrim>()
+        val plan = route.plan.copy(sheets = route.plan.sheets.map { sheet ->
+            sheet.copy(bands = sheet.bands.map { band ->
+                val placement = placements.next()
+                val aligned = scene(placement.indices, placement.angle)
+                if (routeLayoutMode == RouteLayoutMode.FILLET) {
+                    primitives += aligned.map { it.place(0.0, placement.offset) }
+                    band
+                } else {
+                    primitives += aligned.map { it.fromPaperAlignment(placement.angle) }
+                    val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
+                        .minus(placement.offset)
+                    val center = centered.rotate(origin, -placement.angle).scale(1000.0)
+                    val scale = 1000 / route.plan.scaleDen
+                    clips += routeClipPolygon(aligned.map(::routeOutline).filter { it.isNotEmpty() }.map { outline ->
+                        outline.map { point ->
+                            PointXY(
+                                band.paperCenterX + (point.x - centered.x) * scale,
+                                band.paperCenterY + (point.y - centered.y) * scale,
+                            )
+                        }
+                    })
+                    band.copy(viewCenterX = center.x, viewCenterY = center.y, twistAngleDeg = placement.angle)
+                }
+            })
+        })
+        return RouteOutput(plan, primitives, clips)
+    }
+
+    private fun DrawPrim.fromPaperAlignment(twist: Double): DrawPrim {
+        val origin = PointXY(0.0, 0.0)
+        if (this !is DrawPrim.Text) return place(-twist, origin)
+
+        // Undo the view twist without applying the upright-text rule a second time.
+        val anchor = if (alignV == 3 && angle < 0) pos.plus(-0.05, -0.05) else pos
+        val modelAngle = angle - twist
+        val modelAnchor = anchor.rotate(origin, -twist)
+        val position = if (alignV == 3 && modelAngle < 0) modelAnchor.plus(0.05, 0.05) else modelAnchor
+        return copy(pos = position, angle = modelAngle)
     }
 
     private fun DrawPrim.place(angle: Double, offset: PointXY): DrawPrim {
@@ -736,6 +790,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         )
     }
 
+    private fun writeViewportClip(points: List<PointXY>, ownerHandle: String): String {
+        val handle = handleGen.new()
+        writer.append("0\nLWPOLYLINE\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n67\n1\n8\nC-VPRT-CLIP\n")
+        writer.append("100\nAcDbPolyline\n90\n${points.size}\n70\n1\n")
+        points.forEach { writer.append("10\n${it.x}\n20\n${it.y}\n") }
+        return handle
+    }
+
     private fun writeViewportEntity(
         centerX: Float, centerY: Float,
         paperW: Float, paperH: Float,
@@ -744,6 +806,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         status: Int, id: Int, flags: Int,
         ownerHandle: String = "32",
         twistAngleDeg: Double = 0.0,
+        clipHandle: String? = null,
     ): String {
         fun p(gc: Int, v: Any) { writer.append("${gc.toString().padStart(3)}\n$v\n") }
 
@@ -775,7 +838,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         p(45, viewHeight)            // モデル空間の表示高さ → 倍率 = 41/45
         p(50, 0.0); p(51, twistAngleDeg)       // snap angle / view twist
         p(72, 100)                   // circle zoom percent
-        p(90, flags)                 // viewport status flags
+        p(90, if (clipHandle == null) flags else flags or 0x10000)
+        clipHandle?.let { p(340, it) }
         p(1, "")                     // plot style sheet
         p(281, 0); p(71, 0); p(74, 0)
         p(110, 0.0); p(120, 0.0); p(130, 0.0)   // UCS origin
