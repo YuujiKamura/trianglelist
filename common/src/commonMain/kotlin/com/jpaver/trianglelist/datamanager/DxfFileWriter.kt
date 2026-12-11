@@ -1057,7 +1057,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     override fun writeHatch(points: List<com.example.trilib.PointXY>, color: Int, colorIdx: Int, scale: Float) {
-        val sixtytwo = arrayOf(254, 254, 51, 254, 7)
+        val sixtytwo = arrayOf(254, 254, 51, 254, 254) // CADWe'll は 420 を無視し 62 で塗る: 7 だと黒になる
         val cIdx = colorIdx.coerceIn(0, 4)
         val pointsList = ArrayList(points)
         dxfEntity.writeDXFTriHatch(writer, pointsList, color, sixtytwo[cIdx])

@@ -471,6 +471,25 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     @Test
+    fun everyTriangleFillColourHasALightIndexColourNotBlack() {
+        // CADWe'll ignores the 420 true colour and paints a hatch from its 62 index colour:
+        // ACI 7 / 250 / 255 come out solid black, so the pale fills must name a light ACI.
+        for (colorIdx in 0..4) {
+            val sb = StringBuilder()
+            val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 1, segLen = 8f, width = 6f)).apply { writer = sb; paper = Paper.A3_LAND }
+            dxf.save()
+            sb.setLength(0)
+            dxf.writeHatch(
+                listOf(com.example.trilib.PointXY(0f, 0f), com.example.trilib.PointXY(4f, 0f), com.example.trilib.PointXY(0f, 3f)),
+                dxf.getHatchColor(colorIdx), colorIdx, 1f,
+            )
+            val aci = Regex("(?m)^\\s*62\\s*\\n\\s*(\\d+)").find(sb)?.groupValues?.get(1)?.toInt()
+            assertTrue(aci != null, "colorIdx=$colorIdx wrote no 62")
+            assertTrue(aci !in setOf(7, 250, 255), "colorIdx=$colorIdx fills with ACI $aci, which CADWe'll paints black")
+        }
+    }
+
+    @Test
     fun longRouteAutoSplitsIntoMultiplePaperLayouts() {
         // 320m 路線 @ 1/250 → Layout1 + Layout2 以上
         val list = buildRouteList(segmentCount = 64, segLen = 10f, width = 4f)
