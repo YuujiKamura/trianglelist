@@ -13,6 +13,14 @@ internal object RouteLayoutPlanner {
     private data class Bounds(val left: Double, val right: Double, val bottom: Double, val top: Double) {
         val width get() = right - left
         val height get() = top - bottom
+
+        fun including(other: Bounds) = Bounds(
+            minOf(left, other.left), maxOf(right, other.right),
+            minOf(bottom, other.bottom), maxOf(top, other.top),
+        )
+
+        fun widthOnPaper(den: Double) = width * 1000 / den + 4
+        fun heightOnPaper(den: Double) = height * 1000 / den + 4
     }
 
     private fun bounds(points: List<PointXY>) = Bounds(
@@ -20,8 +28,8 @@ internal object RouteLayoutPlanner {
     )
 
     private fun alignment(points: List<PointXY>): Double {
-        val x = points.map { it.x }.average()
-        val y = points.map { it.y }.average()
+        val x = points.sumOf { it.x } / points.size
+        val y = points.sumOf { it.y } / points.size
         val xx = points.sumOf { (it.x - x) * (it.x - x) }
         val yy = points.sumOf { (it.y - y) * (it.y - y) }
         val xy = points.sumOf { (it.x - x) * (it.y - y) }
@@ -35,10 +43,27 @@ internal object RouteLayoutPlanner {
         return b.width >= conventions.routeAspectRatio * maxOf(b.height, 1e-9)
     }
 
-    private data class Run(val indices: IntRange, val angle: Double, val bounds: Bounds) {
-        fun width(den: Double) = bounds.width * 1000 / den + 4
-        fun height(den: Double) = bounds.height * 1000 / den + 4
+    private data class Band(val indices: IntRange, val angle: Double, val length: Double, val short: Boolean)
+
+    private data class Run(val band: Band, val angle: Double, val bounds: Bounds, val ink: Bounds) {
+        fun width(den: Double) = bounds.widthOnPaper(den)
     }
+
+    private data class Sheet(
+        val upper: Run,
+        val lower: Run?,
+        val next: Sheet?,
+        val count: Int,
+        val singletons: Int,
+        val cost: Double,
+    )
+
+    private data class SearchState(
+        val start: Int,
+        val remainingBands: Int,
+        val previousAngle: Double?,
+        val leadingShort: Band?,
+    )
 
     fun plan(
         vertices: List<List<PointXY>>,
@@ -49,7 +74,8 @@ internal object RouteLayoutPlanner {
         requestedDen: Double?,
         prepare: (Double) -> Unit,
         conventions: DrawingConventions = DrawingConventions.STANDARD,
-        cleanStationCut: (IntRange, Double) -> Boolean = { _, _ -> true },
+        cleanCut: (IntRange, Double) -> Boolean = { _, _ -> true },
+        seamOutline: (IntRange, Double) -> List<PointXY> = { _, _ -> emptyList() },
         outline: (IntRange, Double) -> List<PointXY>,
     ): Result {
         val left = margin + 5
@@ -65,107 +91,230 @@ internal object RouteLayoutPlanner {
             PointXY(points.map { it.x }.average(), points.map { it.y }.average())
         }
 
-        fun run(indices: IntRange): Run {
-            var angle = alignment(indices.flatMap { vertices[it] })
-            if (centers[indices.first].rotate(origin, angle).x > centers[indices.last].rotate(origin, angle).x) {
-                angle += 180
-            }
-            return Run(indices, angle, bounds(outline(indices, angle)))
-        }
-
-        fun Run.fits(den: Double, maxHeight: Double = availableHeight) =
-            width(den) <= availableWidth && height(den) <= maxHeight
+        fun forwardAngle(range: IntRange, angle: Double): Double =
+            if (centers[range.first].rotate(origin, angle).x <= centers[range.last].rotate(origin, angle).x) angle
+            else angle + 180
 
         val allPoints = vertices.flatten()
+        val routeAngle = forwardAngle(indices, alignment(allPoints))
+        fun band(range: IntRange, den: Double): Band {
+            val points = range.flatMap { vertices[it] }
+            val angle = forwardAngle(range, alignment(points))
+            val widthMm = bounds(points.map { it.rotate(origin, angle) }).width * 1000 / den
+            val short = range.count() < conventions.minimumBandTriangles ||
+                widthMm < (availableWidth - 4) * conventions.minimumBandWidthFraction
+            return Band(range, angle, widthMm, short && range != indices)
+        }
+
+        val widthWithMargins = paper.width - 2 * margin
+        fun measure(band: Band, angle: Double, den: Double): Run {
+            val core = bounds(outline(band.indices, angle))
+            if (core.widthOnPaper(den) > availableWidth || core.heightOnPaper(den) > availableHeight) {
+                return Run(band, angle, core, core)
+            }
+            val seam = seamOutline(band.indices, angle)
+            return Run(band, angle, core, if (seam.isEmpty()) core else core.including(bounds(seam)))
+        }
+
+        fun Run.fits(den: Double) = width(den) <= availableWidth &&
+            ink.widthOnPaper(den) <= widthWithMargins && ink.heightOnPaper(den) <= availableHeight
+
         val whole = bounds(allPoints.map { it.rotate(origin, alignment(allPoints)) })
         val vertexDen = maxOf(whole.width * 1000 / (availableWidth - 4),
             whole.height * 1000 / (availableHeight - 4))
         val scaleLimit = conventions.routeScaleLimit
-        val candidates = if (requestedDen == null) {
+        val scaleCandidates = if (requestedDen == null) {
             PaperLayoutPlanner.STANDARD_SCALES.filter { it < scaleLimit && it >= vertexDen } + scaleLimit
         } else listOf(requestedDen.coerceAtMost(scaleLimit))
-        var den = candidates.first()
-        for (candidate in candidates) {
+        var den = scaleCandidates.first()
+        for (candidate in scaleCandidates) {
             den = candidate
             prepare(den)
             if (den == scaleLimit || requestedDen != null) break
-            val full = run(indices)
-            if (full.fits(den)) break
+            val full = band(indices, den)
+            if (measure(full, full.angle, den).fits(den)) break
         }
 
         // Choose one scale for all sheets, including any triangle that needs a band of its own.
         if (den >= scaleLimit || requestedDen != null) {
             val standardScales = PaperLayoutPlanner.STANDARD_SCALES.iterator()
-            while (!run(indices).fits(den) && indices.any { !run(it..it).fits(den) }) {
+            fun needsCoarserScale(): Boolean {
+                val full = band(indices, den)
+                if (measure(full, full.angle, den).fits(den)) return false
+                return indices.any {
+                    val single = band(it..it, den)
+                    !measure(single, routeAngle, den).fits(den) && !measure(single, single.angle, den).fits(den)
+                }
+            }
+            while (needsCoarserScale()) {
                 den = standardScales.asSequence().firstOrNull { it > den } ?: den * 2
                 prepare(den)
             }
         }
 
-        val sheets = mutableListOf<List<PaperLayoutPlanner.ViewportBand>>()
-        val placements = mutableListOf<Placement>()
-        var cursor = 0
-        var nextModelLeft = 0.0
-
-        fun takeRun(maxHeight: Double): Run? {
-            if (cursor > indices.last || maxHeight <= 4) return null
-            var longest: Run? = null
-            val fitting = mutableListOf<Run>()
-            val maxDiagonal = hypot(availableWidth - 4, maxHeight - 4) * den / 1000
-            var envelope = bounds(vertices[cursor])
-            for (end in cursor..indices.last) {
-                val next = bounds(vertices[end])
-                envelope = Bounds(
-                    minOf(envelope.left, next.left), maxOf(envelope.right, next.right),
-                    minOf(envelope.bottom, next.bottom), maxOf(envelope.top, next.top),
-                )
-                // PCA changes when the run grows. Only stop once even a rotation cannot fit.
-                if (maxOf(envelope.width, envelope.height) > maxDiagonal) break
-                val candidate = run(cursor..end)
-                if (!candidate.fits(den, maxHeight)) continue
-                longest = candidate
-                fitting += candidate
-            }
-            val last = longest ?: return null
-            if (last.indices.last == indices.last) return last
-            val station = fitting.lastOrNull {
-                it.indices.last + 1 in stations && it.indices.last > cursor &&
-                    last.width(den) - it.width(den) <= 15.0
-            } ?: return last
-            if (cleanStationCut(station.indices, station.angle)) return station
-            val stationPoint = centers[station.indices.last + 1]
-            return fitting.asSequence()
-                .filter { it.indices.last != station.indices.last && it.indices.last < indices.last }
-                .map { it to centers[it.indices.last + 1].lengthTo(stationPoint) * 1000 / den }
-                .filter { it.second <= 15.0 }
-                .sortedBy { it.second }
-                .map { it.first }
-                .firstOrNull { cleanStationCut(it.indices, it.angle) } ?: station
+        fun betweenRows(upper: Run, lower: Run): Double {
+            val belowUpper = (upper.bounds.bottom - upper.ink.bottom) * 1000 / den
+            val aboveLower = (lower.ink.top - lower.bounds.top) * 1000 / den
+            // Continuation marks can use the spare gap before they add to the stack's height.
+            return (conventions.bandGapMm - belowUpper - aboveLower).coerceAtLeast(0.0)
         }
 
+        val maxDiagonal = hypot(availableWidth - 4, availableHeight - 4) * den / 1000
+        val vertexBounds = vertices.map(::bounds)
+        val candidates = List(vertices.size) { start ->
+            var envelope = vertexBounds[start]
+            val fitting = mutableListOf<Band>()
+            for (end in start..indices.last) {
+                envelope = envelope.including(vertexBounds[end])
+                // PCA changes when the run grows. Only stop once even a rotation cannot fit.
+                if (maxOf(envelope.width, envelope.height) > maxDiagonal) break
+                val candidate = band(start..end, den)
+                if (candidate.short || candidate.length + 4 <= availableWidth) fitting += candidate
+            }
+            fitting
+        }
+        val measured = mutableMapOf<Pair<IntRange, Double>, Run>()
+        fun resolve(band: Band, adjacentAngle: Double?): Run {
+            val angle = if (band.short) forwardAngle(band.indices, adjacentAngle ?: routeAngle) else band.angle
+            return measured.getOrPut(band.indices to angle) { measure(band, angle, den) }
+        }
+
+        // Suffix lower bounds avoid evaluating cuts that cannot reach the minimum band count.
+        val end = vertices.size
+        val impossible = end + 1
+        fun minimumBands(allowShort: Boolean): IntArray {
+            val minimum = IntArray(end + 1) { impossible }
+            minimum[end] = 0
+            for (start in indices.reversed()) {
+                for (band in candidates[start].asReversed()) {
+                    val count = 1 + minimum[band.indices.last + 1]
+                    if (count >= minimum[start]) continue
+                    // A short band's fit depends on its eventual neighbor's angle.
+                    if (if (band.short) allowShort else resolve(band, null).fits(den)) minimum[start] = count
+                }
+            }
+            return minimum
+        }
+
+        val routeLength = if (centers.size == 1) whole.width else {
+            fun endOverhang(index: Int, neighbor: Int): Double {
+                val center = centers[index]
+                val inward = centers[neighbor].minus(center)
+                val length = center.lengthTo(centers[neighbor])
+                if (length == 0.0) return 0.0
+                return vertices[index].maxOf { point ->
+                    ((center.x - point.x) * inward.x + (center.y - point.y) * inward.y) / length
+                }
+            }
+            centers.zipWithNext { a, b -> a.lengthTo(b) }.sum() +
+                endOverhang(0, 1) + endOverhang(indices.last, indices.last - 1)
+        }
+        val cleanCuts = mutableMapOf<Pair<IntRange, Double>, Boolean>()
+        fun select(count: Int, minimum: IntArray, allowShort: Boolean): Sheet? {
+            if (count < minimum[0]) return null
+            val target = routeLength * 1000 / den / count
+            val memo = mutableMapOf<SearchState, Sheet?>()
+            fun baseCost(run: Run): Double {
+                val difference = (run.bounds.width * 1000 / den - target) / availableWidth
+                val missesStation = run.band.indices.last + 1 < end && stations.isNotEmpty() &&
+                    run.band.indices.last + 1 !in stations
+                return conventions.bandBalanceWeight * difference * difference +
+                    if (missesStation) conventions.stationCutWeight else 0.0
+            }
+            fun cleanCost(run: Run): Double {
+                if (run.band.indices.last + 1 == end || conventions.cleanCutWeight == 0.0) return 0.0
+                val clean = cleanCuts.getOrPut(run.band.indices to run.angle) { cleanCut(run.band.indices, run.angle) }
+                return if (clean) 0.0 else conventions.cleanCutWeight
+            }
+            fun search(start: Int, remaining: Int, previousAngle: Double?, leading: Band? = null): Sheet? {
+                if (start >= end || remaining < minimum[start] || remaining > end - start) return null
+                val state = SearchState(start, remaining, if (allowShort) previousAngle else null, leading)
+                if (state in memo) return memo[state]
+                var best: Sheet? = null
+                var bestCost = Double.POSITIVE_INFINITY
+                fun consider(upper: Run, lower: Run?, next: Sheet?) {
+                    val sheets = 1 + (next?.count ?: 0)
+                    val singletons = (next?.singletons ?: 0) + if (upper.band.indices.count() == 1) 1 else 0
+                    if (sheets > conventions.maxSheets) return
+                    val current = best
+                    if (current != null && (sheets > current.count ||
+                            sheets == current.count && singletons > current.singletons)) return
+                    val preceding = leading?.let { resolve(it, upper.angle) }
+                    if (preceding != null && !preceding.fits(den)) return
+                    val cost = baseCost(upper) + (lower?.let(::baseCost) ?: 0.0) + (next?.cost ?: 0.0)
+                    val sameSize = current != null && current.count == sheets && current.singletons == singletons
+                    if (sameSize && conventions.cleanCutWeight >= 0.0 && cost >= bestCost) return
+                    val total = cost + cleanCost(upper) + (lower?.let(::cleanCost) ?: 0.0)
+                    val combined = total + (preceding?.let(::cleanCost) ?: 0.0)
+                    if (!sameSize || combined < bestCost) {
+                        best = Sheet(upper, lower, next, sheets, singletons, total)
+                        bestCost = combined
+                    }
+                }
+
+                for (first in candidates[start]) {
+                    val split = first.indices.last + 1
+                    if (remaining - 1 < minimum[split] || first.short && !allowShort) continue
+                    val leadingShort = first.short && previousAngle == null
+                    val upper = if (leadingShort) null else resolve(first, previousAngle)
+                    if (upper != null && !upper.fits(den)) continue
+                    val next = search(split, remaining - 1, upper?.angle ?: routeAngle, first.takeIf { leadingShort })
+                    if (next != null || split == end && remaining == 1) {
+                        val row = upper ?: resolve(first, next?.upper?.angle)
+                        if (row.fits(den)) consider(row, null, next)
+                    }
+                    if (remaining < 2 || split == end) continue
+                    for (second in candidates[split]) {
+                        val nextStart = second.indices.last + 1
+                        if (second.short || remaining - 2 < minimum[nextStart]) continue
+                        val lower = resolve(second, null)
+                        val row = upper ?: resolve(first, lower.angle)
+                        if (!row.fits(den) || !lower.fits(den)) continue
+                        val stack = row.ink.heightOnPaper(den) + lower.ink.heightOnPaper(den) + betweenRows(row, lower)
+                        if (stack > availableHeight) continue
+                        val tail = search(nextStart, remaining - 2, lower.angle)
+                        if (tail != null || nextStart == end && remaining == 2) consider(row, lower, tail)
+                    }
+                }
+                memo[state] = best
+                return best
+            }
+            return search(0, count, null)
+        }
+
+        val minimum = minimumBands(allowShort = true)
+        val regularMinimum = minimumBands(allowShort = false)
+        val firstSheet = (minimum[0]..minOf(end, 2 * conventions.maxSheets)).firstNotNullOfOrNull { count ->
+            select(count, regularMinimum, allowShort = false) ?: select(count, minimum, allowShort = true)
+        } ?: error("DXF route cannot fit in ${conventions.maxSheets} sheets at 1/$den")
+
+        val sheets = mutableListOf<List<PaperLayoutPlanner.ViewportBand>>()
+        val placements = mutableListOf<Placement>()
+        var nextModelLeft = 0.0
         fun place(run: Run, rowTop: Double): PaperLayoutPlanner.ViewportBand {
-            val width = run.width(den)
-            val height = run.height(den)
-            val offset = PointXY(nextModelLeft + 2 * den / 1000 - run.bounds.left, -run.bounds.bottom)
+            val occupied = run.ink
+            val width = occupied.widthOnPaper(den)
+            val height = occupied.heightOnPaper(den)
+            val offset = PointXY(nextModelLeft + 2 * den / 1000 - occupied.left, -occupied.bottom)
             val centerX = nextModelLeft * 1000 + width * den / 2
-            val centerY = run.bounds.height * 500
-            placements += Placement(run.indices, run.angle, offset)
+            val centerY = occupied.height * 500
+            val shiftX = (occupied.left + occupied.right - run.bounds.left - run.bounds.right) * 500 / den
+            val paperX = (paper.width / 2 + shiftX).coerceIn(margin + width / 2, paper.width - margin - width / 2)
+            placements += Placement(run.band.indices, run.angle, offset)
             nextModelLeft += (width + conventions.detachedBandGapMm) * den / 1000
-            cursor = run.indices.last + 1
             return PaperLayoutPlanner.ViewportBand(
-                (left + right) / 2, rowTop - height / 2, width, height,
+                paperX, rowTop - height / 2, width, height,
                 centerX, centerY, height * den, 0.0,
             )
         }
 
-        while (cursor <= indices.last) {
-            check(sheets.size < conventions.maxSheets) { "DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$den" }
-            val first = checkNotNull(takeRun(availableHeight)) {
-                "DXF triangle ${cursor + 1} and its annotations exceed the band at 1/$den"
+        for (sheet in generateSequence(firstSheet) { it.next }) {
+            val upper = place(sheet.upper, top)
+            val bands = mutableListOf(upper)
+            sheet.lower?.let {
+                val rowTop = top - upper.paperHeight - betweenRows(sheet.upper, it)
+                bands += place(it, rowTop)
             }
-            val bands = mutableListOf(place(first, top))
-            val secondTop = top - first.height(den) - conventions.bandGapMm
-            takeRun(secondTop - bottom)?.let { bands += place(it, secondTop) }
             // Center the stack in the free area, so a short last sheet is not pinned under the title.
             val stackBottom = bands.minOf { it.paperCenterY - it.paperHeight / 2 }
             val drop = (stackBottom - bottom) / 2

@@ -17,9 +17,14 @@ data class DrawingConventions(
     val seamTextMm: Double = 3.5,
     val seamPaddingMm: Double = 1.5,
     val seamClearanceMm: Double = 2.0,
-    val seamExtensionMm: Double = 6.0,
+    val seamExtensionMm: Double = 12.0,
     val seamSlideLimitMm: Double = 30.0,
     val repeatSeamDimension: Boolean = true,
+    val minimumBandWidthFraction: Double = 1.0 / 3,
+    val minimumBandTriangles: Int = 3,
+    val bandBalanceWeight: Double = 1.0,
+    val stationCutWeight: Double = 0.0015,
+    val cleanCutWeight: Double = 0.003,
 ) {
     companion object {
         val STANDARD = DrawingConventions()

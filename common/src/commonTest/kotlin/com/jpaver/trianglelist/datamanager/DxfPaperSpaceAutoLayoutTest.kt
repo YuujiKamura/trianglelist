@@ -10,6 +10,103 @@ import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
     @Test
+    fun shortLowerBandStartsOnTheNextSheetWithTheRestOfItsRoute() {
+        val vertices = (0..5).map { index ->
+            val x = index * 30.0
+            listOf(PointXY(x, 0.0), PointXY(x + 29, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, _ ->
+                val height = when {
+                    indices.first == 0 -> 40.0
+                    indices.count() > 1 -> 10.0
+                    else -> 2.0
+                }
+                listOf(PointXY(0.0, 0.0), PointXY(indices.count() * 30.0, height))
+            },
+        )
+        assertEquals(listOf(0..2, 3..5), result.placements.map { it.indices })
+        assertEquals(listOf(1, 1), result.plan.sheets.map { it.bands.size })
+    }
+
+    @Test
+    fun shortTailUsesThePreviousBandAngle() {
+        val origin = PointXY(0.0, 0.0)
+        val vertices = (0..2).map { index ->
+            val x = index * 30.0
+            listOf(PointXY(x, 0.0), PointXY(x + 29, 0.0), PointXY(x, 2.0))
+        } + listOf(listOf(PointXY(180.0, 0.0), PointXY(180.0, 8.0), PointXY(181.0, 4.0)))
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, angle ->
+                indices.flatMap { vertices[it] }.map { it.rotate(origin, angle) }
+            },
+        )
+        assertEquals(listOf(0..2, 3..3), result.placements.map { it.indices })
+        assertEquals(result.placements.first().angle, result.placements.last().angle, 1e-6)
+    }
+
+    @Test
+    fun singletonTailBorrowsFromThePreviousBandWhenBothPartsFit() {
+        val vertices = (0..6).map { index ->
+            val x = index * 30.0
+            listOf(PointXY(x, 0.0), PointXY(x + 29, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, _ ->
+                listOf(PointXY(0.0, 0.0), PointXY(indices.count() * 30.0, 40.0))
+            },
+        )
+        assertEquals(listOf(2, 2, 3), result.placements.map { it.indices.count() }.sorted())
+    }
+
+    @Test
+    fun seamOutlinesShareTheGapBetweenTwoBands() {
+        val vertices = (0..5).map { index ->
+            val x = index * 30.0
+            listOf(PointXY(x, 0.0), PointXY(x + 29, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            seamOutline = { indices, _ ->
+                if (indices.first == 0) listOf(PointXY(91.0, -0.5))
+                else listOf(PointXY(91.0, 23.125))
+            },
+            outline = { indices, _ -> listOf(PointXY(0.0, 0.0), PointXY(indices.count() * 30.0, 22.75)) },
+        )
+        assertEquals(listOf(0..2, 3..5), result.placements.map { it.indices })
+        assertEquals(1, result.plan.sheets.size, result.plan.toString())
+        val (upper, lower) = result.plan.sheets.single().bands
+        assertTrue(upper.paperCenterY - upper.paperHeight / 2 >= lower.paperCenterY + lower.paperHeight / 2)
+    }
+
+    @Test
+    fun minimumBandCountIsSharedEvenlyAcrossTheRoute() {
+        val vertices = (0..13).map { index ->
+            val x = index * 14.0
+            listOf(PointXY(x, 0.0), PointXY(x + 14, 0.0), PointXY(x, 2.0))
+        }
+        val result = RouteLayoutPlanner.plan(
+            vertices, emptySet(), Paper.A3_LAND, 10.0, 270.0, 250.0,
+            prepare = {},
+            outline = { indices, _ ->
+                listOf(PointXY(0.0, 0.0), PointXY(indices.count() * 14.0, 10.0))
+            },
+        )
+        val widths = result.plan.sheets.flatMap { sheet -> sheet.bands.map { it.paperWidth } }
+        assertEquals(3, widths.size)
+        assertEquals(2, result.plan.sheets.size)
+        val ratio = widths.max() / widths.min()
+        assertTrue(ratio <= 1.3, "maximum/minimum band width was $ratio with widths $widths")
+    }
+
+    @Test
     fun drawingConventionsChangeDimensionHeightAndContinuationText() {
         val output = StringBuilder()
         val dxf = DxfFileWriter(

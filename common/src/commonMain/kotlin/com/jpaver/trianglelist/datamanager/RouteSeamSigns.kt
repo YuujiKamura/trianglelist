@@ -41,6 +41,7 @@ internal class RouteSeamSigns(
         ownCenter: PointXY,
         geometry: CollisionField,
         labels: CollisionField,
+        overflow: (LabelBox) -> Double,
         planning: Boolean,
     ): List<DrawPrim> {
         val (a, b) = if (edge.first.y <= edge.second.y) edge else edge.second to edge.first
@@ -74,15 +75,16 @@ internal class RouteSeamSigns(
             listOf(lower, upper)
         } else listOf(upper, lower)
         val steps = ceil(conventions.seamSlideLimitMm).toInt()
+        // Prefer existing white space. For equal extents, keep the usual end and shortest leader.
         val selected = directions.asSequence().flatMap { (end, vector) ->
             (0..steps).asSequence().flatMap {
                 positions(end, vector, minOf(it.toDouble(), conventions.seamSlideLimitMm) * unit).asSequence()
             }
-        }.firstOrNull { geometry.query(it.box).isEmpty() && labels.query(it.box).isEmpty() }
-            ?: return emptyList()
+        }.map { it to overflow(it.box) }
+            .sortedBy { it.second }
+            .map { it.first }
+            .firstOrNull { geometry.query(it.box).isEmpty() && labels.query(it.box).isEmpty() }
 
-        labels.addBox("seam", selected.box)
-        val frame = LabelBox(selected.box.center, frameWidth, frameHeight).corners()
         val start = a.minus(direction.scale(extension))
         val finish = b.plus(direction.scale(extension))
         return buildList {
@@ -99,6 +101,9 @@ internal class RouteSeamSigns(
                 cursor = next
                 phase = (phase + 1) % pattern.size
             }
+            if (selected == null) return@buildList
+            labels.addBox("seam", selected.box)
+            val frame = LabelBox(selected.box.center, frameWidth, frameHeight).corners()
             val extended = if (selected.from == a) start else finish
             if (extended.lengthTo(selected.leader) > 1e-8) {
                 add(DrawPrim.Line(extended, selected.leader, color))

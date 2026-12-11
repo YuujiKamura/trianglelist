@@ -507,6 +507,19 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             if (seams.isEmpty()) return emptyList()
             val geometry = CollisionField()
             val labels = CollisionField()
+            val points = base.flatMap(::routeOutline)
+            val left = points.minOf { it.x }
+            val right = points.maxOf { it.x }
+            val bottom = points.minOf { it.y }
+            val top = points.maxOf { it.y }
+            fun overflow(box: LabelBox): Double {
+                val x = box.center.x
+                val y = box.center.y
+                val halfWidth = box.widthMm / 2
+                val halfHeight = box.heightMm / 2
+                return (left - x + halfWidth).coerceAtLeast(0.0) + (x + halfWidth - right).coerceAtLeast(0.0) +
+                    (bottom - y + halfHeight).coerceAtLeast(0.0) + (y + halfHeight - top).coerceAtLeast(0.0)
+            }
             for (primitive in base) {
                 when (primitive) {
                     is DrawPrim.Line -> (if (isRouteAnnotation(primitive)) labels else geometry)
@@ -526,7 +539,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val center = first.plus(last).scale(0.5)
             return seams.flatMap { seam ->
                 val edge = seam.edge.first.rotate(origin, angle) to seam.edge.second.rotate(origin, angle)
-                seamSigns.place(edge, text(seam), center, geometry, labels, planning)
+                seamSigns.place(edge, text(seam), center, geometry, labels, ::overflow, planning)
             }
         }
         val route = RouteLayoutPlanner.plan(
@@ -551,7 +564,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     )
                 }
             },
-            cleanStationCut = { indices, angle ->
+            cleanCut = { indices, angle ->
                 if (routeLayoutMode == RouteLayoutMode.FILLET) true else {
                     val next = indices.last + 1
                     val base = scene(indices, angle)
@@ -563,10 +576,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     outlines(other).none(intersections::intersects)
                 }
             },
-            outline = { indices, angle ->
+            seamOutline = { indices, angle ->
                 val base = scene(indices, angle)
-                (base + signs(indices, angle, base, { "" }, planning = true)).flatMap(::routeOutline)
+                signs(indices, angle, base, { "" }, planning = true).flatMap(::routeOutline)
             },
+            outline = { indices, angle -> scene(indices, angle).flatMap(::routeOutline) },
         )
         val clips = mutableListOf<List<PointXY>>()
         val paperTransforms = mutableListOf<(PointXY) -> PointXY>()
