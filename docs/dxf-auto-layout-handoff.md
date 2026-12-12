@@ -2,7 +2,7 @@
 
 ## 現在地
 
-2026-12-13 fix/viewdxf-background（5acc3ffc 起点）では「DXF を見る」も裏で書き出し、成功後だけ開く。保存先が開けない場合も失敗を通知し、書き出しに失敗した新規文書の削除を試みる。common 589件、desktop 35件、app 253件合格（1件スキップ）、lint・DevDebug APK ビルド成功。次は実機で外部ビューアへの受け渡しと保存先の削除対応を確認する。
+2026-12-13 fix/viewdxf-background（5acc3ffc 起点）で Android の DXF 書き出しを exportDxfInBackground に集約。保存・共有・メール・閲覧を DxfExportResponsivenessTest.routes() に列挙し、画面の応答と割り付け失敗の通知を各経路で確認。保存失敗時は新規文書の削除を試みる。common 589件、desktop 35件、app 258件合格（1件スキップ）、lint・DevDebug APK ビルド成功。次は実機で外部アプリへの受け渡しと保存先の削除対応を確認する。
 
 2026-12-12 リリース準備 (7.76 / versionCode 1365): feat/autolayout-core に main・feat/autolayout-android (DXF 寸法文字サイズ指定)・feat/android-label-preview (Android の自動配置プレビュー、Codex 作) を取り込み、ローカルの main を早送りした。取り込み後に D 路線を出し直し、取り込み前とバイト単位で同一。Common Desktop 583件、Desktop 35件、Android 245件、lint が合格 (既存スキップ1件)。free・full の署名付き AAB を正規のアップロード鍵 (SHA1 89:AD:18:BB…) で作れることを確認した。画面の自動配置の既定は OFF のまま (7.73 の判断)、DXF の自動割り付けは常に配置を回す。push 済み (main 3becbd19)。android-release ワークフローが 19b61ae0 以降ジョブの if で matrix を使っていて起動できなかったので、絞り込みをステップへ移して直した。free・full を internal トラックへ公開した (run 48978748919 成功、CI も成功)。production への昇格は未実施。既知: 170 の 1.12 が No.29 の測点線に接する、控除 22・28 の引出線が境目サインの線を横切る、NumberCircleEscape / DimensionTextEscape は撤去していない (前者は配置の起点として現役、後者はテストの比較基準)。
 
