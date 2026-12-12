@@ -79,12 +79,14 @@ jobs:
             task: :app:publishFreeReleaseBundle
           - flavor: full
             task: :app:publishFullReleaseBundle
-    if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
+    # matrix はジョブの if では使えない (GitHub Actions の仕様)。各ステップで絞る
     steps:
       - name: Checkout repository
+        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
         uses: actions/checkout@v4
 
       - name: Restore release keystore and write keystore.properties
+        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
@@ -97,15 +99,18 @@ jobs:
           EOF
 
       - name: Setup JDK 21
+        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Gradle
+        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
         uses: gradle/actions/setup-gradle@v4
 
       - name: Publish ${{ matrix.flavor }}
+        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
         env:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
         run: ./gradlew ${{ matrix.task }} --track ${{ inputs.track }} --build-cache
