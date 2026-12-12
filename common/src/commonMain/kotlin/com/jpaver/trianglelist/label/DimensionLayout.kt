@@ -55,7 +55,9 @@ object DimensionLayout {
         gapPaperMm: Double = 0.0,
         text: String = "",
         forward: PointXY? = null,
-        viewRight: PointXY? = null
+        viewRight: PointXY? = null,
+        lift: Double = 0.0,
+        slide: Double = 0.0,
     ): DimensionPlacement {
         val offsetUpper = -dimheight * 0.2
         val offsetLower = dimheight * 0.9
@@ -122,6 +124,9 @@ object DimensionLayout {
                 }
             }
 
+            // 寄せ (ADR 0012): 中央・寄せの位置から辺に沿って slide だけずらす。leftP -> rightP の向きが正
+            if (horizontal <= INLEFT) offsetH += slide
+
             // 上下逆さまにならない様に反転 (DimOnPath は AB swap + offsetH 符号反転 +
             // offsetV の入れ替えのみ。vertical 変数は反転しない)
             if (reversed(pointA, pointB, viewRight, forward)) {
@@ -139,8 +144,18 @@ object DimensionLayout {
         // NaN を返し、DXF に "NaN" 座標が出て CAD が原点に描く (2026-06-22 552070ca の回帰)。
         // 移動量が無い / 移動方向が定まらない場合は中点をそのまま使う。
         val mid = pointA.calcMidPoint(pointB)
-        val dimpoint = if (offsetH == 0.0 || pointA.lengthTo(pointB) == 0.0) mid
+        var dimpoint = if (offsetH == 0.0 || pointA.lengthTo(pointB) == 0.0) mid
                        else mid.offset(pointB, offsetH)
+        val dxfVertical = verticalDxf(reversed(leftP, rightP, viewRight, forward), v)
+
+        // 浮かせ (ADR 0012): 辺の上の位置のまま、辺から離れる向きへ lift だけずらす。
+        // 文字の側 (DXF の垂直位置合わせ / 画面の offsetV の符号) へ遠ざける。旗揚げと測点には使わない。
+        if (lift != 0.0 && vertical != SIDE_SOKUTEN && horizontal <= INLEFT && offsetV != 0.0 && pointA.lengthTo(pointB) > 0.0) {
+            offsetV += if (offsetV > 0.0) lift else -lift
+            val a = textAngle(pointA, pointB) * kotlin.math.PI / 180
+            val sign = if (dxfVertical == LOWER) 1.0 else -1.0
+            dimpoint = PointXY(dimpoint.x - kotlin.math.sin(a) * lift * sign, dimpoint.y + kotlin.math.cos(a) * lift * sign)
+        }
 
         // DIMGAP 相当 (Phase 4 の口)。gap=0 なら一切触らない = DimOnPath と同値。
         // 測点名 (offsetV=0) は寸法値ではないため gap 対象外。
@@ -153,7 +168,7 @@ object DimensionLayout {
             dimpoint = dimpoint,
             offsetH = offsetH,
             offsetV = offsetV,
-            verticalDxf = verticalDxf(reversed(leftP, rightP, viewRight, forward), v),
+            verticalDxf = dxfVertical,
             pointA = pointA,
             pointB = pointB,
             clockwise = clockwise,

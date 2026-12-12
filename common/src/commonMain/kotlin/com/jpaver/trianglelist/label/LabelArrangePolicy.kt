@@ -45,6 +45,9 @@ object LabelArrangeReset {
             if (!tri.dim.flag.getOrNull(1)?.isMovedByUser.let { it == true }) tri.dimHorizontal.b = 0
             if (!tri.dim.flag.getOrNull(2)?.isMovedByUser.let { it == true }) tri.dimHorizontal.c = 0
             if (!tri.dim.flagS.isMovedByUser) tri.dimHorizontal.s = 0
+            tri.dimLift = com.jpaver.trianglelist.editmodel.DimAligns(0, 0, 0, 0)
+            tri.dimSlide = com.jpaver.trianglelist.editmodel.DimAligns(0, 0, 0, 0)
+            if (!tri.pointNumber.flag.isMovedByUser) tri.pointNumberLeaderTip = null
             if (!tri.pointNumber.flag.isMovedByUser && tri.pointNumber.flag.isEscaped) {
                 tri.pointNumber.flag.isEscaped = false
                 tri.pointNumber.flag.isAutoAligned = false

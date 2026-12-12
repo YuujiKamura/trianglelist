@@ -273,12 +273,10 @@ open class DrawingFileWriter {
         circleSize: Float
     ): List<DrawPrim> = buildList {
         val pn = tri.pointnumber
-        val pc = tri.pointcenter
         add(DrawPrim.Circle(pn, circleSize, color, 1f))
         add(DrawPrim.Text(tri.mynumber.toString(), tri.pointnumber, color, ts, align1, align2, 0.0, 1f))
         if (tri.isCollide(tri.pointnumber) == false) {
-            val pcOffsetToN = pc.offset(pn, circleSize.toDouble())
-            val pnOffsetToC = pn.offset(pc, circleSize.toDouble())
+            val (pcOffsetToN, pnOffsetToC) = tri.pointNumberLeader(circleSize.toDouble())
             val arrowTail = pcOffsetToN.offset(pn, pcOffsetToN.lengthTo(pnOffsetToC) * 0.5).rotate(pcOffsetToN, 5.0)
             add(DrawPrim.Line(pcOffsetToN, pnOffsetToC, color, annotation = true))
             add(DrawPrim.Line(pcOffsetToN, arrowTail, color, annotation = true))
@@ -327,15 +325,8 @@ open class DrawingFileWriter {
      * A=(pointAB,point[0]), B=(pointBC,pointAB), C=(point[0],pointBC) + dim の縦横コード。
      * gapPaperMm=0 なのでキャッシュ由来と同値 (ADR 0003 Phase 2)。
      */
-    private fun layoutTriple(tri: Triangle): Triple<DimensionPlacement, DimensionPlacement, DimensionPlacement> {
-        val scale = tri.scaleFactor.toDouble()
-        val dimheight = tri.dimHeight.toDouble()
-        return Triple(
-            DimensionLayout.layout(tri.pointAB, tri.point[0], tri.dim.vertical.a, tri.dim.horizontal.a, scale, dimheight, 0.0, forward = tri.pointBC, viewRight = viewRight),
-            DimensionLayout.layout(tri.pointBC, tri.pointAB, tri.dim.vertical.b, tri.dim.horizontal.b, scale, dimheight, 0.0, forward = tri.sharedSideInside(1), viewRight = viewRight),
-            DimensionLayout.layout(tri.point[0], tri.pointBC, tri.dim.vertical.c, tri.dim.horizontal.c, scale, dimheight, 0.0, forward = tri.sharedSideInside(2), viewRight = viewRight)
-        )
-    }
+    private fun layoutTriple(tri: Triangle): Triple<DimensionPlacement, DimensionPlacement, DimensionPlacement> =
+        Triple(tri.dimensionPlacement(0, viewRight), tri.dimensionPlacement(1, viewRight), tri.dimensionPlacement(2, viewRight))
 
     open fun writeLine(p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY, color: Int, scale: Float = 1f ){
     }

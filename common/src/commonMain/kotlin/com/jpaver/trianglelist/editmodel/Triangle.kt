@@ -17,6 +17,12 @@ class Triangle : CycleShape, Cloneable<Triangle> {
 
     companion object {
         private const val TAG = "Triangle"
+
+        /** 浮かせ 1 段の量 (文字の高さに対する比)。 */
+        const val LIFT_STEP = 0.15
+
+        /** 辺に沿った寄せ 1 段の量 (文字の高さに対する比)。 */
+        const val SLIDE_STEP = 0.25
     }
 
     var dim = Dims(this)
@@ -36,6 +42,9 @@ class Triangle : CycleShape, Cloneable<Triangle> {
             b.dim = dim.cloneFor(b) // 複製先に紐づける (元の triangle を掴むと画面/書き出しに反映されない)
 
             b.dimHorizontalA = dimHorizontalA
+            b.dimLift = dimLift.copy()
+            b.dimSlide = dimSlide.copy()
+            b.pointNumberLeaderTip = pointNumberLeaderTip?.copyOf()
             b.dimHorizontalB = dimHorizontalB
             b.dimHorizontalC = dimHorizontalC
 
@@ -152,6 +161,39 @@ class Triangle : CycleShape, Cloneable<Triangle> {
 
     // --- 識別・表示 ---
     var dimHorizontalA = 0
+
+    /**
+     * 寸法値の浮かせ (ADR 0012)。辺の上の位置のまま、辺から文字の高さ × LIFT_STEP × 段だけ離す。
+     * 自動配置が書き出しのたびに決める値で、CSV には保存しない。0 = 浮かせない。
+     */
+    var dimLift = DimAligns(0, 0, 0, 0)
+
+    /** 寸法値の辺に沿った寄せ (ADR 0012)。符号付きの段、文字の高さ × SLIDE_STEP × 段。自動配置が決め、CSV には保存しない。 */
+    var dimSlide = DimAligns(0, 0, 0, 0)
+
+    /**
+     * 番号丸の引出線の先端。三角形の 3 頂点 (point[0], pointAB, pointBC) の重み。null は重心。
+     * 重みで持つので図形を動かしても三角形の中に留まる。自動配置が決め、CSV には保存しない。
+     */
+    var pointNumberLeaderTip: DoubleArray? = null
+
+    /** 引出線の先端 (三角形の中)。 */
+    fun pointNumberLeaderTipPoint(): com.example.trilib.PointXY {
+        val w = pointNumberLeaderTip ?: return pointcenter
+        return com.example.trilib.PointXY(
+            point[0].x * w[0] + pointAB.x * w[1] + pointBC.x * w[2],
+            point[0].y * w[0] + pointAB.y * w[1] + pointBC.y * w[2],
+        )
+    }
+
+    /**
+     * 番号丸の引出線 (先端, 丸の縁)。先端は三角形の中の点、丸の側だけ半径 radius ぶん縮める。
+     * 画面・書き出し・自動配置が全部これを使う (2026-12-12 user「322 の引出線が届いていない」)。
+     */
+    fun pointNumberLeader(radius: Double): Pair<com.example.trilib.PointXY, com.example.trilib.PointXY> {
+        val tip = pointNumberLeaderTipPoint()
+        return tip to pointnumber.offset(tip, radius)
+    }
     var dimHorizontalB = 0
     var dimHorizontalC = 0
     var lastTapSide_ = -1
@@ -221,16 +263,35 @@ class Triangle : CycleShape, Cloneable<Triangle> {
      */
     fun sideADimensionSpec(): DimensionSpec {
         setLengthStr()
-        val placeA = com.jpaver.trianglelist.label.DimensionLayout.layout(pointAB, point[0], dim.vertical.a, dim.horizontal.a,
-            scaleFactor.toDouble(), dimHeight.toDouble(), 0.0, forward = pointBC)
+        val placeA = dimensionPlacement(0)
         return DimensionSpec(0, strLengthA, placeA, placeA.angle, dim.horizontal.a, dim.vertical.a, dim.horizontal.a > 2)
+    }
+
+    /**
+     * 辺 side (0=A, 1=B, 2=C) の寸法値の置き方。画面・書き出し・自動配置が全部これを使う。
+     * viewRight は文字の向きの基準 (ADR 0011)、null は画面と同じモデルの +x。
+     */
+    fun dimensionPlacement(side: Int, viewRight: com.example.trilib.PointXY? = null): com.jpaver.trianglelist.label.DimensionPlacement {
+        val s = scaleFactor.toDouble()
+        val dh = dimHeight.toDouble()
+        val (from, to, forward) = when (side) {
+            0 -> Triple(pointAB, point[0], pointBC)
+            1 -> Triple(pointBC, pointAB, sharedSideInside(1))
+            else -> Triple(point[0], pointBC, sharedSideInside(2))
+        }
+        val v = when (side) { 0 -> dim.vertical.a; 1 -> dim.vertical.b; else -> dim.vertical.c }
+        val h = when (side) { 0 -> dim.horizontal.a; 1 -> dim.horizontal.b; else -> dim.horizontal.c }
+        val lift = when (side) { 0 -> dimLift.a; 1 -> dimLift.b; else -> dimLift.c } * LIFT_STEP * dh
+        val slide = when (side) { 0 -> dimSlide.a; 1 -> dimSlide.b; else -> dimSlide.c } * SLIDE_STEP * dh
+        return com.jpaver.trianglelist.label.DimensionLayout.layout(from, to, v, h, s, dh, 0.0,
+            forward = forward, viewRight = viewRight, lift = lift, slide = slide)
     }
 
     override fun emitDimensionSpecs(scale: Float, sokutenListVector: Int): List<DimensionSpec> {
         val s = scaleFactor.toDouble()
         val dh = dimHeight.toDouble()
-        val placeB = com.jpaver.trianglelist.label.DimensionLayout.layout(pointBC, pointAB, dim.vertical.b, dim.horizontal.b, s, dh, 0.0, forward = sharedSideInside(1))
-        val placeC = com.jpaver.trianglelist.label.DimensionLayout.layout(point[0], pointBC, dim.vertical.c, dim.horizontal.c, s, dh, 0.0, forward = sharedSideInside(2))
+        val placeB = dimensionPlacement(1)
+        val placeC = dimensionPlacement(2)
         this.setLengthStr()
         val specs = mutableListOf<DimensionSpec>()
         // connectionSide (コード 3-10) だけでなく connectionType_ (ConnParam.type) も見る:

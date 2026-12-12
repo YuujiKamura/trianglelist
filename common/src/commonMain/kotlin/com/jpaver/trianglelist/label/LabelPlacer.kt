@@ -47,12 +47,31 @@ object LabelPlacer {
         val edgeOverlap: Double = 8.0,
         val leaderCrossesLine: Double = 3.0,
         val leaderCrossesLeader: Double = 12.0,
-        val leaderThroughLabel: Double = 8.0,
+        // 引出線が文字を貫くと文字が読めない。文字どうしの重なりと同じ重さ (2026-12-12 user「322 の番号の引き出し線」)
+        val leaderThroughLabel: Double = 20.0,
+        /**
+         * 当たり 1 件ごとの定額。好みより必ず重くして、当たりの件数を先に減らす (2026-12-12 Codex 実測の提案)。
+         * 引出線が図形の辺をまたぐのは当たりに数えない。
+         */
+        val perHit: Double = 100.0,
         /** 文字高に対して、この比より浅い重なりは数えない (辺に寄り添う配置を咎めない)。 */
         val touchRatio: Double = 0.02,
     )
 
-    fun solve(items: List<Item>, obstacles: Obstacles, textHeight: Double, weights: Weights = Weights(), maxPasses: Int = 20): List<Int> {
+    /** 線分 p-p2 と q-q2 が内側で交わるか。端点どうしが触れるだけの交わりは数えない (引出線は図形の頂点から出るため)。 */
+    fun properlyCross(p: PointXY, p2: PointXY, q: PointXY, q2: PointXY): Boolean {
+        val rx = p2.x - p.x; val ry = p2.y - p.y
+        val sx = q2.x - q.x; val sy = q2.y - q.y
+        val den = rx * sy - ry * sx
+        if (abs(den) < 1e-12) return false
+        val qpx = q.x - p.x; val qpy = q.y - p.y
+        val u = (qpx * sy - qpy * sx) / den
+        val v = (qpx * ry - qpy * rx) / den
+        val eps = 1e-6
+        return u > eps && u < 1 - eps && v > eps && v < 1 - eps
+    }
+
+    fun solve(items: List<Item>, obstacles: Obstacles, textHeight: Double, weights: Weights = Weights(), maxPasses: Int = 60): List<Int> {
         val ctx = Context(items, obstacles, textHeight, weights)
         val chosen = items.map { it.initial.coerceIn(0, it.candidates.lastIndex) }.toMutableList()
         repeat(maxPasses) {
@@ -61,14 +80,22 @@ object LabelPlacer {
                 val current = chosen[i]
                 var best = current
                 var bestCost = ctx.localCost(i, current, chosen)
-                for (c in items[i].candidates.indices) {
+                // 近所との費用は 0 以上なので、自分の費用 (固定物 + 好み) が今の費用を超えた所から先は見なくてよい
+                for (c in ctx.byOwnCost[i]) {
+                    if (ctx.ownCost(i, c) >= bestCost - 1e-9) break
                     if (c == current) continue
                     val cost = ctx.localCost(i, c, chosen)
                     if (cost < bestCost - 1e-9) { best = c; bestCost = cost }
                 }
                 if (best != current) { chosen[i] = best; changed = true }
             }
-            if (!changed && !ctx.improvePairs(chosen)) return chosen
+            if (!changed) {
+                val p = ctx.improvePairs(chosen)
+                val c = ctx.improveChains(chosen)
+                val k = ctx.improveClusters(chosen)
+                if (p || c || k) return@repeat
+                return chosen
+            }
         }
         return chosen
     }
@@ -77,6 +104,12 @@ object LabelPlacer {
     fun candidateCosts(items: List<Item>, obstacles: Obstacles, textHeight: Double, chosen: List<Int>, i: Int, weights: Weights = Weights()): List<Pair<Double, Double>> {
         val ctx = Context(items, obstacles, textHeight, weights)
         return items[i].candidates.indices.map { c -> ctx.ownCost(i, c) to ctx.localCost(i, c, chosen) }
+    }
+
+    /** 文字 i の候補 c が、どの相手 (id と相手の候補) にいくら当たっているか。調べる時に使う。 */
+    fun pairBreakdown(items: List<Item>, obstacles: Obstacles, textHeight: Double, chosen: List<Int>, i: Int, c: Int, weights: Weights = Weights()): List<Pair<String, Double>> {
+        val ctx = Context(items, obstacles, textHeight, weights)
+        return ctx.neighbors[i].map { j -> "${items[j].id}#${chosen[j]}" to ctx.pairCost(i, c, j, chosen[j]) }.filter { it.second > 0 }
     }
 
     /** 全体の費用 (検査と比較用)。対になる費用は 1 回ずつ数える。 */
@@ -122,27 +155,201 @@ object LabelPlacer {
 
         fun ownCost(i: Int, c: Int): Double = fixed[i][c]
 
+        /** 候補を自分の費用の小さい順に並べたもの。下限で打ち切るのに使う。 */
+        val byOwnCost: List<IntArray> = items.indices.map { i -> items[i].candidates.indices.sortedBy { fixed[i][it] }.toIntArray() }
+
         /**
          * 1 つずつでは抜けない谷を、重なっている 2 つを同時に動かして抜ける。
          * 下がる組が見つかれば 1 組だけ適用して true。
          */
+        /**
+         * まだ不満がある文字: 何かに当たっている (好み以外の費用がある) か、いちばん好む候補にいない。
+         * 2 本を同時に動かす手は、片方でも不満がある近所の組だけ試す。重なっていない組でも、
+         * 片方をどけるともう片方が好む位置に戻れる (D 路線 322 の番号丸と 321 の 1.0、2026-12-12)。
+         */
+        private fun unhappy(i: Int, chosen: List<Int>): Boolean {
+            val c = chosen[i]
+            return localCost(i, c, chosen) - items[i].candidates[c].preference > 1e-9
+        }
+
+        /** 当たり 1 件以上 (perHit を含む費用) が残っている。重い手はこの文字のまわりだけで試す。 */
+        private fun hit(i: Int, chosen: List<Int>): Boolean {
+            val c = chosen[i]
+            return localCost(i, c, chosen) - items[i].candidates[c].preference >= w.perHit
+        }
+
+        private val minPreference = items.map { item -> item.candidates.minOf { it.preference } }
+
+        /** 旗揚げのような、好みから大きく外れた候補にいる (当たりを避けるために我慢している)。 */
+        private fun strained(i: Int, chosen: List<Int>): Boolean =
+            items[i].candidates[chosen[i]].preference > minPreference[i] + 5.0
+
+        /** 重い手 (2 本同時・連鎖・厳密) で数える評価の上限。決定的に打ち切るため時間ではなく回数で持つ。 */
+        private var budget = 20_000L + 50L * items.size
+        private fun spend(n: Int): Boolean { budget -= n; return budget > 0 }
+
+        /** 厳密に解き直す組の節の上限。2 本同時の手とは別に持つ (先に使い切られると旗を戻す組が試されない)。 */
+        private var clusterBudget = 200_000L + 100L * items.size
+
+
         fun improvePairs(chosen: MutableList<Int>): Boolean {
+            var improved = false
             for (i in items.indices) for (j in neighbors[i]) {
-                if (j <= i || pairCost(i, chosen[i], j, chosen[j]) <= 0.0) continue
+                if (j <= i || (!hit(i, chosen) && !hit(j, chosen) && !strained(i, chosen) && !strained(j, chosen))) continue
                 val base = localCost(i, chosen[i], chosen) + localCost(j, chosen[j], chosen) - pairCost(i, chosen[i], j, chosen[j])
                 var best: Pair<Int, Int>? = null
                 var bestCost = base
                 val keepI = chosen[i]; val keepJ = chosen[j]
-                for (ci in items[i].candidates.indices) for (cj in items[j].candidates.indices) {
+                // 自分の費用 (動かない相手 + 好み) だけで今の合計を超える候補は、組にしても下がらない
+                val ri = items[i].candidates.indices.filter { fixed[i][it] < base }.sortedBy { fixed[i][it] }
+                val rj = items[j].candidates.indices.filter { fixed[j][it] < base }.sortedBy { fixed[j][it] }
+                if (!spend(ri.size * rj.size)) return improved
+                for (ci in ri) for (cj in rj) {
+                    if (fixed[i][ci] + fixed[j][cj] >= bestCost - 1e-9) break
                     if (ci == keepI && cj == keepJ) continue
                     chosen[i] = ci; chosen[j] = cj
                     val cost = localCost(i, ci, chosen) + localCost(j, cj, chosen) - pairCost(i, ci, j, cj)
                     if (cost < bestCost - 1e-9) { bestCost = cost; best = ci to cj }
                 }
                 chosen[i] = keepI; chosen[j] = keepJ
-                if (best != null) { chosen[i] = best.first; chosen[j] = best.second; return true }
+                if (best != null) { chosen[i] = best.first; chosen[j] = best.second; improved = true }
+            }
+            return improved
+        }
+
+        /**
+         * 押し出しの連鎖: 不満がある文字 i を別の候補へ動かし、そのせいで当たるようになった近所の文字に
+         * それぞれ最良の候補を選び直させる。関わった組の費用の合計が下がれば採る。
+         * 2 本の同時移動でも届かない 3 本以上の組み替えを拾う (D 路線 321 の 1.0 を浮かせるには
+         * 1.54 の旗を反対側へ切り替える必要がある、2026-12-12 Codex 実測)。
+         */
+        private val CHAIN_DEPTH = 3
+
+        fun improveChains(chosen: MutableList<Int>): Boolean {
+            for (i in items.indices) {
+                if (!hit(i, chosen)) continue
+                if (!spend(items[i].candidates.size * 50)) return false
+                val keepI = chosen[i]
+                for (ci in items[i].candidates.indices) {
+                    if (ci == keepI) continue
+                    // 押し出された文字が選び直した先でさらに押し出す文字まで (CHAIN_DEPTH 段) 連鎖させる
+                    val group = linkedSetOf(i)
+                    val keep = HashMap<Int, Int>()
+                    keep[i] = keepI
+                    chosen[i] = ci
+                    var front = listOf(i)
+                    repeat(CHAIN_DEPTH) {
+                        val pushed = front.flatMap { a -> neighbors[a].filter { b -> b !in group && pairCost(a, chosen[a], b, chosen[b]) > 0.0 } }.distinct()
+                        for (j in pushed) {
+                            group += j
+                            keep[j] = chosen[j]
+                            var best = chosen[j]
+                            var bestCost = localCost(j, best, chosen)
+                            for (cj in items[j].candidates.indices) {
+                                val cost = localCost(j, cj, chosen)
+                                if (cost < bestCost - 1e-9) { best = cj; bestCost = cost }
+                            }
+                            chosen[j] = best
+                        }
+                        front = pushed
+                    }
+                    val after = groupCost(group.toList(), chosen)
+                    val now = group.associateWith { chosen[it] }
+                    for (g in group) chosen[g] = keep.getValue(g)
+                    val before = groupCost(group.toList(), chosen)
+                    if (after < before - 1e-9) { for ((g, c) in now) chosen[g] = c; return true }
+                }
             }
             return false
+        }
+
+        /**
+         * まだ当たりが残る文字のまわりの小さな組を、枝刈り付きの総当たりで厳密に解き直す。
+         * 組はその文字と、不満のある近所 (CLUSTER_MAX まで)。組の外は固定。調べる節の数に上限を置く。
+         */
+        fun improveClusters(chosen: MutableList<Int>): Boolean {
+            var improved = false
+            // 当たっている文字から、費用の大きい順に (節の上限を先に使い切らないよう、重いものから解く)
+            val seeds = items.indices.filter { hit(it, chosen) || strained(it, chosen) }
+                .sortedWith(compareByDescending<Int> { hit(it, chosen) }.thenByDescending { localCost(it, chosen[it], chosen) })
+            for (s in seeds) {
+                if (!hit(s, chosen) && !strained(s, chosen)) continue
+                fun blockers(a: Int, maxPref: Double) = neighbors[a].filter { j -> items[a].candidates.indices.any { c -> items[a].candidates[c].preference < maxPref && pairCost(a, c, j, chosen[j]) > 0 } }
+                val tries = if (hit(s, chosen)) listOf((listOf(s) + neighbors[s].filter { unhappy(it, chosen) }).take(CLUSTER_MAX))
+                else {
+                    // 旗揚げで我慢している文字: まず旗を戻すと当たる相手だけ、だめならその相手が動いた先で当たる相手まで
+                    val first = blockers(s, items[s].candidates[chosen[s]].preference)
+                    val second = first.flatMap { m -> blockers(m, minPreference[m] + 5.0) }
+                    listOf((listOf(s) + first).distinct().take(CLUSTER_MAX), (listOf(s) + first + second).distinct().take(CLUSTER_MAX)).distinct()
+                }
+                for (cluster in tries) {
+                    if (cluster.size < 2) continue
+                    if (clusterBudget <= 0) return improved
+                    if (solveCluster(cluster, chosen)) { improved = true; break }
+                }
+            }
+            return improved
+        }
+
+        /** 組を、組の外を固定して厳密に解き直す (枝刈り付きの総当たり)。下がれば適用して true。 */
+        private fun solveCluster(cluster: List<Int>, chosen: MutableList<Int>): Boolean {
+            val inCluster = cluster.toSet()
+            val keep = cluster.map { chosen[it] }
+            // 組の外との費用を候補ごとに前もって数える
+            val outside = cluster.map { a ->
+                DoubleArray(items[a].candidates.size) { ca ->
+                    var sum = fixed[a][ca]
+                    for (b in neighbors[a]) if (b !in inCluster) sum += pairCost(a, ca, b, chosen[b])
+                    sum
+                }
+            }
+            val order = cluster.indices.map { k -> outside[k].indices.sortedBy { outside[k][it] } }
+            // まだ決めていない文字の費用の下限 (外との費用の最小の和)。組の中どうしの費用は 0 以上なので下限になる
+            val restMin = DoubleArray(cluster.size + 1)
+            for (k in cluster.indices.reversed()) restMin[k] = restMin[k + 1] + outside[k][order[k][0]]
+            val adjacent = cluster.indices.map { k -> (0 until k).filter { m -> cluster[m] in neighbors[cluster[k]].asIterable() } }
+            fun inner(k: Int, ck: Int, assign: IntArray): Double {
+                var sum = 0.0
+                for (m in adjacent[k]) sum += pairCost(cluster[k], ck, cluster[m], assign[m])
+                return sum
+            }
+            val current = IntArray(cluster.size) { keep[it] }
+            var best = cluster.indices.sumOf { k -> outside[k][current[k]] + inner(k, current[k], current) }
+            var bestAssign: IntArray? = null
+            var nodes = 0
+            val assign = IntArray(cluster.size)
+            fun search(k: Int, acc: Double) {
+                if (nodes++ > CLUSTER_NODES || acc + restMin[k] >= best - 1e-9) return
+                if (k == cluster.size) { best = acc; bestAssign = assign.copyOf(); return }
+                for (ck in order[k]) {
+                    val add = outside[k][ck]
+                    if (acc + add + restMin[k + 1] >= best - 1e-9) break // 外との費用の小さい順なので、ここから先は全部超える
+                    assign[k] = ck
+                    search(k + 1, acc + add + inner(k, ck, assign))
+                }
+            }
+            search(0, 0.0)
+            clusterBudget -= nodes
+            val found = bestAssign ?: return false
+            cluster.forEachIndexed { k, a -> chosen[a] = found[k] }
+            return true
+        }
+
+        private val CLUSTER_MAX = 8
+        private val CLUSTER_NODES = 60_000
+
+        /** 組の中の文字の費用の合計。組の中どうしの干渉は 1 回だけ数える。 */
+        private fun groupCost(group: List<Int>, chosen: List<Int>): Double {
+            val inGroup = group.toSet()
+            var sum = 0.0
+            for (a in group) {
+                sum += fixed[a][chosen[a]]
+                for (b in neighbors[a]) {
+                    val p = pairCost(a, chosen[a], b, chosen[b])
+                    sum += if (b in inGroup) p / 2 else p
+                }
+            }
+            return sum
         }
 
         fun localCost(i: Int, c: Int, chosen: List<Int>): Double {
@@ -157,10 +364,10 @@ object LabelPlacer {
             var sum = 0.0
             for (x in a.boxes) for (y in b.boxes) sum += overlap(x.penetrationDepth(y), w.labelOverlap)
             for (s in a.leaders) {
-                for (y in b.boxes) if (deep(y.penetrationDepthSegment(s.first, s.second))) sum += w.leaderThroughLabel
-                for (t in b.leaders) if (crosses(s, t)) sum += w.leaderCrossesLeader
+                for (y in b.boxes) if (leaderNear(y, s.first, s.second)) sum += w.leaderThroughLabel + w.perHit
+                for (t in b.leaders) if (crosses(s, t)) sum += w.leaderCrossesLeader + w.perHit
             }
-            for (t in b.leaders) for (x in a.boxes) if (deep(x.penetrationDepthSegment(t.first, t.second))) sum += w.leaderThroughLabel
+            for (t in b.leaders) for (x in a.boxes) if (leaderNear(x, t.first, t.second)) sum += w.leaderThroughLabel + w.perHit
             return sum
         }
 
@@ -182,7 +389,7 @@ object LabelPlacer {
                     sum += when (ref.kind) {
                         0 -> { val s = segments[ref.index]; if (!isOwn(item, s) && crosses(leader, s)) w.leaderCrossesLine else 0.0 }
                         1 -> 0.0
-                        else -> if (deep(boxes[ref.index].penetrationDepthSegment(a, b))) w.leaderThroughLabel else 0.0
+                        else -> if (leaderNear(boxes[ref.index], a, b)) w.leaderThroughLabel + w.perHit else 0.0
                     }
                 }
             }
@@ -190,9 +397,16 @@ object LabelPlacer {
         }
 
         private fun overlap(depth: Double?, weight: Double): Double =
-            if (depth == null || depth <= touch) 0.0 else weight * (1.0 + depth / h)
+            if (depth == null || depth <= touch) 0.0 else weight * (1.0 + depth / h) + w.perHit
 
         private fun deep(depth: Double?): Boolean = depth != null && depth > touch
+
+        /** 引出線は文字の角をかすめるだけでも読みにくいので、文字枠から文字高の 0.1 以内を通れば当たり。 */
+        private fun leaderNear(box: LabelBox, a: PointXY, b: PointXY): Boolean {
+            val g = h * 0.1
+            val d = LabelBox(box.center, box.widthMm + 2 * g, box.heightMm + 2 * g, box.rotationDeg).penetrationDepthSegment(a, b)
+            return d != null && d > 1e-9
+        }
 
         private fun isOwn(item: Item, s: Pair<PointXY, PointXY>): Boolean = item.ownSegments.any { same(it, s) }
 
@@ -202,20 +416,8 @@ object LabelPlacer {
             return (near(a.first, b.first) && near(a.second, b.second)) || (near(a.first, b.second) && near(a.second, b.first))
         }
 
-        /** 端点どうしが触れるだけの交わりは数えない (引出線は図形の頂点から出るため)。 */
-        private fun crosses(s: Pair<PointXY, PointXY>, t: Pair<PointXY, PointXY>): Boolean {
-            val (p, p2) = s
-            val (q, q2) = t
-            val rx = p2.x - p.x; val ry = p2.y - p.y
-            val sx = q2.x - q.x; val sy = q2.y - q.y
-            val den = rx * sy - ry * sx
-            if (abs(den) < 1e-12) return false
-            val qpx = q.x - p.x; val qpy = q.y - p.y
-            val u = (qpx * sy - qpy * sx) / den
-            val v = (qpx * ry - qpy * rx) / den
-            val eps = 1e-6
-            return u > eps && u < 1 - eps && v > eps && v < 1 - eps
-        }
+        private fun crosses(s: Pair<PointXY, PointXY>, t: Pair<PointXY, PointXY>): Boolean =
+            properlyCross(s.first, s.second, t.first, t.second)
 
         private fun envelope(item: Item): DoubleArray {
             var x0 = Double.POSITIVE_INFINITY; var y0 = Double.POSITIVE_INFINITY

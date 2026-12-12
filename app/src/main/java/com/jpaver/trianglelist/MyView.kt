@@ -955,10 +955,9 @@ class MyView(context: Context, attrs: AttributeSet?) :
 
         //引き出し矢印線の描画
         if( tri.isCollide(tri.pointnumber) == false ){
-            val pc = tri.pointcenter
+            // 先端は三角形の中、丸の側だけ縮める (書き出しと同じ Triangle.pointNumberLeader)
             val pn = tri.pointnumber
-            val pcOffsetToN = pc//.offset(pn, circleSize * 1.2f )
-            val pnOffsetToC = pn.offset(pc, (circleSize * 1.1f).toDouble() )
+            val (pcOffsetToN, pnOffsetToC) = tri.pointNumberLeader((circleSize * 1.1f).toDouble())
             val arrowTail = pcOffsetToN.offset(pn, pcOffsetToN.lengthTo(pnOffsetToC) * 0.3).rotate(pcOffsetToN, 10.0)
             canvas.drawLine(
                 pcOffsetToN.x.toFloat(),

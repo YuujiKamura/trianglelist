@@ -24,15 +24,8 @@ import com.jpaver.trianglelist.label.DimensionPlacement
 object MyViewDimensionSource {
 
     /** 3 辺 (A/B/C) の寸法配置。dimOnPath[0]/[1]/[2] に対応。 */
-    fun triple(tri: Triangle): Triple<DimensionPlacement, DimensionPlacement, DimensionPlacement> {
-        val scale = tri.scaleFactor.toDouble()
-        val dimheight = tri.dimHeight.toDouble()
-        return Triple(
-            DimensionLayout.layout(tri.pointAB, tri.point[0], tri.dim.vertical.a, tri.dim.horizontal.a, scale, dimheight, 0.0, forward = tri.pointBC),
-            DimensionLayout.layout(tri.pointBC, tri.pointAB, tri.dim.vertical.b, tri.dim.horizontal.b, scale, dimheight, 0.0, forward = tri.sharedSideInside(1)),
-            DimensionLayout.layout(tri.point[0], tri.pointBC, tri.dim.vertical.c, tri.dim.horizontal.c, scale, dimheight, 0.0, forward = tri.sharedSideInside(2))
-        )
-    }
+    fun triple(tri: Triangle): Triple<DimensionPlacement, DimensionPlacement, DimensionPlacement> =
+        Triple(tri.dimensionPlacement(0), tri.dimensionPlacement(1), tri.dimensionPlacement(2))
 
     /** 測点名の配置。pathS に対応。 */
     fun sokuten(tri: Triangle): DimensionPlacement =
