@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
  * スマホは largeHeap なしだと 1 アプリ 192〜256 MB 程度しかヒープを使えない。
  * 7.76 は 343 三角形の路線 (case5) の DXF 書き出しで 512 MB の JVM が OutOfMemoryError になった (2026-12-12)。
  * ヒープの山 (回収前のごみを含む) ではなく、上限 192 MB の別の JVM で実際に書き出せるかを確かめる。
+ * 日々の desktopTest からは外してある。リリース前に -PreleaseChecks を付けて回す (common/build.gradle.kts)。
  */
 class DxfExportMemoryTest {
     private val heapMb = 192

@@ -1,5 +1,7 @@
 package com.jpaver.trianglelist.label
 
+import com.jpaver.trianglelist.datamanager.ExportWork
+
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.editmodel.CycleShape
 import com.jpaver.trianglelist.editmodel.EditList
@@ -75,6 +77,7 @@ object DimensionPlacer {
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
         val h = textSize.toDouble()
+        val building = ExportWork.active?.mark()
         val segments = mutableListOf<Pair<PointXY, PointXY>>()
         val circles = mutableListOf<Pair<PointXY, Double>>()
         val boxes = mutableListOf<LabelBox>()
@@ -144,6 +147,7 @@ object DimensionPlacer {
         }
 
         val obstacles = LabelPlacer.Obstacles(segments, circles, boxes)
+        building?.let { ExportWork.active?.add(ExportWork.DIM_CANDIDATES, it) }
         val chosen = LabelPlacer.solve(items, obstacles, h, weights)
         explain?.let { id ->
             val i = items.indexOfFirst { it.id == id }

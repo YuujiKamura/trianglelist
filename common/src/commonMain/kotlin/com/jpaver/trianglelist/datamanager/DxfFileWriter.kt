@@ -103,6 +103,10 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     internal var lastRouteUsable: PaperLayoutPlanner.PaperRect? = null
         private set
 
+    /** 最後の save() の仕事量 (ExportBudgetTest)。save() のたびに作り直す。 */
+    var exportWork = ExportWork()
+        private set
+
     internal data class RouteBandMeasure(
         val indices: IntRange,
         val vertexBoxMm: RouteSimpleLayout.PaperBox,
@@ -118,6 +122,16 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     override fun save() {
         // Initialize entity writer
         dxfEntity = DxfEntity(handleGen, unitscale_, activeLayer, preciseModelTextHeight = paperSpaceAutoLayout || dimensionTextPaperMm != null)
+        exportWork = ExportWork()
+        ExportWork.active = exportWork
+        try {
+            saveRecorded(exportWork)
+        } finally {
+            ExportWork.active = null
+        }
+    }
+
+    private fun saveRecorded(work: ExportWork) {
 
         if (!paperSpaceAutoLayout) {
             saveLegacyModelSpaceFrame()
@@ -125,6 +139,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
 
         // 1. モデル空間の図形配置を確定 (従来と同じセンタリング・番号付け)
+        val untilScale = work.mark()
+        val copied = work.mark()
         val myDXFTriList = trilist_.clone()
         val myDXFDedList = dedlist_.clone()
         myDXFDedList.scale(com.example.trilib.PointXY(0f, 0f), 1 / viewscale_, -1 / viewscale_)
@@ -143,15 +159,16 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             trilistNumbered = trilistNumbered.resetNumReverse()
             myDXFDedList.reverse()
         }
+        work.add(ExportWork.COPY, copied)
 
         val shapes = trilist_.trilist + traps_ + trapTris_
         val deductions = dedlist_.dedlist_
-        calculateAndSetZumenAreaText(shapes, deductions)
+        work.time(ExportWork.AREA) { calculateAndSetZumenAreaText(shapes, deductions) }
 
         val triangles = trilistNumbered.trilist + trapTris_.map { it.clone() }
         val shapesForLayout = triangles + traps_
         val modelPointsMm = shapesForLayout.flatMap { it.vertices() }.map { it.scale(1000.0, 1000.0) }
-        val upperTitlePoints = buildTopTitlePrims().flatMap { prim ->
+        val upperTitlePoints = work.time(ExportWork.TITLE) { buildTopTitlePrims() }.flatMap { prim ->
             when (prim) {
                 is DrawPrim.Text -> textOutlineMm(prim, 10.0)
                 is DrawPrim.Line -> listOf(prim.p1.scale(10.0), prim.p2.scale(10.0))
@@ -165,9 +182,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val requestedDen = customPrintScale?.let { (it.paper / it.model).toDouble() }
         val prepareLabels: (Double) -> Unit = { denominator ->
             textscale_ = dimensionTextModelSize(denominator)
-            if (arrangeLabels) {
+            if (arrangeLabels) work.time(ExportWork.ARRANGE) {
                 val labels = EditList<CycleShape>()
                 shapesForLayout.forEach { labels.add(it) }
+                work.labelArrangeRuns++
+                work.labelArrangeShapes += labels.size()
                 LabelArrange.run(labels, textscale_, enabled = true)
             }
             triangles.forEach { it.applyDimTextSize(textscale_) }
@@ -175,19 +194,26 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れ、各区間を置いた用紙の文字の向き (ADR 0011) で
         // 寸法を置き直す (ADR 0012)。向きを変えずに判定すると、回した区間で文字が重なる
         val arrangeSeams: (Set<Int>, Map<Int, PointXY>) -> Unit = { seamNumbers, rights ->
-            if (arrangeLabels) {
+            if (arrangeLabels) work.time(ExportWork.ARRANGE) {
                 val labels = EditList<CycleShape>()
                 shapesForLayout.forEach { labels.add(it) }
+                work.labelArrangeRuns++
+                work.labelArrangeShapes += labels.size()
                 LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, viewRight = { rights[it] })
                 triangles.forEach { it.applyDimTextSize(textscale_) }
             }
         }
         // Keep route order when reverse numbering changes only the displayed labels.
         val routeTriangles = trilistNumbered.trilist
-        val route = if (RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() }, conventions)) {
+        val isRoute = work.time(ExportWork.IS_ROUTE) {
+            RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() }, conventions)
+        }
+        val routed = work.mark()
+        val route = if (isRoute) {
             planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
                 shift, upperTitle.bottom, requestedDen, prepareLabels, arrangeSeams)
         } else null
+        work.add(ExportWork.ROUTE, routed)
         lastRoute = route
         val plan = route?.plan ?: PaperLayoutPlanner.plan(
             modelPointsMm = modelPointsMm,
@@ -224,7 +250,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         println("=== DXF生成設定 (Paper Space Auto-Layout) ===")
         println("用紙: ${paper.name} (${paper.width}×${paper.height}mm)")
+        work.add(ExportWork.UNTIL_SCALE, untilScale)
         println("縮尺: 1/${plan.scaleDen.toInt()} (sheets=${plan.sheets.size}, bands=${plan.sheets.sumOf { it.bands.size }})")
+        val written = work.mark()
 
         // 3. 各レイアウトシートのペーパー空間エンティティを事前生成
         val mainWriter = writer
@@ -438,6 +466,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             groups = titleGroups,
             sortTables = sortTables,
         )
+        work.add(ExportWork.WRITE, written)
     }
 
     internal data class RouteRun(val geometry: List<DrawPrim>, val annotations: List<DrawPrim>) {
@@ -497,6 +526,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         data class RouteShape(val body: List<DrawPrim>, val sideA: List<DrawPrim>)
         val shapeCache = LinkedHashMap<Pair<Double, Int>, RouteShape>()
         fun shapeAt(angle: Double, index: Int) = shapeCache.getOrPut(angle to index) {
+            exportWork.shapeBuilds++
             val r = -angle * kotlin.math.PI / 180.0
             if (shapeCache.size >= 1024) shapeCache.remove(shapeCache.keys.first())
             val previous = viewRight
@@ -556,8 +586,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         lateinit var seamSigns: RouteSeamSigns
         var paperUnits = 1.0
 
-        fun buildScene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
+        fun buildScene(indices: IntRange, angle: Double): List<DrawPrim> = exportWork.time(ExportWork.SCENE) { buildList {
             routeSceneBuilds++
+            exportWork.sceneBuilds++
             for (index in indices) {
                 val shape = shapeAt(angle, index)
                 shape.body.mapTo(this) { it.place(angle, origin) }
@@ -580,7 +611,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 deduction.pointFlag = source.pointFlag.rotate(origin, angle)
                 // The DXF box writer reverses the stored angle.
                 deduction.shapeAngle = -(source.shapeAngle) + angle
-                addAll(flags.place(deduction, bandLabels, bandBounds, bandShapes))
+                exportWork.flagPlacements++
+                addAll(exportWork.time(ExportWork.FLAGS) { flags.place(deduction, bandLabels, bandBounds, bandShapes) })
                 when (deduction.type) {
                     "Circle" -> add(DrawPrim.Circle(deduction.point, deduction.lengthX / 2, RED))
                     "Box" -> {
@@ -590,7 +622,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     }
                 }
             }
-        }
+        } }
         // 割り付けは同じ帯・同じ角度の scene を何度も求める。図形 (shapeCache) を作り直すときは一緒に捨てる
         val sceneCache = LinkedHashMap<Triple<Int, Int, Double>, List<DrawPrim>>()
         fun scene(indices: IntRange, angle: Double): List<DrawPrim> =
@@ -602,12 +634,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         fun crossedSeams(indices: IntRange) = indices.asSequence().flatMap { incident[it].asSequence() }
             .filter { (it.child in indices) != (it.parent in indices) }
 
-        fun signs(
+        fun placeSigns(
             indices: IntRange,
             angle: Double,
             base: List<DrawPrim>,
             text: (Seam) -> String,
-            planning: Boolean = false,
+            planning: Boolean,
         ): List<DrawPrim> {
             val seams = crossedSeams(indices).toList()
             val hasStart = indices.first == 0
@@ -689,6 +721,16 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 terminalMarks.forEach(::addSign)
                 for (seam in seams) addSign(placeSign(seam.edge, text(seam)))
             }
+        }
+        fun signs(
+            indices: IntRange,
+            angle: Double,
+            base: List<DrawPrim>,
+            text: (Seam) -> String,
+            planning: Boolean = false,
+        ): List<DrawPrim> = exportWork.time(ExportWork.SIGNS) {
+            exportWork.signCalls++
+            placeSigns(indices, angle, base, text, planning)
         }
         routeSceneBuilds = 0
         routeResplits = 0
@@ -777,6 +819,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val over = bands.filter { !measured.getValue(it).fits() && it.indices.first != it.indices.last }
                 if (over.isEmpty()) return bands.map(measured::getValue)
                 routeResplits += over.size
+                exportWork.resplits += over.size
+                exportWork.resplitRounds++
                 return settle(bands.flatMap { if (it in over) RouteSimpleLayout.split(vertices, it) else listOf(it) },
                     measured - over.toSet())
             }

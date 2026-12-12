@@ -1,5 +1,7 @@
 package com.jpaver.trianglelist.label
 
+import com.jpaver.trianglelist.datamanager.ExportWork
+
 import com.example.trilib.PointXY
 import kotlin.math.abs
 import kotlin.math.floor
@@ -72,9 +74,17 @@ object LabelPlacer {
     }
 
     fun solve(items: List<Item>, obstacles: Obstacles, textHeight: Double, weights: Weights = Weights(), maxPasses: Int = 60): List<Int> {
-        val ctx = Context(items, obstacles, textHeight, weights)
+        val work = ExportWork.active
+        val ctx = ExportWork.timeActive(ExportWork.PLACER_SETUP) { Context(items, obstacles, textHeight, weights) }
+        work?.let { w ->
+            w.placerItems += items.size
+            w.placerCandidates += items.sumOf { it.candidates.size }
+            w.placerNeighbors += ctx.neighbors.sumOf { it.size.toLong() }
+        }
         val chosen = items.map { it.initial.coerceIn(0, it.candidates.lastIndex) }.toMutableList()
         repeat(maxPasses) {
+            work?.let { it.placerPasses++ }
+            val sweep = work?.mark()
             var changed = false
             for (i in items.indices) {
                 val current = chosen[i]
@@ -89,10 +99,13 @@ object LabelPlacer {
                 }
                 if (best != current) { chosen[i] = best; changed = true }
             }
+            sweep?.let { work.add(ExportWork.PLACER_SWEEP, it) }
             if (!changed) {
+                val improving = work?.mark()
                 val p = ctx.improvePairs(chosen)
                 val c = ctx.improveChains(chosen)
                 val k = ctx.improveClusters(chosen)
+                improving?.let { work.add(ExportWork.PLACER_IMPROVE, it) }
                 if (p || c || k) return@repeat
                 return chosen
             }
@@ -373,7 +386,10 @@ object LabelPlacer {
             return sum
         }
 
+        private val work = ExportWork.active
+
         fun pairCost(i: Int, ci: Int, j: Int, cj: Int): Double {
+            work?.let { it.pairCosts++ }
             val a = items[i].candidates[ci]
             val b = items[j].candidates[cj]
             var sum = 0.0

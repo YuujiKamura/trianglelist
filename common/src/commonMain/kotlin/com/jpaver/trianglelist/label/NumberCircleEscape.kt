@@ -84,25 +84,30 @@ object NumberCircleEscape {
             return dx * dx + dy * dy <= limit * limit
         }
 
+        val work = com.jpaver.trianglelist.datamanager.ExportWork.active
+        fun scan(size: Int) { work?.let { it.numberEscapeScans += size } }
+
         fun hitsAnyBox(at: PointXY): Boolean =
-            boxes.any { (_, box) -> near(box, at) && box.penetrationDepthCircle(at, radius) != null }
+            boxes.also { scan(it.size) }.any { (_, box) -> near(box, at) && box.penetrationDepthCircle(at, radius) != null }
 
         fun hitsOtherCircle(selfNum: Int, at: PointXY, threshold: Double): Boolean =
-            occupiedCircles.any { (otherNum, otherPos) ->
+            occupiedCircles.also { scan(it.size) }.any { (otherNum, otherPos) ->
                 otherNum != selfNum && hypot(at.x - otherPos.x, at.y - otherPos.y) < threshold
             }
 
         fun anyOtherShapeContains(self: CycleShape, at: PointXY): Boolean =
-            allShapes.any { it !== self && it.containsPoint(at) }
+            allShapes.also { scan(it.size) }.any { it !== self && it.containsPoint(at) }
 
         fun hitsAnyShapeDisk(at: PointXY, clearanceRadius: Double): Boolean {
             val r2 = clearanceRadius * clearanceRadius
+            scan(allShapes.size)
             return allShapes.any { s ->
                 s.containsPoint(at) || s.edges().any { e -> distSqPointToSegment(at, e.left, e.right) < r2 }
             }
         }
 
         fun countLeaderTextHits(from: PointXY, to: PointXY): Int {
+            scan(boxes.size)
             var count = 0
             for ((_, box) in boxes) {
                 val limit = box.boundingRadiusMm + LabelBox.EPS
@@ -126,6 +131,7 @@ object NumberCircleEscape {
             if (shape.pointNumber.flag.isMovedByUser) continue
             val anchor = shape.pointNumberAnchor()
 
+            scan(boxes.size)
             val textHits = boxes.filter { (_, box) ->
                 near(box, anchor) && box.penetrationDepthCircle(anchor, radius) != null
             }
@@ -170,6 +176,7 @@ object NumberCircleEscape {
             // 2. 図形内に解が無ければ、トポロジー対応の外周旗揚げ
             if (chosen == null && allowFlagOut) {
                 val origin = triangleCentroid(shape)
+                scan(allShapes.size)
                 val freeNormals = freeEdgeOutwardNormals(shape, allShapes)
                 val candidateDirs = buildList {
                     addAll(freeNormals)
@@ -210,11 +217,13 @@ object NumberCircleEscape {
                             }
                             if (hitsAnyBox(candidate)) continue
                             if (hitsOtherCircle(num, candidate, minCircleDist)) continue
+                            scan(placedLeaders.size)
                             if (placedLeaders.any { it.num != num && segmentsCross(origin, candidate, it.from, it.to) }) {
                                 continue
                             }
 
                             // スコア: 引出線が短く、他図形を横切らず、寸法文字を貫通せず、自由辺寄りほど優れる
+                            scan(allShapes.size)
                             val crossedShapes = countCrossedShapes(shape, origin, candidate, allShapes)
                             val leaderTextHits = countLeaderTextHits(origin, candidate)
                             val alignPenalty = if (freeNormals.isNotEmpty()) {
@@ -262,6 +271,7 @@ object NumberCircleEscape {
                 guard++
                 for (i in 0 until placedLeaders.size) {
                     for (j in i + 1 until placedLeaders.size) {
+                        scan(1)
                         val a = placedLeaders[i]
                         val b = placedLeaders[j]
                         val ma = moves[a.num] ?: continue
@@ -272,6 +282,7 @@ object NumberCircleEscape {
                         val sa = shapeByNum[a.num] as? Triangle ?: continue
                         val sb = shapeByNum[b.num] as? Triangle ?: continue
                         if (sa.containsPoint(b.to) || sb.containsPoint(a.to)) continue
+                        scan(placedLeaders.size)
                         val newCross = placedLeaders.indices.any { k ->
                             k != i && k != j && (
                                 segmentsCross(a.from, b.to, placedLeaders[k].from, placedLeaders[k].to) ||

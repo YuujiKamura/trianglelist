@@ -83,7 +83,9 @@ object LabelArrange {
         if (textSize <= 0f) return
         if (!enabled) return
         LabelArrangeReset.reset(list)
-        NumberCircleEscape.apply(list, NumberCircleEscape.solve(list, textSize))
+        val number = com.jpaver.trianglelist.datamanager.ExportWork.timeActive(
+            com.jpaver.trianglelist.datamanager.ExportWork.NUMBER_ESCAPE) { NumberCircleEscape.solve(list, textSize) }
+        NumberCircleEscape.apply(list, number)
         // 寸法値は候補 × 費用の最小化で決める (ADR 0012)
         DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA, viewRight = viewRight))
     }

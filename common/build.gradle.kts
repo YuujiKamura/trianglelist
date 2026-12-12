@@ -113,3 +113,11 @@ tasks.register<TouchFileTask>("syncWebDev") {
     dependsOn(syncWebWasmExec)
     targetFile.set(layout.projectDirectory.file("../web/src/main.ts"))
 }
+
+// ヒープの上限を子 JVM で確かめる DxfExportMemoryTest は数十秒かかるので、日々の desktopTest から外す。
+// リリース前の全種類のテストでだけ -PreleaseChecks を付けて回す (docs/dxf-auto-layout-handoff.md)。
+tasks.named<Test>("desktopTest") {
+    if (!project.hasProperty("releaseChecks")) {
+        filter { excludeTestsMatching("*DxfExportMemoryTest") }
+    }
+}
