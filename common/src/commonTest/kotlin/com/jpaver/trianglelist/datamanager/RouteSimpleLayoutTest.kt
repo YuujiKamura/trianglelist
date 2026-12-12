@@ -218,7 +218,7 @@ class RouteSimpleLayoutTest {
     fun routeSheetsPutsOneBandOnEachSheetInOrder() {
         val bands = listOf(Band(0..3, 0.0), Band(4..9, 10.0), Band(10..10, 20.0))
         assertEquals(bands.map { listOf(it) }, RouteSimpleLayout.routeSheets(bands))
-        assertEquals(emptyList(), RouteSimpleLayout.routeSheets(emptyList()))
+        assertEquals(emptyList<List<Band>>(), RouteSimpleLayout.routeSheets(emptyList<Band>()))
     }
 
     @Test
@@ -227,5 +227,36 @@ class RouteSimpleLayoutTest {
         assertEquals(6.0, c.routeInkMarginMm(3.0), eps)
         assertEquals(RoutePacking.SIMPLE, DrawingConventions.STANDARD.routePacking)
         assertTrue(abs(DrawingConventions.STANDARD.routeInkMarginFactor) > 0)
+    }
+
+    // ---- 段4 のあと: 測った帯を用紙に置く ----
+
+    @Test
+    fun routePlanCentersEachMeasuredBandInTheUsableAreaOfItsOwnSheet() {
+        val den = 250.0
+        val measured = listOf(
+            RouteSimpleLayout.Measured(Band(0..3, 10.0), PaperBox(0.0, 40.0, 0.0, 5.0), PaperBox(-2.0, 42.0, -3.0, 6.0)),
+            RouteSimpleLayout.Measured(Band(4..4, 20.0), PaperBox(10.0, 20.0, 1.0, 4.0), PaperBox(10.0, 20.0, 1.0, 4.0)),
+        )
+        val result = RouteSimpleLayout.routePlan(den, Paper.A3_LAND, area, conventions, measured)
+        assertEquals(den, result.plan.scaleDen)
+        assertEquals(listOf("Layout1", "Layout2"), result.plan.sheets.map { it.layoutName })
+        assertTrue(result.plan.sheets.all { it.totalSheets == 2 && it.bands.size == 1 })
+        assertEquals(listOf(0..3, 4..4), result.placements.map { it.indices })
+        assertEquals(listOf(10.0, 20.0), result.placements.map { it.angle })
+        val first = result.plan.sheets[0].bands.single()
+        // 紙面の帯はインクの外形 + 余白、用紙の空きの上下中央
+        assertEquals(44.0 * 4 + RouteLayoutPlanner.bandPaddingMm, first.paperWidth, eps)
+        assertEquals(9.0 * 4 + RouteLayoutPlanner.bandPaddingMm, first.paperHeight, eps)
+        assertEquals((area.top + area.bottom) / 2, first.paperCenterY, eps)
+        assertEquals(first.paperHeight * den, first.viewHeight, eps)
+        // モデル空間で切り身を離して置く。2 本目は 1 本目の右
+        val offsets = result.placements.map { it.offset }
+        assertEquals(PointXY(2 * den / 1000 + 2.0, 3.0), offsets[0])
+        assertTrue(offsets[1].x + 10.0 > offsets[0].x + 42.0)
+        // 用紙からはみ出す帯でも落ちずに中央に置く
+        val wide = RouteSimpleLayout.Measured(Band(0..0, 0.0), PaperBox(0.0, 500.0, 0.0, 1.0), PaperBox(0.0, 500.0, 0.0, 1.0))
+        val over = RouteSimpleLayout.routePlan(den, Paper.A3_LAND, area, conventions, listOf(wide))
+        assertEquals(Paper.A3_LAND.width / 2.0, over.plan.sheets.single().bands.single().paperCenterX, eps)
     }
 }

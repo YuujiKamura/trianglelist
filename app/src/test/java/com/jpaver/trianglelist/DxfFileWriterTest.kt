@@ -35,7 +35,11 @@ class DxfFileWriterTest {
      * 辺長を変えることで TriangleList.getPrintScale() が選ぶ縮尺 (1/50, 1/100, 1/200...)
      * が変わり、タイトル枠の text scale も追従する。
      */
-    private fun newWriter(sideLength: Float): DxfFileWriter {
+    private fun newWriter(
+        sideLength: Float,
+        conventions: com.jpaver.trianglelist.datamanager.DrawingConventions =
+            com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD,
+    ): DxfFileWriter {
         val tList = TriangleList()
         // 三角形 2 つを連結。 setUp 当時の比率 (a=10, b=2, c=10) と
         // (親, 接続=2, b=1, c=10) を sideLength でスケール
@@ -43,7 +47,7 @@ class DxfFileWriterTest {
         tList.add(Triangle(10f * s, 2f * s, 10f * s), true)
         tList.add(Triangle(tList[1], 2, 1f * s, 10f * s), true)
 
-        val w = DxfFileWriter(tList).apply {
+        val w = DxfFileWriter(tList, conventions = conventions).apply {
             dedlist_       = DeductionList()
             startTriNumber_ = 1
         }
@@ -146,9 +150,19 @@ class DxfFileWriterTest {
     @Test
     fun writeDxf_scale_practical_500() {
         // 単独の三角形が 1/250 で収まらないので、収まる最初の標準縮尺に下げる。
-        val w = newWriter(sideLength = 170f)
+        // 7.76 の詰める割り付け (PACKED) の規則。
+        val w = newWriter(sideLength = 170f, conventions = com.jpaver.trianglelist.datamanager.DrawingConventions(
+            routePacking = com.jpaver.trianglelist.datamanager.RoutePacking.PACKED))
         writeAndValidate(w, "test-scale-practical-500.dxf")
         assertEquals(500.0, w.lastLayoutPlan!!.scaleDen, 0.0)
+    }
+
+    @Test
+    fun writeDxf_scale_simple_includes_ink_margin() {
+        // 簡易 (既定) は頂点の外形に寸法文字 2.5 mm × 8 の余白を足して収まりを見るので、1/500 では収まらず 1/600。
+        val w = newWriter(sideLength = 170f)
+        writeAndValidate(w, "test-scale-simple-600.dxf")
+        assertEquals(600.0, w.lastLayoutPlan!!.scaleDen, 0.0)
     }
 
     // ---- 用紙サイズ可変 (2026-06-12 追加) ----

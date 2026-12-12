@@ -327,7 +327,7 @@ class DxfPaperSpaceAutoLayoutTest {
     fun oversizedTriangleUsesTheFirstFittingStandardScaleAndKeepsPaperTextHeight() {
         val route = buildRouteList(segmentCount = 1, segLen = 170f)
         val output = StringBuilder()
-        val dxf = DxfFileWriter(trilist_ = route).apply {
+        val dxf = DxfFileWriter(trilist_ = route, conventions = DrawingConventions(routePacking = RoutePacking.PACKED)).apply {
             writer = output
             routeLayoutMode = RouteLayoutMode.FILLET
         }
@@ -337,6 +337,21 @@ class DxfPaperSpaceAutoLayoutTest {
         assertTrue(abs(start.getValue(11).toDouble() - end.getValue(11).toDouble()) > 150_000)
         assertEquals(500.0, dxf.lastLayoutPlan!!.scaleDen)
         assertEquals(1.25, dxf.textscale_.toDouble(), 0.0001)
+    }
+
+    @Test
+    fun simplePackingCoarsensAnOversizedTriangleUntilItsInkMarginFitsAndKeepsPaperTextHeight() {
+        val route = buildRouteList(segmentCount = 1, segLen = 170f)
+        val output = StringBuilder()
+        val dxf = DxfFileWriter(trilist_ = route).apply {
+            writer = output
+            routeLayoutMode = RouteLayoutMode.FILLET
+        }
+        dxf.save()
+        // 170 m は 1/500 で 340 mm、四方に寸法文字 2.5 mm × 8 の余白を足すと用紙の空き (372 mm) を超える
+        assertEquals(600.0, dxf.lastLayoutPlan!!.scaleDen)
+        assertEquals(1.5, dxf.textscale_.toDouble(), 0.0001)
+        assertEquals(listOf(0..0), dxf.lastRoutePlacements)
     }
 
     @Test

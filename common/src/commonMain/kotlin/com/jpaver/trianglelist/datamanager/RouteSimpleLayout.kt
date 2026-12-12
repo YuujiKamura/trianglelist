@@ -120,5 +120,40 @@ internal object RouteSimpleLayout {
     }
 
     /** 段3: 1 枚に 1 帯、番号順。 */
-    fun routeSheets(bands: List<Band>): List<List<Band>> = bands.map { listOf(it) }
+    fun <T> routeSheets(bands: List<T>): List<List<T>> = bands.map { listOf(it) }
+
+    /** 帯を配置まで済ませて測った外形 (モデルの m、帯の向きで回した座標)。bounds は図形と注記、ink は境目サインも含む。 */
+    data class Measured(val band: Band, val bounds: PaperBox, val ink: PaperBox)
+
+    fun routePlan(
+        den: Double,
+        paper: Paper,
+        usable: PaperLayoutPlanner.PaperRect,
+        conventions: DrawingConventions,
+        measured: List<Measured>,
+    ): RouteLayoutPlanner.Result {
+        val pad = RouteLayoutPlanner.bandPaddingMm
+        val availableWidth = usable.right - usable.left
+        data class Placed(val band: PaperLayoutPlanner.ViewportBand, val placement: RouteLayoutPlanner.Placement)
+        // 切り身方式のために、モデル空間で帯を左から順に離して置く (RouteLayoutPlanner.plan の place と同じ式)
+        val placed = measured.fold(emptyList<Placed>() to 0.0) { (done, modelLeft), m ->
+            val ink = m.ink
+            val width = ink.width * 1000 / den + pad
+            val height = ink.height * 1000 / den + pad
+            val offset = PointXY(modelLeft + 2 * den / 1000 - ink.left, -ink.bottom)
+            val shiftX = (ink.left + ink.right - m.bounds.left - m.bounds.right) * 500 / den
+            val maxShift = ((availableWidth - width) / 2).coerceAtLeast(0.0)
+            val band = PaperLayoutPlanner.ViewportBand(
+                paper.width / 2.0 + shiftX.coerceIn(-maxShift, maxShift), (usable.top + usable.bottom) / 2,
+                width, height, modelLeft * 1000 + width * den / 2, ink.height * 500, height * den, 0.0,
+            )
+            val next = modelLeft + (width + conventions.detachedBandGapMm) * den / 1000
+            done + Placed(band, RouteLayoutPlanner.Placement(m.band.indices, m.band.angle, offset)) to next
+        }.first
+        val sheets = routeSheets(placed)
+        val plan = PaperLayoutPlanner.PaperLayoutPlan(den, sheets.mapIndexed { index, rows ->
+            PaperLayoutPlanner.SheetPlan("Layout${index + 1}", index + 1, sheets.size, rows.map { it.band })
+        })
+        return RouteLayoutPlanner.Result(plan, placed.map { it.placement })
+    }
 }

@@ -82,6 +82,37 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     var lastLayoutPlan: PaperLayoutPlanner.PaperLayoutPlan? = null
         private set
 
+    /** 路線の書き出しで帯の配置 (scene) を作った回数。SIMPLE は帯の数 + 切り直した数を超えない。 */
+    internal var routeSceneBuilds = 0
+        private set
+    /** SIMPLE で配置のあとに用紙からはみ出して半分に切り直した回数。 */
+    internal var routeResplits = 0
+        private set
+    /** 最後に書き出した路線の帯 (検査用)。 */
+    internal var lastRoute: RouteOutput? = null
+        private set
+    /** SIMPLE の帯ごとの、頂点の外形と配置後の外形 (境目サインを除く) の紙面 mm。inkMarginMm を決める実測に使う。 */
+    internal var lastRouteMeasures: List<RouteBandMeasure> = emptyList()
+        private set
+    /** 最後に書き出した路線の三角形の頂点 (モデルの m、番号順)。 */
+    internal var lastRouteVertices: List<List<PointXY>> = emptyList()
+        private set
+    /** 最後に書き出した路線の帯ごとの三角形の範囲と、帯を置ける用紙の空き (mm)。 */
+    internal var lastRoutePlacements: List<IntRange> = emptyList()
+        private set
+    internal var lastRouteUsable: PaperLayoutPlanner.PaperRect? = null
+        private set
+
+    internal data class RouteBandMeasure(
+        val indices: IntRange,
+        val vertexBoxMm: RouteSimpleLayout.PaperBox,
+        val sceneBoxMm: RouteSimpleLayout.PaperBox,
+    ) {
+        /** 配置が頂点の外形からはみ出した量の最大 (四方のうち一番大きいもの)。 */
+        val excessMm get() = maxOf(vertexBoxMm.left - sceneBoxMm.left, sceneBoxMm.right - vertexBoxMm.right,
+            vertexBoxMm.bottom - sceneBoxMm.bottom, sceneBoxMm.top - vertexBoxMm.top, 0.0)
+    }
+
     //endregion parameters
 
     override fun save() {
@@ -157,6 +188,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
                 shift, upperTitle.bottom, requestedDen, prepareLabels, arrangeSeams)
         } else null
+        lastRoute = route
         val plan = route?.plan ?: PaperLayoutPlanner.plan(
             modelPointsMm = modelPointsMm,
             paper = paper,
@@ -408,11 +440,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         )
     }
 
-    private data class RouteRun(val geometry: List<DrawPrim>, val annotations: List<DrawPrim>) {
+    internal data class RouteRun(val geometry: List<DrawPrim>, val annotations: List<DrawPrim>) {
         fun map(transform: (DrawPrim) -> DrawPrim) = RouteRun(geometry.map(transform), annotations.map(transform))
     }
 
-    private data class RouteOutput(
+    internal data class RouteOutput(
         val plan: PaperLayoutPlanner.PaperLayoutPlan,
         val runs: List<RouteRun>,
         val clips: List<List<PointXY>>,
@@ -525,6 +557,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         var paperUnits = 1.0
 
         fun buildScene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
+            routeSceneBuilds++
             for (index in indices) {
                 val shape = shapeAt(angle, index)
                 shape.body.mapTo(this) { it.place(angle, origin) }
@@ -657,17 +690,39 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 for (seam in seams) addSign(placeSign(seam.edge, text(seam)))
             }
         }
-        val route = RouteLayoutPlanner.plan(
+        routeSceneBuilds = 0
+        routeResplits = 0
+        lastRouteVertices = vertices
+        lastRouteMeasures = emptyList()
+        fun prepareScale(den: Double) {
+            prepareLabels(den)
+            seamSigns = RouteSeamSigns(conventions, den, WHITE)
+            paperUnits = 1000 / den
+            shapeCache.clear()
+            sceneCache.clear()
+        }
+        // 帯が決まったら、継ぎ目でもう一度書く A 辺と、各区間を置いた用紙の右で寸法を置き直す (ADR 0011, 0012)
+        fun arrangeFor(bands: List<RouteSimpleLayout.Band>) {
+            val runOfIndex = IntArray(triangles.size)
+            bands.forEachIndexed { run, band -> band.indices.forEach { runOfIndex[it] = run } }
+            val seamNumbers = if (!conventions.repeatSeamDimension) emptySet() else parentIndex.withIndex()
+                .filter { (child, parent) -> parent != null && runOfIndex[parent] != runOfIndex[child] }
+                .map { it.index + 1 }.toSet()
+            // 区間を置いた用紙の右 (モデルでの向き)。shapeAt と同じ式
+            val rights = HashMap<Int, PointXY>()
+            bands.forEach { band ->
+                val r = -band.angle * kotlin.math.PI / 180.0
+                band.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
+            }
+            arrangeSeams(seamNumbers, rights)
+            shapeCache.clear()
+            sceneCache.clear()
+        }
+        fun packedRoute() = RouteLayoutPlanner.plan(
             vertices, triangles.indices.filter { triangles[it].name.isNotBlank() }.toSet(),
             paper, outerMarginMm, upperTitleBottom, requestedDen,
             conventions = conventions,
-            prepare = { den ->
-                prepareLabels(den)
-                seamSigns = RouteSeamSigns(conventions, den, WHITE)
-                paperUnits = 1000 / den
-                shapeCache.clear()
-                sceneCache.clear()
-            },
+            prepare = ::prepareScale,
             cleanCut = { indices, angle ->
                 if (routeLayoutMode == RouteLayoutMode.FILLET) true else {
                     val next = indices.last + 1
@@ -686,22 +741,55 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             },
             outline = { indices, angle -> scene(indices, angle).flatMap(::routeOutline) },
         )
-        run {
-            val runOfIndex = IntArray(triangles.size)
-            route.placements.forEachIndexed { run, placement -> placement.indices.forEach { runOfIndex[it] = run } }
-            val seamNumbers = if (!conventions.repeatSeamDimension) emptySet() else parentIndex.withIndex()
-                .filter { (child, parent) -> parent != null && runOfIndex[parent] != runOfIndex[child] }
-                .map { it.index + 1 }.toSet()
-            // 区間を置いた用紙の右 (モデルでの向き)。shapeAt と同じ式
-            val rights = HashMap<Int, PointXY>()
-            route.placements.forEach { placement ->
-                val r = -placement.angle * kotlin.math.PI / 180.0
-                placement.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
+        // SIMPLE: 縮尺 → 切れ目と向き → 用紙 → 帯ごとに 1 回だけ配置 → 境目サイン、の一方通行 (RouteSimpleLayout)
+        val prebuilt = HashMap<RouteSimpleLayout.Band, List<DrawPrim>>()
+        fun simpleRoute(): RouteLayoutPlanner.Result {
+            val textMm = (dimensionTextPaperMm ?: conventions.dimensionTextMm)
+                .coerceAtLeast(conventions.minimumDimensionTextMm).toDouble()
+            val margin = conventions.routeInkMarginMm(textMm)
+            val half = RouteLayoutPlanner.bandPaddingMm / 2
+            val area = PaperLayoutPlanner.PaperRect(usable.left + half, usable.right - half,
+                usable.bottom + half, usable.top - half)
+            val den = RouteSimpleLayout.routeScale(vertices, area, conventions, margin, requestedDen)
+            prepareScale(den)
+            fun box(points: List<PointXY>) = RouteSimpleLayout.PaperBox(
+                points.minOf { it.x }, points.maxOf { it.x }, points.minOf { it.y }, points.maxOf { it.y })
+            fun mm(b: RouteSimpleLayout.PaperBox) =
+                RouteSimpleLayout.PaperBox(b.left * paperUnits, b.right * paperUnits, b.bottom * paperUnits, b.top * paperUnits)
+            fun measure(band: RouteSimpleLayout.Band): RouteSimpleLayout.Measured {
+                val base = buildScene(band.indices, band.angle)
+                prebuilt[band] = base
+                val core = box(base.flatMap(::routeOutline))
+                val signOutline = signs(band.indices, band.angle, base, { "" }, planning = true).flatMap(::routeOutline)
+                val ink = if (signOutline.isEmpty()) core else RouteSimpleLayout.grow(core, box(signOutline))
+                lastRouteMeasures = lastRouteMeasures + RouteBandMeasure(band.indices,
+                    mm(RouteSimpleLayout.rotateBounds(band.indices.flatMap { vertices[it] }, band.angle)), mm(core))
+                return RouteSimpleLayout.Measured(band, core, ink)
             }
-            arrangeSeams(seamNumbers, rights)
-            shapeCache.clear()
-            sceneCache.clear()
+            fun RouteSimpleLayout.Measured.fits() = RouteSimpleLayout.fits(mm(ink), area)
+            // 配置とサインのあとではみ出した帯だけを半分に切り直す。全体はやり直さない
+            tailrec fun settle(
+                bands: List<RouteSimpleLayout.Band>,
+                done: Map<RouteSimpleLayout.Band, RouteSimpleLayout.Measured>,
+            ): List<RouteSimpleLayout.Measured> {
+                arrangeFor(bands)
+                val measured = done + bands.filter { it !in done }.associateWith(::measure)
+                val over = bands.filter { !measured.getValue(it).fits() && it.indices.first != it.indices.last }
+                if (over.isEmpty()) return bands.map(measured::getValue)
+                routeResplits += over.size
+                return settle(bands.flatMap { if (it in over) RouteSimpleLayout.split(vertices, it) else listOf(it) },
+                    measured - over.toSet())
+            }
+            return RouteSimpleLayout.routePlan(den, paper, usable, conventions, settle(
+                RouteSimpleLayout.routeCuts(vertices, den, area, margin), emptyMap()))
         }
+        val route = if (conventions.routePacking == RoutePacking.PACKED) {
+            packedRoute().also { result ->
+                arrangeFor(result.placements.map { RouteSimpleLayout.Band(it.indices, it.angle) })
+            }
+        } else simpleRoute()
+        lastRoutePlacements = route.placements.map { it.indices }
+        lastRouteUsable = usable
         val clips = mutableListOf<List<PointXY>>()
         val runs = mutableListOf<RouteRun>()
         val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }
@@ -713,7 +801,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             sheet.copy(bands = sheet.bands.map { band ->
                 val run = nextRun++
                 val placement = route.placements[run]
-                val base = scene(placement.indices, placement.angle)
+                val base = prebuilt[RouteSimpleLayout.Band(placement.indices, placement.angle)]
+                    ?: scene(placement.indices, placement.angle)
                 val (annotations, geometry) = base.partition(::isRouteAnnotation)
                 val seamPrimitives = signs(placement.indices, placement.angle, base, { seam ->
                     val target = if (runOf[seam.child] == run) runOf[seam.parent] else runOf[seam.child]

@@ -2,6 +2,8 @@
 
 ## 現在地
 
+2026-12-13 feat/route-simple で割り付け「簡易」(DrawingConventions.routePacking = SIMPLE、既定) を `RouteSimpleLayout.kt` の純粋な関数として作った。縮尺 (routeScale) → 切れ目と向き (routeCuts、前から足して収まらなくなった所で切る) → 用紙 (1枚に1帯) → 帯ごとに1回だけ配置 → 境目サイン。はみ出した帯だけ半分に切り直す。頂点の外形に足す余白は寸法文字 × 8 (case1〜5 で切り直し 0、枚数最小の係数。配置後の実測はみ出しの最大は文字高 × 14.5)。case1〜5 は 1/5/3/4/11 枚 (PACKED は 1/3/1/3/6 枚)、case5 の書き出しは約 2.6 秒 (PACKED 約 7.6 秒)、192 MB の JVM で通る。欠け 0、隣の帯にまるごと映る三角形は計 4 件 (境目の寸法を両方に書く取り決めの範囲、隣以外の帯には出ない)。PACKED を前提にしたテストは PACKED を明示した。common 605件、desktop 35件、app 280件合格 (既存スキップ1件)、lint・DevDebug APK 成功。次は AICAD で SIMPLE の紙面を目視する。
+
 2026-12-13 fix/viewdxf-background（5acc3ffc 起点）で Android の DXF 書き出しを exportDxfInBackground に集約。保存・共有・メール・閲覧を DxfExportResponsivenessTest.routes() に列挙し、画面の応答と割り付け失敗の通知を各経路で確認。保存失敗時は新規文書の削除を試みる。common 589件、desktop 35件、app 258件合格（1件スキップ）、lint・DevDebug APK ビルド成功。次は実機で外部アプリへの受け渡しと保存先の削除対応を確認する。
 
 2026-12-12 リリース準備 (7.76 / versionCode 1365): feat/autolayout-core に main・feat/autolayout-android (DXF 寸法文字サイズ指定)・feat/android-label-preview (Android の自動配置プレビュー、Codex 作) を取り込み、ローカルの main を早送りした。取り込み後に D 路線を出し直し、取り込み前とバイト単位で同一。Common Desktop 583件、Desktop 35件、Android 245件、lint が合格 (既存スキップ1件)。free・full の署名付き AAB を正規のアップロード鍵 (SHA1 89:AD:18:BB…) で作れることを確認した。画面の自動配置の既定は OFF のまま (7.73 の判断)、DXF の自動割り付けは常に配置を回す。push 済み (main 3becbd19)。android-release ワークフローが 19b61ae0 以降ジョブの if で matrix を使っていて起動できなかったので、絞り込みをステップへ移して直した。free・full を internal トラックへ公開した (run 48978748919 成功、CI も成功)。production への昇格は未実施。既知: 170 の 1.12 が No.29 の測点線に接する、控除 22・28 の引出線が境目サインの線を横切る、NumberCircleEscape / DimensionTextEscape は撤去していない (前者は配置の起点として現役、後者はテストの比較基準)。

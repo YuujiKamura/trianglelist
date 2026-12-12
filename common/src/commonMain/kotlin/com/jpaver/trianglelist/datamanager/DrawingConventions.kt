@@ -33,7 +33,7 @@ data class DrawingConventions(
     // 路線の割り付けの詰め方。SIMPLE は前から足して用紙に収まらなくなった所で切る (既定、2026-12-13)。
     val routePacking: RoutePacking = RoutePacking.SIMPLE,
     // SIMPLE で三角形の頂点の外形に足す、寸法・番号丸・旗の張り出し (寸法文字の紙面の高さ × 係数)。
-    val routeInkMarginFactor: Double = 1.0,
+    val routeInkMarginFactor: Double = 8.0,
 ) {
     fun routeInkMarginMm(dimensionTextPaperMm: Double): Double = dimensionTextPaperMm * routeInkMarginFactor
 
