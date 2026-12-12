@@ -94,7 +94,7 @@ object DimensionLayout {
             // 文字は pointA -> pointB に沿って書かれ、文字の頭は進行の左を向く。
             // forward (測点を持つ図形の内側 = 次の番号 = 終点の側) があれば頭をそちらへ向ける。
             // 無ければ従来どおり y 降順 (横に流れる路線で上下逆さまにならない) に正規化する。
-            // y 降順は路線を回して置くと辺のわずかな傾きで向きが入れ替わる (2026-12-12 大江本線)。
+            // y 降順は路線を回して置くと辺のわずかな傾きで向きが入れ替わる (2026-12-12 実例の本線)。
             val swap = if (forward != null) {
                 val dx = pointB.x - pointA.x
                 val dy = pointB.y - pointA.y
