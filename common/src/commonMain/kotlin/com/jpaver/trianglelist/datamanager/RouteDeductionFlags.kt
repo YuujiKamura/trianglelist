@@ -45,7 +45,7 @@ internal class RouteDeductionFlags(
         }
 
         fun coversFlag(candidate: Flag, other: Flag): Boolean = candidate.box.intersects(other.box) ||
-            candidate.box.intersectsSegment(other.leader.p1, other.leader.p2)
+            boxHitsSegment(candidate.box, other.leader.p1, other.leader.p2)
 
         fun extent(points: List<PointXY>) = doubleArrayOf(points.minOf { it.x }, points.minOf { it.y }, points.maxOf { it.x }, points.maxOf { it.y })
         fun extentOf(candidate: Flag): DoubleArray {
@@ -57,12 +57,19 @@ internal class RouteDeductionFlags(
             )
         }
         fun overlaps(a: DoubleArray, b: DoubleArray) = a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
-        fun hitsObstacle(candidate: Flag, outline: List<PointXY>): Boolean {
+        fun hitsObstacle(candidate: Flag, outline: List<PointXY>, oe: DoubleArray): Boolean {
             if (outline.isEmpty()) return false
             val edges = if (outline.size == 1) listOf(outline[0] to outline[0])
                 else outline.indices.map { outline[it] to outline[(it + 1) % outline.size] }
-            return edges.any { (a, b) ->
-                candidate.box.intersectsSegment(a, b) || crosses(candidate.leader.p1, candidate.leader.p2, a, b)
+            // 文字枠と引出線は、それぞれ外接矩形が重なるときだけ線分を調べる
+            val b = candidate.box
+            val boxNear = b.center.x - b.widthMm / 2 <= oe[2] && oe[0] <= b.center.x + b.widthMm / 2 &&
+                b.center.y - b.heightMm / 2 <= oe[3] && oe[1] <= b.center.y + b.heightMm / 2
+            val l1 = candidate.leader.p1; val l2 = candidate.leader.p2
+            val leaderNear = minOf(l1.x, l2.x) <= oe[2] && oe[0] <= maxOf(l1.x, l2.x) && minOf(l1.y, l2.y) <= oe[3] && oe[1] <= maxOf(l1.y, l2.y)
+            if (!boxNear && !leaderNear) return false
+            return edges.any { (a, e) ->
+                (boxNear && boxHitsSegment(b, a, e)) || (leaderNear && crosses(l1, l2, a, e))
             }
         }
         // 届く範囲 (旗を動かす最大の距離 + 文字幅) にある相手だけ調べる
@@ -73,7 +80,7 @@ internal class RouteDeductionFlags(
         val shapeExtents = nearShapes.map(::extent)
         fun obstacleHits(candidate: Flag): Int {
             val e = extentOf(candidate)
-            return nearObstacles.indices.count { overlaps(e, obstacleExtents[it]) && hitsObstacle(candidate, nearObstacles[it]) }
+            return nearObstacles.indices.count { overlaps(e, obstacleExtents[it]) && hitsObstacle(candidate, nearObstacles[it], obstacleExtents[it]) }
         }
         // 旗の文字と棚は図形 (三角形・台形) の外に出す。引出線は図形を渡ってよい (2026-12-12 ユーザー「旗揚を外に出してくれれば読める」)
         fun outsideShapes(candidate: Flag): Boolean {
@@ -83,7 +90,7 @@ internal class RouteDeductionFlags(
             return nearShapes.indices.none { i ->
                 val poly = nearShapes[i]
                 overlaps(e, shapeExtents[i]) && (
-                    poly.indices.any { box.intersectsSegment(poly[it], poly[(it + 1) % poly.size]) } ||
+                    poly.indices.any { boxHitsSegment(box, poly[it], poly[(it + 1) % poly.size]) } ||
                         insidePolygon(box.center, poly))
             }
         }
@@ -110,17 +117,20 @@ internal class RouteDeductionFlags(
                 }
                 yield(PointXY(original.x, highest + rowStep))
                 yield(PointXY(original.x, lowest - rowStep * 2))
+                // 斜めにずらした位置 (真上・真下がふさがっていても引出線を短く保つ)
+                for (col in -SHIFT_COLS..SHIFT_COLS) for (row in -AVOID_ROWS..AVOID_ROWS) {
+                    if (col != 0 && row != 0) yield(original.plus(col * rowStep, row * rowStep))
+                }
             }
             val candidates = (sequenceOf(original) + positions).map(::flagAt).toList()
-            val clearShelves = candidates.filter { candidate -> placed.none { coversFlag(candidate, it) } }
-            // If the deduction itself lies under another flag, its leader starts in that footprint.
-            val ordered = clearShelves.filter { candidate -> placed.none { coversFlag(it, candidate) } } + clearShelves
-            // 近い順に、図形の外で寸法などにも当たらない位置。帯の外形を広げない位置を先に探す
-            val outside = ordered.filter(::outsideShapes)
-            outside.firstOrNull { insideBounds(it) && obstacleHits(it) == 0 }
-                ?: outside.firstOrNull { obstacleHits(it) == 0 }
-                ?: outside.minByOrNull { obstacleHits(it) }
-                ?: ordered.firstOrNull() ?: asDrawn
+            // 引出線が短い順に調べ、図形の外で他の旗・寸法などに当たらない最初の位置を取る。
+            // 帯の外形を広げる位置は 2 段分の長さを足して比べる
+            fun leaderCost(c: Flag) = c.leader.p1.lengthTo(c.leader.p2) + (if (insideBounds(c)) 0.0 else 2 * rowStep)
+            val byLength = candidates.sortedBy(::leaderCost)
+            fun clear(c: Flag) = placed.none { coversFlag(c, it) || coversFlag(it, c) }
+            byLength.firstOrNull { clear(it) && outsideShapes(it) && obstacleHits(it) == 0 }
+                ?: byLength.filter { clear(it) && outsideShapes(it) }.minByOrNull { obstacleHits(it) }
+                ?: candidates.firstOrNull { placed.none { o -> coversFlag(it, o) } } ?: asDrawn
         }
         placed += selected
         return listOf(selected.leader, selected.shelf, selected.text)
@@ -129,6 +139,25 @@ internal class RouteDeductionFlags(
     companion object {
         /** 控除の旗を、帯の寸法などをよけるために動かす段数の上限 (1 段 = 文字高の 1.5 倍)。 */
         const val AVOID_ROWS = 20
+
+        /** 斜めにずらす列数の上限 (1 列 = 文字高の 1.5 倍)。 */
+        const val SHIFT_COLS = 8
+
+        /** 回していない枠 (旗の文字枠) と線分の交差。Liang-Barsky の切り取りで調べる。 */
+        fun boxHitsSegment(box: LabelBox, a: PointXY, b: PointXY): Boolean {
+            if (box.rotationDeg != 0.0) return box.intersectsSegment(a, b)
+            val minX = box.center.x - box.widthMm / 2; val maxX = box.center.x + box.widthMm / 2
+            val minY = box.center.y - box.heightMm / 2; val maxY = box.center.y + box.heightMm / 2
+            val dx = b.x - a.x; val dy = b.y - a.y
+            var t0 = 0.0; var t1 = 1.0
+            fun clip(p: Double, q: Double): Boolean {
+                if (p == 0.0) return q >= 0
+                val r = q / p
+                if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r } else { if (r < t0) return false; if (r < t1) t1 = r }
+                return true
+            }
+            return clip(-dx, a.x - minX) && clip(dx, maxX - a.x) && clip(-dy, a.y - minY) && clip(dy, maxY - a.y)
+        }
 
         fun insidePolygon(p: PointXY, poly: List<PointXY>): Boolean {
             var inside = false

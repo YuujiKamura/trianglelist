@@ -53,4 +53,38 @@ class RouteDeductionFlagsTest {
             assertTrue(kotlin.math.abs(shelfLine.p1.y) <= 3.0 + h * 4, "旗 $flagAt: 図形から離れすぎ (${shelfLine.p1.y})")
         }
     }
+
+    @Test
+    fun 控除の旗は引出線が短くなる外の位置を選ぶ() {
+        // D 路線 16・27: 真上・真下の近い段が寸法でふさがると、遠い段まで行って引出線が長くなった (2026-12-12)
+        val band = listOf(PointXY(-10.0, -3.0), PointXY(10.0, -3.0), PointXY(10.0, 3.0), PointXY(-10.0, 3.0))
+        val d = Deduction(1, "汚水", 0.97f, type = "Circle", point = PointXY(0.0, 0.0), pointFlag = PointXY(0.0, 1.0))
+        // 図形の上下のすぐ外、旗の真上・真下だけに寸法の文字が並ぶ (左右にずらせば空いている)
+        fun rect(cx: Double, cy: Double, w: Double, hh: Double) =
+            listOf(PointXY(cx - w, cy - hh), PointXY(cx + w, cy - hh), PointXY(cx + w, cy + hh), PointXY(cx - w, cy + hh))
+        val dims = listOf(rect(0.5, 6.0, 1.5, 3.0), rect(0.5, -6.0, 1.5, 3.0))
+        val placed = RouteDeductionFlags(h, 1, ::shelf).place(d, obstacles = dims, shapes = listOf(band))
+        val leader = placed.filterIsInstance<DrawPrim.Line>()[0]
+        val len = leader.p1.lengthTo(leader.p2)
+        assertTrue(len <= 3.0 + h * 4, "引出線が長い ($len, 旗 ${leader.p2})")
+    }
+
+    @Test
+    fun 旗の文字枠と線分の交差は枠の判定と一致する() {
+        val box = LabelBox(PointXY(1.0, 2.0), 3.0, 1.0)
+        val rnd = kotlin.random.Random(7)
+        var hits = 0
+        repeat(2000) {
+            val a = PointXY(rnd.nextDouble(-3.0, 5.0), rnd.nextDouble(0.0, 4.0))
+            val b = PointXY(rnd.nextDouble(-3.0, 5.0), rnd.nextDouble(0.0, 4.0))
+            // 縁すれすれ (0.01 以内) は許容差の違いが出るので比べない
+            val grow = LabelBox(box.center, box.widthMm + 0.02, box.heightMm + 0.02)
+            val shrink = LabelBox(box.center, box.widthMm - 0.02, box.heightMm - 0.02)
+            if (grow.intersectsSegment(a, b) != shrink.intersectsSegment(a, b)) return@repeat
+            val expected = box.intersectsSegment(a, b)
+            if (expected) hits++
+            assertTrue(RouteDeductionFlags.boxHitsSegment(box, a, b) == expected, "$a-$b")
+        }
+        assertTrue(hits > 100, "交差する例が少ない ($hits)")
+    }
 }

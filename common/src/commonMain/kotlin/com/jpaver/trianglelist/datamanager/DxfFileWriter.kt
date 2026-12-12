@@ -498,7 +498,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         lateinit var seamSigns: RouteSeamSigns
         var paperUnits = 1.0
 
-        fun scene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
+        fun buildScene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
             val (shapes, seamSideA) = shapesAt(angle)
             for (index in indices) {
                 addAll(shapes[index].map { it.place(angle, origin) })
@@ -532,6 +532,10 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             }
         }
+        // 割り付けは同じ帯・同じ角度の scene を何度も求める。図形 (shapesByAngle) を作り直すときは一緒に捨てる
+        val sceneCache = HashMap<Triple<Int, Int, Double>, List<DrawPrim>>()
+        fun scene(indices: IntRange, angle: Double): List<DrawPrim> =
+            sceneCache.getOrPut(Triple(indices.first, indices.last, angle)) { buildScene(indices, angle) }
         fun crossedSeams(indices: IntRange) = indices.asSequence().flatMap { incident[it].asSequence() }
             .filter { (it.child in indices) != (it.parent in indices) }
 
@@ -632,6 +636,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 seamSigns = RouteSeamSigns(conventions, den, WHITE)
                 paperUnits = 1000 / den
                 shapesByAngle.clear()
+                sceneCache.clear()
                 buildShapes = { right ->
                     viewRight = right
                     val shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
@@ -683,6 +688,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             }
             arrangeSeams(seamNumbers, rights)
             shapesByAngle.clear()
+            sceneCache.clear()
         }
         val clips = mutableListOf<List<PointXY>>()
         val runs = mutableListOf<RouteRun>()
