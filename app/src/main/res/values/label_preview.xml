@@ -1,0 +1,31 @@
+<resources>
+    <style name="LabelAction" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:padding">4dp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+    <string name="preview_action">寸法の自動配置を試す</string>
+    <string name="preview_intro">寸法の自動配置が使えます</string>
+    <string name="preview_description">寸法値と番号丸の重なりを調整します。適用前に今の図面で見比べられます。</string>
+    <string name="preview_later">あとで</string>
+    <string name="preview_try">試してみる</string>
+    <string name="preview_title">自動配置プレビュー</string>
+    <string name="preview_before">調整前</string>
+    <string name="preview_after">調整後</string>
+    <string name="preview_cancel">元に戻す</string>
+    <string name="preview_apply">適用する</string>
+    <string name="preview_keep">手動で調整した位置を保つ</string>
+    <string name="preview_busy">配置を計算中…</string>
+    <string name="preview_changed">緑で表示した寸法・番号丸が移動します（%1$d件）</string>
+    <string name="preview_same">移動する寸法・番号丸はありません</string>
+    <string name="preview_failed">配置を計算できませんでした。元の図面を表示しています。</string>
+    <string name="preview_empty">三角形を追加してからお試しください。</string>
+    <string name="preview_applied">自動配置を適用しました。元に戻すボタンで取り消せます。</string>
+</resources>

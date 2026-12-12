@@ -202,7 +202,13 @@ class MainActivity : AppCompatActivity(),
         get() = session.dedlist
         set(value) { session.dedlist = value }
 
+    private lateinit var labelPreview: LabelPreview
+    private var previewUndo: Pair<TriangleList, TriangleList>? = null
     private var trilistUndo: TriangleList = TriangleList()
+        set(value) {
+            previewUndo = null
+            field = value
+        }
 
 
     var deductionMode: Boolean = false
@@ -400,6 +406,14 @@ class MainActivity : AppCompatActivity(),
 
         myDeductionList = DeductionList()
 
+        labelPreview = LabelPreview(this, myview, prefSetting, { trianglelist }) { result, screen ->
+            trilistUndo = trianglelist.clone()
+            previewUndo = trilistUndo to screen
+            trianglelist.copyLabelsFrom(result)
+            fab_undo.backgroundTintList = getColorStateList(R.color.colorLime)
+            requestAutosave()
+            showToast(getString(R.string.preview_applied))
+        }
         fabController()
 
     }
@@ -427,6 +441,7 @@ class MainActivity : AppCompatActivity(),
         initSpinner(tArray)
 
         checkInitialAffordance()
+        labelPreview.offer()
     }
 
     /**
@@ -580,6 +595,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onPause(){
+        if (labelPreview.active) labelPreview.dismiss()
         super.onPause()
     }
 
@@ -754,6 +770,10 @@ class MainActivity : AppCompatActivity(),
             }
             R.id.action_text_size_mm -> {
                 showDrawingTextSizeDialog()
+                return true
+            }
+            R.id.action_label_preview -> {
+                labelPreview.start()
                 return true
             }
             R.id.action_auto_arrange -> {
@@ -1486,10 +1506,18 @@ class MainActivity : AppCompatActivity(),
         setCommonFabListener(fab_undo){
             if( trilistUndo.size() > 0 ){
                 CrashDiagnostics.log("undo: restore previous state (size=${trilistUndo.size()})")
-                trianglelist = trilistUndo.clone()
-                //my_view.undo()
-                myview.setTriangleList(trilistUndo, viewscale)
-                myview.resetViewToLastTapTriangle()
+                val preview = previewUndo
+                if (preview != null && preview.first === trilistUndo) {
+                    trianglelist.copyLabelsFrom(trilistUndo)
+                    myview.trianglelist = preview.second
+                    myview.transOnce = false
+                    myview.invalidate()
+                } else {
+                    trianglelist = trilistUndo.clone()
+                    myview.setTriangleList(trilistUndo, viewscale)
+                    myview.resetViewToLastTapTriangle()
+                }
+                previewUndo = null
 
                 trilistUndo.trilist.clear()
 
@@ -1822,6 +1850,7 @@ class MainActivity : AppCompatActivity(),
                     myview.stopEdgePulse()
                     showToast(getString(R.string.guide_first_success))
                     prefSetting.edit { putBoolean("has_added_first_triangle", true) }
+                    labelPreview.offer()
                 } else {
                     showToast("Add Triangle")
                 }
@@ -3103,6 +3132,7 @@ class MainActivity : AppCompatActivity(),
         deductionMode = true
         editorResetBy(trianglelist)
         flipDeductionMode()
+        if (isViewAttached) labelPreview.offer()
     }
 
     private fun setAllTextSize(textsize:Float){
@@ -3231,6 +3261,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onNewIntent(intent: Intent) {
+        labelPreview.dismiss()
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
     }
