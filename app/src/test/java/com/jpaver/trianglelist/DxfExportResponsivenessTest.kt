@@ -190,6 +190,95 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         }
     }
 
+    /**
+     * 書き出し中に画面が作り直されても (ダークモード切替・言語変更・分割画面など) 落ちない。
+     * 作り直しで書き出しはキャンセルされるが、書き終えた文書は残す。
+     */
+    @Test
+    fun 書き出し中に画面を作り直しても落ちない() {
+        val csv = File(context.cacheDir, "route.csv")
+        csv.writeBytes(File("src/test/resources/route-case2.csv").readBytes())
+        grantPermissions()
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val mainThread = Thread.currentThread()
+        val oldThread = mainThread.uncaughtExceptionHandler
+        val oldDefault = Thread.getDefaultUncaughtExceptionHandler()
+        val record = Thread.UncaughtExceptionHandler { _, e -> uncaught += e }
+        mainThread.uncaughtExceptionHandler = record
+        Thread.setDefaultUncaughtExceptionHandler(record)
+        val app = context as android.app.Application
+        val closeLeakedWindows = ClosesLeakedWindowsOnDestroy()
+        app.registerActivityLifecycleCallbacks(closeLeakedWindows)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var written: File
+                lateinit var progressDialog: android.app.Dialog
+                scenario.onActivity { activity ->
+                    openCsv(activity, csv)
+                    val out = File(context.cacheDir, "saved.${format.lowercase()}")
+                    startExport(activity, out)
+                    progressDialog = ShadowDialog.getShownDialogs().last {
+                        it.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() == progressText(activity)
+                    }
+                    val first = format.substringBefore("+").lowercase()
+                    written = when {
+                        mime == null -> out
+                        mime == "application/dxf" -> File(activity.filesDir, activity.PRIVATE_FILENAME_DXF)
+                        else -> File(activity.filesDir, activity.shareFiles.first { it.endsWith(".$first") })
+                    }
+                }
+                assertTrue("$route の書き出しが作り直しの前に終わった", progressDialog.isShowing)
+                scenario.recreate()
+                val end = if (written.extension == "sfc") "END-ISO-10303-21;" else "EOF"
+                fun finished() = written.isFile && written.readText(charset("windows-31j")).trimEnd().endsWith(end)
+                try {
+                    waitFor(180_000) { finished() || uncaught.isNotEmpty() }
+                    // 裏の書き出しが戻ってきた後の finally まで流す。
+                    repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS); Thread.sleep(20) }
+                } catch (e: Throwable) {
+                    uncaught += e
+                }
+                assertTrue("$route で作り直し後に落ちた: ${uncaught.map { it.toString() }}", uncaught.isEmpty())
+                assertTrue("$route の書き終えた文書が残っていない", finished())
+                assertTrue("$route の進捗表示が残っている", !progressDialog.isShowing)
+            }
+        } finally {
+            app.unregisterActivityLifecycleCallbacks(closeLeakedWindows)
+            mainThread.uncaughtExceptionHandler = oldThread
+            Thread.setDefaultUncaughtExceptionHandler(oldDefault)
+        }
+    }
+
+    /**
+     * 端末では Activity の破棄時に WindowManagerGlobal.closeAll が、閉じ忘れたダイアログの窓を
+     * WindowManager から外す (WindowLeaked)。Dialog 側は表示中のまま残るので、後の dismiss は
+     * IllegalArgumentException を投げる。Robolectric はこれをしないので、破棄の通知で同じことをする。
+     */
+    private class ClosesLeakedWindowsOnDestroy : android.app.Application.ActivityLifecycleCallbacks {
+        override fun onActivityDestroyed(activity: Activity) {
+            ShadowDialog.getShownDialogs().filter { it.isShowing && ownerOf(it) === activity }.forEach {
+                val decor = checkNotNull(it.window).decorView
+                if (decor.isAttachedToWindow) it.window!!.windowManager.removeViewImmediate(decor)
+            }
+        }
+
+        private fun ownerOf(dialog: android.app.Dialog): Activity? {
+            var c: android.content.Context? = dialog.context
+            while (c is android.content.ContextWrapper) {
+                if (c is Activity) return c
+                c = c.baseContext
+            }
+            return null
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) {}
+    }
+
     private fun progressText(activity: MainActivity) =
         activity.getString(R.string.drawing_exporting, format.substringBefore("+"))
 
