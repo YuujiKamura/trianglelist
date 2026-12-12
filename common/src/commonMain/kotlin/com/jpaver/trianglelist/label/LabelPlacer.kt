@@ -308,9 +308,24 @@ object LabelPlacer {
             val restMin = DoubleArray(cluster.size + 1)
             for (k in cluster.indices.reversed()) restMin[k] = restMin[k + 1] + outside[k][order[k][0]]
             val adjacent = cluster.indices.map { k -> (0 until k).filter { m -> cluster[m] in neighbors[cluster[k]].asIterable() } }
+            // The same candidate pair occurs under many prefixes. Keep only a bounded
+            // set of scores for this cluster, including zero-cost non-intersections.
+            val slots = 4096
+            val keys = LongArray(slots) { -1L }
+            val scores = DoubleArray(slots)
+            val offsets = IntArray(cluster.size + 1)
+            for (k in cluster.indices) offsets[k + 1] = offsets[k] + order[k].size
             fun inner(k: Int, ck: Int, assign: IntArray): Double {
                 var sum = 0.0
-                for (m in adjacent[k]) sum += pairCost(cluster[k], ck, cluster[m], assign[m])
+                for (m in adjacent[k]) {
+                    val key = (offsets[k] + ck).toLong() * offsets.last() + offsets[m] + assign[m]
+                    val slot = ((key * -7046029254386353131L) ushr 52).toInt()
+                    if (keys[slot] != key) {
+                        scores[slot] = pairCost(cluster[k], ck, cluster[m], assign[m])
+                        keys[slot] = key
+                    }
+                    sum += scores[slot]
+                }
                 return sum
             }
             val current = IntArray(cluster.size) { keep[it] }

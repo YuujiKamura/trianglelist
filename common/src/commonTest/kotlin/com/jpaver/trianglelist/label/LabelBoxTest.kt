@@ -7,6 +7,17 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LabelBoxTest {
+    @Test
+    fun cachedGeometryFollowsCenterAndIgnoresMutatedPublicCorners() {
+        val center = PointXY(0.0, 0.0)
+        val box = LabelBox(center, 8.0, 2.0, 45.0)
+        val target = LabelBox(PointXY(0.0, 0.0), 0.2, 0.2)
+        assertTrue(box.intersects(target))
+        box.corners().first().add(PointXY(10.0, 10.0))
+        center.add(PointXY(0.0, 3.0))
+        assertFalse(box.intersects(target))
+    }
+
     private val delta = 0.001
 
     private fun assertHasCorner(corners: List<PointXY>, x: Float, y: Float) {
