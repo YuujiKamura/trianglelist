@@ -2451,7 +2451,14 @@ class MainActivity : AppCompatActivity(),
 
                 if (fileType == "DXF") {
                     exportDxfInBackground(pendingDxfTextSizeMm, { writer ->
-                        contentResolver.openOutputStream(uri)?.use { writeDxf(writer, it) }
+                        writeNewDxfDocument(
+                            open = { contentResolver.openOutputStream(uri) },
+                            delete = {
+                                if (!android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) {
+                                    Log.w("DxfExport", "Provider declined to delete incomplete DXF")
+                                }
+                            },
+                        ) { writeDxf(writer, it) }
                     }) { showToast(getString(R.string.dxf_saved)) }
                     return@let
                 }
@@ -2645,10 +2652,9 @@ class MainActivity : AppCompatActivity(),
 
     private fun viewDxf() {
         chooseDxfTextSize { mm ->
-            LocalFileViewer(this).view(
-                { filename -> saveDxfToPrivate(filename, mm) },
-                PRIVATE_FILENAME_DXF, ::getAppLocalFile, "application/dxf",
-            )
+            withDxfReady(listOf(PRIVATE_FILENAME_DXF), mm) {
+                LocalFileViewer(this).viewPrepared(PRIVATE_FILENAME_DXF, ::getAppLocalFile, "application/dxf")
+            }
         }
     }
 
@@ -2937,7 +2943,7 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    /** 共有・メール添付で DXF を含む時は、先に裏で書き出してから続ける。 */
+    /** 閲覧・共有・メール添付で DXF を含む時は、先に裏で書き出してから続ける。 */
     private fun withDxfReady(fileNames: List<String>, textSizeMm: Float?, then: () -> Unit) {
         val dxf = fileNames.firstOrNull { it.endsWith(".dxf") } ?: return then()
         exportDxfInBackground(textSizeMm, { writer ->
@@ -3428,3 +3434,20 @@ class MainActivity : AppCompatActivity(),
     // ---------------------------------------------
 
 } // end of class
+
+internal fun writeNewDxfDocument(open: () -> OutputStream?, delete: () -> Unit, write: (OutputStream) -> Unit) {
+    var complete = false
+    try {
+        val stream = open() ?: throw IOException("openOutputStream returned null")
+        stream.use(write)
+        complete = true
+    } finally {
+        if (!complete) {
+            try {
+                delete()
+            } catch (e: Exception) {
+                Log.w("DxfExport", "Could not delete incomplete DXF", e)
+            }
+        }
+    }
+}

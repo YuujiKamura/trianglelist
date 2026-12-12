@@ -10,6 +10,10 @@ class LocalFileViewer(val context: Context) {
 
     fun view(saveToPrivate: (String) -> Unit, filename: String, getAppLocalFile: (Context, String) -> Uri, type: String ) {
         saveToPrivate(filename)
+        viewPrepared(filename, getAppLocalFile, type)
+    }
+
+    fun viewPrepared(filename: String, getAppLocalFile: (Context, String) -> Uri, type: String) {
         val contentUri = getAppLocalFile( context, filename)
         if (contentUri == Uri.EMPTY) return
 
