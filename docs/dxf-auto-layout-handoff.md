@@ -102,3 +102,15 @@ Common Desktop 538件、Desktop 34件、Android 242件が合格。失敗0件、A
 4. 実施した検証、未確認事項、次の作業を「現在地」に反映する。実データの詳細と証跡はローカル記録に追記する。
 
 実装参照は `PaperLayoutPlanner.kt` と `DxfFileWriter.kt`。両方とも `common/src/commonMain/kotlin/com/jpaver/trianglelist/datamanager/` にある。
+
+## Android 端末で操作感を確認する
+
+専用テスト端末のロックを解除し、検査対象のアプリで自動配置すると位置が変わる試験図面を開く。初回権限の選択は済ませておく。Python 3、Pillow、adb を使用。端末は adb devices で特定する。実データの画面を共有しない。出力先にはリポジトリ外のローカル作業領域を指定する。
+
+    python scripts/device_journey.py --serial SERIAL --out LOCAL_DIR
+
+パッケージが com.paver.myapplication の場合は --package com.paver.myapplication を付ける。使い捨て図面に限り --exercise-undo で適用と取り消しも検査する。以前の取り消し履歴は失われる。異常停止時は変更が残る場合がある。
+
+AI は report.json と overview.png を開き、必要に応じて各 PNG の文字欠け、重なり、選択状態、戻り先を確認する。passed は操作と描画領域の画像差分の判定。observed_ms は adb と UI 階層の取得時間を含む。max_frame_ms は操作区間に gfxinfo で新たに観測したフレームの最長値。100 ms 超を slow_steps に挙げ、端末とバージョンをそろえて再現性を確認する。未計測は missing_frame_data。起動、保存、DXF 内容や実際の指の感覚は別に評価する。
+
+7.76 devDebug でエミュレーターの調整前後、キャンセル、適用、Undo、文字サイズ画面からの復帰を確認。物理端末は未接続。
