@@ -80,8 +80,13 @@ class RouteReadingDirectionTest {
                 val steep = abs(sin(atan2(ln.right.y - ln.left.y, ln.right.x - ln.left.x))) > sin(PI / 4) + 1e-9
                 // 子の A 辺でもある B/C 辺 (親側で書く共有辺) も A 辺と同じく、頭を子の側へ向ける
                 val child = when (spec.side) { 1 -> tri.node.b; 2 -> tri.node.c; else -> null }?.takeIf { it.node.a === tri }
+                // 子のいない三角形 (路線の終点) の B/C 辺は、終点の先 = 自分の外側へ頭を向ける
+                val tip = tri.node.b == null && tri.node.c == null
+                val own = tri.vertices().let { vs -> PointXY(vs.sumOf { it.x } / 3, vs.sumOf { it.y } / 3) }
+                val outside = PointXY(2 * (ln.left.x + ln.right.x) / 2 - own.x, 2 * (ln.left.y + ln.right.y) / 2 - own.y)
                 val inside = if (spec.side == 0) tri.pointBC
                     else child?.vertices()?.let { vs -> PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size) }
+                        ?: if (tip) outside else null
                 if (inside != null && steep) {
                     if (!headToward(spec.angle, spec.place.pointA, inside)) failures += "deg=$deg #$n side=${spec.side} 縦の A 辺の頭が子 (終点) の側を向かない"
                     continue

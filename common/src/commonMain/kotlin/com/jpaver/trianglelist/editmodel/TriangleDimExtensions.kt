@@ -22,15 +22,24 @@ internal fun Triangle.arrangeDims(isVertical: Boolean = false, isHorizontal: Boo
 }
 
 /**
- * A 辺の文字の頭を向ける点 (ADR 0011)。side 0 (自分の A 辺) は自分の内側 (pointBC)。
- * side 1/2 は、そこに子がつながっていれば子の A 辺でもあるので、子の内側 (重心)。それ以外は null。
+ * 測点名と同じく、文字の頭を図形の進む向き (終点の側) へ向ける辺の、頭を向ける点 (ADR 0011)。
+ *  - side 0 (自分の A 辺): 自分の内側 (pointBC)。
+ *  - side 1/2 に子がつながっていれば、子の A 辺でもあるので子の内側 (重心)。
+ *  - 子のいない三角形 (路線の終点) の side 1/2: 終点の先 = 辺の外側 (自分の重心を辺の中点で折り返した点)。
+ *  - それ以外は null (ビューの規則だけで決める)。
+ * 縦に近い辺にだけ効く (DimensionLayout.reversed)。
  */
-fun Triangle.sharedSideInside(side: Int): com.example.trilib.PointXY? = when (side) {
-    0 -> pointBC
-    1, 2 -> (if (side == 1) node.b else node.c)?.takeIf { it.node.a === this }
-        ?.vertices()?.takeIf { it.isNotEmpty() }
-        ?.let { vs -> com.example.trilib.PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size) }
-    else -> null
+fun Triangle.sharedSideInside(side: Int): com.example.trilib.PointXY? {
+    fun center(vs: List<com.example.trilib.PointXY>) =
+        com.example.trilib.PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size)
+    if (side == 0) return pointBC
+    if (side != 1 && side != 2) return null
+    val child = (if (side == 1) node.b else node.c)?.takeIf { it.node.a === this }
+    if (child != null) return child.vertices().takeIf { it.isNotEmpty() }?.let(::center)
+    if (node.b != null || node.c != null) return null
+    val (p, q) = if (side == 1) pointBC to pointAB else point[0] to pointBC
+    val own = center(listOf(point[0], pointAB, pointBC))
+    return com.example.trilib.PointXY(p.x + q.x - own.x, p.y + q.y - own.y)
 }
 
 fun Triangle.setDimPath(ts: Float = dimHeight) {
