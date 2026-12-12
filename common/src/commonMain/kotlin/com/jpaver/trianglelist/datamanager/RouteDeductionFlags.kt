@@ -59,8 +59,6 @@ internal class RouteDeductionFlags(
         fun overlaps(a: DoubleArray, b: DoubleArray) = a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
         fun hitsObstacle(candidate: Flag, outline: List<PointXY>, oe: DoubleArray): Boolean {
             if (outline.isEmpty()) return false
-            val edges = if (outline.size == 1) listOf(outline[0] to outline[0])
-                else outline.indices.map { outline[it] to outline[(it + 1) % outline.size] }
             // 文字枠と引出線は、それぞれ外接矩形が重なるときだけ線分を調べる
             val b = candidate.box
             val boxNear = b.center.x - b.widthMm / 2 <= oe[2] && oe[0] <= b.center.x + b.widthMm / 2 &&
@@ -68,7 +66,9 @@ internal class RouteDeductionFlags(
             val l1 = candidate.leader.p1; val l2 = candidate.leader.p2
             val leaderNear = minOf(l1.x, l2.x) <= oe[2] && oe[0] <= maxOf(l1.x, l2.x) && minOf(l1.y, l2.y) <= oe[3] && oe[1] <= maxOf(l1.y, l2.y)
             if (!boxNear && !leaderNear) return false
-            return edges.any { (a, e) ->
+            return outline.indices.any { i ->
+                val a = outline[i]
+                val e = outline[if (i == outline.lastIndex) 0 else i + 1]
                 (boxNear && boxHitsSegment(b, a, e)) || (leaderNear && crosses(l1, l2, a, e))
             }
         }
@@ -78,9 +78,14 @@ internal class RouteDeductionFlags(
         val obstacleExtents = nearObstacles.map(::extent)
         val nearShapes = shapes.filter { o -> o.any { kotlin.math.abs(it.x - original.x) <= reach && kotlin.math.abs(it.y - original.y) <= reach } }
         val shapeExtents = nearShapes.map(::extent)
-        fun obstacleHits(candidate: Flag): Int {
+        fun obstacleHits(candidate: Flag, stopAt: Int): Int {
             val e = extentOf(candidate)
-            return nearObstacles.indices.count { overlaps(e, obstacleExtents[it]) && hitsObstacle(candidate, nearObstacles[it], obstacleExtents[it]) }
+            var count = 0
+            for (i in nearObstacles.indices) {
+                if (!overlaps(e, obstacleExtents[i])) continue
+                if (hitsObstacle(candidate, nearObstacles[i], obstacleExtents[i]) && ++count >= stopAt) break
+            }
+            return count
         }
         // 旗の文字と棚は図形 (三角形・台形) の外に出す。引出線は図形を渡ってよい (2026-12-12 ユーザー「旗揚を外に出してくれれば読める」)
         fun outsideShapes(candidate: Flag): Boolean {
@@ -103,7 +108,7 @@ internal class RouteDeductionFlags(
         fun clearOfFlags(candidate: Flag) = placed.none { coversFlag(candidate, it) || coversFlag(it, candidate) }
 
         val asDrawn = flagAt(original)
-        val selected = if (clearOfFlags(asDrawn) && obstacleHits(asDrawn) == 0 && outsideShapes(asDrawn)) asDrawn else {
+        val selected = if (clearOfFlags(asDrawn) && obstacleHits(asDrawn, 1) == 0 && outsideShapes(asDrawn)) asDrawn else {
             val rowStep = 1.5 * height
             val highest = (placed.map { maxOf(it.box.center.y + it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) } + original.y).maxOf { it }
             val lowest = (placed.map { minOf(it.box.center.y - it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) } + original.y).minOf { it }
@@ -122,15 +127,31 @@ internal class RouteDeductionFlags(
                     if (col != 0 && row != 0) yield(original.plus(col * rowStep, row * rowStep))
                 }
             }
-            val candidates = (sequenceOf(original) + positions).map(::flagAt).toList()
-            // 引出線が短い順に調べ、図形の外で他の旗・寸法などに当たらない最初の位置を取る。
-            // 帯の外形を広げる位置は 2 段分の長さを足して比べる
-            fun leaderCost(c: Flag) = c.leader.p1.lengthTo(c.leader.p2) + (if (insideBounds(c)) 0.0 else 2 * rowStep)
-            val byLength = candidates.sortedBy(::leaderCost)
-            fun clear(c: Flag) = placed.none { coversFlag(c, it) || coversFlag(it, c) }
-            byLength.firstOrNull { clear(it) && outsideShapes(it) && obstacleHits(it) == 0 }
-                ?: byLength.filter { clear(it) && outsideShapes(it) }.minByOrNull { obstacleHits(it) }
-                ?: candidates.firstOrNull { placed.none { o -> coversFlag(it, o) } } ?: asDrawn
+            // 旧来の安定ソートと同じ優先順 (当たり数、長さ、生成順) を一巡で選ぶ。
+            // 当たりゼロが見つかれば、棚を作る前の直線距離だけで長い候補を除外できる。
+            var best: Flag? = null
+            var fallback: Flag? = null
+            var bestHits = Int.MAX_VALUE
+            var bestCost = Double.POSITIVE_INFINITY
+            for (point in sequenceOf(original) + positions) {
+                val distance = deduction.point.lengthTo(point)
+                if (bestHits == 0 && distance >= bestCost) continue
+                val candidate = if (point === original) asDrawn else flagAt(point)
+                if (placed.any { coversFlag(candidate, it) }) continue
+                if (fallback == null) fallback = candidate
+                if (placed.any { coversFlag(it, candidate) } || !outsideShapes(candidate)) continue
+                val cost = distance + if (insideBounds(candidate)) 0.0 else 2 * rowStep
+                val cheaper = cost < bestCost
+                if (bestHits == 0 && !cheaper) continue
+                val limit = if (cheaper && bestHits < Int.MAX_VALUE) bestHits + 1 else bestHits
+                val hits = obstacleHits(candidate, limit)
+                if (hits < bestHits || (hits == bestHits && cheaper)) {
+                    best = candidate
+                    bestHits = hits
+                    bestCost = cost
+                }
+            }
+            best ?: fallback ?: asDrawn
         }
         placed += selected
         return listOf(selected.leader, selected.shelf, selected.text)

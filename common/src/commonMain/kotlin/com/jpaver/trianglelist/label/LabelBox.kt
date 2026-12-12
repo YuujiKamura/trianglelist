@@ -69,10 +69,18 @@ class LabelBox(
      * 0 = 境界接触 (contact)、> 0 = めり込み (intrusion) の素材。
      */
     fun penetrationDepth(other: LabelBox): Double? {
-        val cornersA = corners()
-        val cornersB = other.corners()
-        val axes = axesOf(cornersA) + axesOf(cornersB)
-        return depthOverAxes(cornersA, cornersB, axes)
+        val reach = boundingRadiusMm + other.boundingRadiusMm + 2 * EPS
+        if (kotlin.math.abs(center.x - other.center.x) > reach ||
+            kotlin.math.abs(center.y - other.center.y) > reach) return null
+        val a = geometry()
+        val b = other.geometry()
+        var depth = Double.POSITIVE_INFINITY
+        for (i in 0..3) {
+            val corners = if (i < 2) a else b
+            depth = min(depth, axisDepth(a, b, corners[i % 2], corners[i % 2 + 1]))
+            if (depth < -EPS) return null
+        }
+        return max(0.0, depth)
     }
 
     /**
@@ -89,12 +97,18 @@ class LabelBox(
      * 退化線分 (長さ 0 = 点) は線分法線が消えるので box 2 軸だけで判定する。
      */
     fun penetrationDepthSegment(start: PointXY, end: PointXY): Double? {
-        val cornersBox = corners()
-        val segment = listOf(start, end)
-        val segmentDir = end - start
-        val segmentNormal = PointXY(-segmentDir.y, segmentDir.x)
-        val axes = axesOf(cornersBox) + listOf(segmentNormal)
-        return depthOverAxes(cornersBox, segment, axes)
+        val reach = boundingRadiusMm + 2 * EPS
+        if (center.x < min(start.x, end.x) - reach || center.x > max(start.x, end.x) + reach ||
+            center.y < min(start.y, end.y) - reach || center.y > max(start.y, end.y) + reach) return null
+        val a = geometry()
+        var depth = Double.POSITIVE_INFINITY
+        for (i in 0..2) {
+            val p = if (i == 2) start else a[i]
+            val q = if (i == 2) end else a[i + 1]
+            depth = min(depth, axisDepth(a, null, p, q, start, end))
+            if (depth < -EPS) return null
+        }
+        return max(0.0, depth)
     }
 
     /**
@@ -114,48 +128,48 @@ class LabelBox(
         return max(0.0, radiusMm - distance)
     }
 
-    private fun axesOf(corners: List<PointXY>): List<PointXY> {
-        val edge0 = corners[1] - corners[0]
-        val edge1 = corners[2] - corners[1]
-        // エッジ (ex, ey) の法線は (-ey, ex)。深さを mm で比較するため使用時に正規化する。
-        return listOf(
-            PointXY(-edge0.y, edge0.x),
-            PointXY(-edge1.y, edge1.x),
-        )
+    // PointXY is mutable. Reuse private corners only while the center stays put.
+    private class Geometry(val x: Double, val y: Double, val points: List<PointXY>)
+    private var cached: Geometry? = null
+
+    private fun geometry(): List<PointXY> {
+        val old = cached
+        if (old != null && old.x == center.x && old.y == center.y) return old.points
+        val points = corners()
+        cached = Geometry(center.x, center.y, points)
+        return points
     }
 
-    /**
-     * 全軸について「分離に必要な移動量」min(maxA-minB, maxB-minA) を取り、
-     * 1 軸でも負 (= 分離) なら null、全軸で重なれば最小値を深さとして返す。
-     * 内包・退化 (線分の点投影) も「重なり長さ」でなく移動量で測るので正しく拾える。
-     */
-    private fun depthOverAxes(a: List<PointXY>, b: List<PointXY>, axes: List<PointXY>): Double? {
-        var minDepthMm = Double.POSITIVE_INFINITY
-        for (axis in axes) {
-            val length = sqrt(axis.x * axis.x + axis.y * axis.y)
-            // 退化軸 (長さ 0 の線分の法線) は分離軸にならないので飛ばす
-            if (length == 0.0) continue
-            val unitX = axis.x / length
-            val unitY = axis.y / length
-            val (minA, maxA) = projectOnto(a, unitX, unitY)
-            val (minB, maxB) = projectOnto(b, unitX, unitY)
-            // 接触を交差に含めるため境界に EPS の許容 (浮動小数 + 回転誤差の吸収も兼ねる)
-            val separation = min(maxA - minB, maxB - minA)
-            if (separation < -EPS) return null
-            minDepthMm = min(minDepthMm, separation)
+    // Preserve projection order and SAT tolerance without allocating axes or projection pairs.
+    private fun axisDepth(
+        a: List<PointXY>, b: List<PointXY>?, p: PointXY, q: PointXY,
+        start: PointXY = p, end: PointXY = q,
+    ): Double {
+        val x = -(q.y - p.y)
+        val y = q.x - p.x
+        val length = sqrt(x * x + y * y)
+        if (length == 0.0) return Double.POSITIVE_INFINITY
+        val ux = x / length
+        val uy = y / length
+        var minA = Double.POSITIVE_INFINITY
+        var maxA = Double.NEGATIVE_INFINITY
+        var minB = Double.POSITIVE_INFINITY
+        var maxB = Double.NEGATIVE_INFINITY
+        for (i in 0..3) {
+            val point = a[i]
+            val proj = point.x * ux + point.y * uy
+            minA = min(minA, proj)
+            maxA = max(maxA, proj)
+            val other = if (b != null) b[i] else when (i) {
+                0 -> start
+                1 -> end
+                else -> continue
+            }
+            val value = other.x * ux + other.y * uy
+            minB = min(minB, value)
+            maxB = max(maxB, value)
         }
-        return max(0.0, minDepthMm)
-    }
-
-    private fun projectOnto(points: List<PointXY>, unitX: Double, unitY: Double): Pair<Double, Double> {
-        var minProj = Double.POSITIVE_INFINITY
-        var maxProj = Double.NEGATIVE_INFINITY
-        for (p in points) {
-            val proj = p.x * unitX + p.y * unitY
-            minProj = min(minProj, proj)
-            maxProj = max(maxProj, proj)
-        }
-        return minProj to maxProj
+        return min(maxA - minB, maxB - minA)
     }
 
     companion object {

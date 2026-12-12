@@ -459,11 +459,37 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val deductionOwners = deductions.dedlist_.map { owner(it.point) }
         // 文字の向きはビューの右を基準に配置を作るときに決まる (ADR 0011)。区間は角度 angle だけ回して
         // 置くので、そのビューの右はモデルでは +x を -angle 回した向き。角度ごとに作り直して覚えておく。
-        var buildShapes: (PointXY?) -> Pair<List<List<DrawPrim>>, List<List<DrawPrim>>> = { Pair(emptyList(), emptyList()) }
-        val shapesByAngle = HashMap<Double, Pair<List<List<DrawPrim>>, List<List<DrawPrim>>>>()
-        fun shapesAt(angle: Double) = shapesByAngle.getOrPut(angle) {
+        // 単独の三角形の向きも候補になるので、角度ごとに全路線を作るとメモリが二乗で増える。
+        val rectanglesByOwner = rectangleOwners.indices.groupBy { rectangleOwners[it] }
+        val childrenByOwner = childOwners.indices.groupBy { childOwners[it] }
+        data class RouteShape(val body: List<DrawPrim>, val sideA: List<DrawPrim>)
+        val shapeCache = LinkedHashMap<Pair<Double, Int>, RouteShape>()
+        fun shapeAt(angle: Double, index: Int) = shapeCache.getOrPut(angle to index) {
             val r = -angle * kotlin.math.PI / 180.0
-            buildShapes(PointXY(kotlin.math.cos(r), kotlin.math.sin(r)))
+            if (shapeCache.size >= 1024) shapeCache.remove(shapeCache.keys.first())
+            val previous = viewRight
+            viewRight = PointXY(kotlin.math.cos(r), kotlin.math.sin(r))
+            try {
+                val triangle = triangles[index]
+                val body = buildList {
+                    addAll(buildTriangleHatchPrims(triangle))
+                    addAll(buildTrianglePrims(triangle))
+                    for (i in rectanglesByOwner[index].orEmpty()) {
+                        val rectangle = traps_[i]
+                        val parts = buildRectangleHatchPrims(rectangle) +
+                            buildRectanglePrims(rectangle, triangles.size + i + 1)
+                        parts.mapTo(this) { it.place(0.0, triangleShift) }
+                    }
+                    for (i in childrenByOwner[index].orEmpty()) {
+                        val child = children[i]
+                        val parts = buildTriangleHatchPrims(child) + buildTrianglePrims(child)
+                        parts.mapTo(this) { it.place(0.0, triangleShift) }
+                    }
+                }
+                RouteShape(body, buildSuppressedSideAPrims(triangle))
+            } finally {
+                viewRight = previous
+            }
         }
         val indexByNumber = triangles.withIndex().associate { (index, triangle) -> triangle.mynumber to index }
         val parentIndex = triangles.map { indexByNumber[it.parentnumber] }
@@ -499,12 +525,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         var paperUnits = 1.0
 
         fun buildScene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
-            val (shapes, seamSideA) = shapesAt(angle)
             for (index in indices) {
-                addAll(shapes[index].map { it.place(angle, origin) })
+                val shape = shapeAt(angle, index)
+                shape.body.mapTo(this) { it.place(angle, origin) }
                 // The parent sits in another band: write the shared side here too.
                 if (conventions.repeatSeamDimension && parentIndex[index]?.let { it !in indices } == true) {
-                    addAll(seamSideA[index].map { it.place(angle, origin) })
+                    shape.sideA.mapTo(this) { it.place(angle, origin) }
                 }
             }
             val flags = RouteDeductionFlags(textscale_, RED, ::deductionLabelLine)
@@ -532,10 +558,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             }
         }
-        // 割り付けは同じ帯・同じ角度の scene を何度も求める。図形 (shapesByAngle) を作り直すときは一緒に捨てる
-        val sceneCache = HashMap<Triple<Int, Int, Double>, List<DrawPrim>>()
+        // 割り付けは同じ帯・同じ角度の scene を何度も求める。図形 (shapeCache) を作り直すときは一緒に捨てる
+        val sceneCache = LinkedHashMap<Triple<Int, Int, Double>, List<DrawPrim>>()
         fun scene(indices: IntRange, angle: Double): List<DrawPrim> =
-            sceneCache.getOrPut(Triple(indices.first, indices.last, angle)) { buildScene(indices, angle) }
+            sceneCache.getOrPut(Triple(indices.first, indices.last, angle)) {
+                // The planner retains the measured bounds. Only nearby retries need the full drawing.
+                if (sceneCache.size >= 16) sceneCache.remove(sceneCache.keys.first())
+                buildScene(indices, angle)
+            }
         fun crossedSeams(indices: IntRange) = indices.asSequence().flatMap { incident[it].asSequence() }
             .filter { (it.child in indices) != (it.parent in indices) }
 
@@ -635,26 +665,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 prepareLabels(den)
                 seamSigns = RouteSeamSigns(conventions, den, WHITE)
                 paperUnits = 1000 / den
-                shapesByAngle.clear()
+                shapeCache.clear()
                 sceneCache.clear()
-                buildShapes = { right ->
-                    viewRight = right
-                    val shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
-                    val seamSideA = triangles.map(::buildSuppressedSideAPrims)
-                    traps_.forEachIndexed { index, rectangle ->
-                        shapes[rectangleOwners[index]].addAll(
-                            (buildRectangleHatchPrims(rectangle) +
-                                buildRectanglePrims(rectangle, triangles.size + index + 1)).map { it.place(0.0, triangleShift) },
-                        )
-                    }
-                    children.forEachIndexed { index, child ->
-                        shapes[childOwners[index]].addAll(
-                            (buildTriangleHatchPrims(child) + buildTrianglePrims(child)).map { it.place(0.0, triangleShift) },
-                        )
-                    }
-                    viewRight = null
-                    Pair(shapes, seamSideA)
-                }
             },
             cleanCut = { indices, angle ->
                 if (routeLayoutMode == RouteLayoutMode.FILLET) true else {
@@ -680,14 +692,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val seamNumbers = if (!conventions.repeatSeamDimension) emptySet() else parentIndex.withIndex()
                 .filter { (child, parent) -> parent != null && runOfIndex[parent] != runOfIndex[child] }
                 .map { it.index + 1 }.toSet()
-            // 区間を置いた用紙の右 (モデルでの向き)。shapesAt と同じ式
+            // 区間を置いた用紙の右 (モデルでの向き)。shapeAt と同じ式
             val rights = HashMap<Int, PointXY>()
             route.placements.forEach { placement ->
                 val r = -placement.angle * kotlin.math.PI / 180.0
                 placement.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
             }
             arrangeSeams(seamNumbers, rights)
-            shapesByAngle.clear()
+            shapeCache.clear()
             sceneCache.clear()
         }
         val clips = mutableListOf<List<PointXY>>()
