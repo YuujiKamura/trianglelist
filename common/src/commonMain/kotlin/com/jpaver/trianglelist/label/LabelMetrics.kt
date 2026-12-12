@@ -34,7 +34,7 @@ interface LabelMetrics {
          * アルゴリズム参照 ── テーブル値でなく 'A' の bbox 実測で正規化)。
          * fontTools 実測 (C:/Windows/Fonts/msgothic.ttc): 'A'/'5' インク実高 0.770em → 1/0.770 = 1.299。
          */
-        const val EM_PER_CAP: Double = 1.299
+        val EM_PER_CAP: Double get() = TextFootprint.EM_PER_CAP // 旧 1.299 (MS Gothic 実測)。ADR 0012 で TextFootprint に統一
 
         /**
          * 数字インク実高 / 較正基準高。
@@ -47,24 +47,11 @@ interface LabelMetrics {
          * 幅は逆に近似の方が広め (実測/近似 = 0.95、文字送り基準 vs インク基準の差) で
          * 安全側なので、そのままにしてある。
          */
-        const val DIGIT_INK_PER_CAP: Double = 1.0146
+        val DIGIT_INK_PER_CAP: Double get() = TextFootprint.INK_PER_CAP
 
-        override fun inkBoxLocal(text: String, heightMm: Double, alignH: Int, alignV: Int): InkBox {
-            val units = text.sumOf { ch -> if (isHalfWidth(ch)) 0.5 else 1.0 }
-            val widthMm = units * heightMm * EM_PER_CAP
-            val inkHeightMm = heightMm * DIGIT_INK_PER_CAP
-            val leftMm = when (alignH) {
-                1 -> -widthMm / 2.0 // 中央: アンカーが中心
-                2 -> -widthMm       // 右寄せ: アンカーは右端
-                else -> 0.0         // 左寄せ (0): アンカーは左端
-            }
-            val bottomMm = when (alignV) {
-                2 -> -inkHeightMm / 2.0 // 中央: アンカーが中心
-                3 -> -inkHeightMm       // 上: アンカーは上端
-                else -> 0.0             // ベースライン (0)・下 (1): アンカーは下端
-            }
-            return InkBox(leftMm, leftMm + widthMm, bottomMm, bottomMm + inkHeightMm)
-        }
+        // 外形は TextFootprint だけが決める (ADR 0012)。上の係数は経緯の記録として残す
+        override fun inkBoxLocal(text: String, heightMm: Double, alignH: Int, alignV: Int): InkBox =
+            TextFootprint.local(text, heightMm, alignH, alignV)
 
         private fun isHalfWidth(ch: Char): Boolean {
             val code = ch.code

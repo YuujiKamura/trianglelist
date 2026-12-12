@@ -42,17 +42,8 @@ object DimensionLayout {
     const val INNER = 3
     const val OUTER = 1
 
-    internal fun estimateTextWidth(text: String, dimHeight: Double): Double {
-        var width = 0.0
-        for (char in text) {
-            width += if (char.code in 0..127) {
-                dimHeight * 0.6
-            } else {
-                dimHeight * 1.0
-            }
-        }
-        return width
-    }
+    /** 旗揚げ線の長さと置き位置に使う文字幅。外形は TextFootprint だけが決める (ADR 0012) */
+    internal fun estimateTextWidth(text: String, dimHeight: Double): Double = TextFootprint.width(text, dimHeight)
 
     fun layout(
         leftP: PointXY,

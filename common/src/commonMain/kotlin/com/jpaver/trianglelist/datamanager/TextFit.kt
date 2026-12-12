@@ -42,13 +42,8 @@ object TextFit {
     fun estimateWidth(text: String, capHeight: CapHeight): Float {
         // advance は em 基準の量なので、キャップハイトを em に直してから積む。
         // toEm を通さずに capHeight をそのまま積むと 26% 過小になる ── 型がそれを防ぐ。
-        val em = capHeight.toEm(ASSUMED_CAP_HEIGHT_RATIO).value
-        var w = 0f
-        for (ch in text) {
-            val isHalf = ch.code in 0x20..0x7E
-            w += if (isHalf) em * 0.5f else em * 1.0f
-        }
-        return w
+        // 外形は TextFootprint だけが決める (ADR 0012)
+        return com.jpaver.trianglelist.label.TextFootprint.width(text, capHeight.value.toDouble()).toFloat()
     }
 
     /** box 幅に収まる最大サイズ。収まらなければ minSize まで縮める。

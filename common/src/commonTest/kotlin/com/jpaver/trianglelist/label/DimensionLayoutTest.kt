@@ -237,7 +237,7 @@ class DimensionLayoutTest {
             scale = 1.0, dimheight = 0.05, text = "No.1"
         )
         assertPoint(0.0, -0.5, pAscii.pointA, "pointA")
-        assertPoint(0.0, -0.64, pAscii.pointB, "pointB")
+        assertPoint(0.0, -(0.5 + TextFootprint.width("No.1", 0.05) + 0.02), pAscii.pointB, "pointB")
 
         // text = "測点" の場合 (全角文字: 2文字 * 1.0 * dimheight(0.05) + 0.4 * dimheight = 0.10 + 0.02 = 0.12)
         // 外側は 0.5 から 0.5+0.12=0.62 までの長さになる
@@ -247,6 +247,6 @@ class DimensionLayoutTest {
             scale = 1.0, dimheight = 0.05, text = "測点"
         )
         assertPoint(0.0, -0.5, pKanji.pointA, "pointA")
-        assertPoint(0.0, -0.62, pKanji.pointB, "pointB")
+        assertPoint(0.0, -(0.5 + TextFootprint.width("測点", 0.05) + 0.02), pKanji.pointB, "pointB")
     }
 }

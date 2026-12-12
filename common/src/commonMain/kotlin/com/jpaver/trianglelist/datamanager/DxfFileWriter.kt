@@ -788,23 +788,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     private fun textOutlineMm(text: DrawPrim.Text, units: Double = 1000.0): List<PointXY> {
-        val width = TextFit.estimateWidth(text.text, CapHeight(text.size)).toDouble()
-        val height = text.size.toDouble()
-        val left = when (text.alignH) {
-            1 -> -width / 2
-            2 -> -width
-            else -> 0.0
-        }
-        val bottom = when (text.alignV) {
-            2 -> -height / 2
-            3 -> -height
-            else -> 0.0
-        }
         val adjusted = if (text.alignV == 3 && text.angle < 0) {
             PointXY(text.pos.x - 50 / units, text.pos.y - 50 / units)
         } else text.pos
-        return listOf(left to bottom, left + width to bottom, left + width to bottom + height, left to bottom + height)
-            .map { (x, y) -> PointXY(adjusted.x + x, adjusted.y + y).rotate(adjusted, text.angle).scale(units, units) }
+        // 外形は TextFootprint だけが決める (ADR 0012)
+        return com.jpaver.trianglelist.label.TextFootprint
+            .box(text.text, text.size.toDouble(), text.alignH, text.alignV, text.angle, adjusted)
+            .corners().map { it.scale(units, units) }
     }
 
     fun verticalFromBaseline(vertical: Int, p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY): Int{

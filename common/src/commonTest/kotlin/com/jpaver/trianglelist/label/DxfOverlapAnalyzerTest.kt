@@ -185,7 +185,7 @@ class DxfOverlapAnalyzerTest {
         // 左寄せ "ABCD" height=1 → box x∈[0,2.598], y∈[0,1]。中心 (3.598,0.5) r=1.5 の円は
         // box 最近点 (2.598,0.5) まで距離 1 → 深さ 0.5 (外接 box 近似なら 0.5 より過大に出る)
         val parseResult = DxfParseResult(
-            circles = listOf(DxfCircle(centerX = 3.598, centerY = 0.5, radius = 1.5)),
+            circles = listOf(DxfCircle(centerX = TextFootprint.width("ABCD", 1.0) + 1.0, centerY = 0.5, radius = 1.5)),
             texts = listOf(DxfText(x = 0.0, y = 0.0, text = "ABCD", height = 1.0)),
         )
 
@@ -272,7 +272,7 @@ class DxfOverlapAnalyzerTest {
         assertEquals(1, boxes.size)
         val (id, box) = boxes.single()
         assertEquals("text:0:ABCD", id)
-        assertEquals(5.196, box.widthMm, 1e-3, "半角 4 文字 × 0.5 × height 2 × em/cap 1.299 = 5.196")
+        assertEquals(4 * 0.5 * 2.0 * LabelMetrics.Approximate.EM_PER_CAP, box.widthMm, 1e-3, "半角 4 文字 × 0.5 em × height 2")
         // インク高 = height × DIGIT_INK_PER_CAP (実 MS Gothic のインク実測に較正した係数)。
         // 数値を直書きすると較正のたびに意味なく落ちるので、定数から導く
         assertEquals(
