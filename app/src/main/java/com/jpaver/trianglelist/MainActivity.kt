@@ -51,12 +51,9 @@ import com.example.trilib.PointXY
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.jpaver.trianglelist.databinding.ActivityMainBinding
 import com.jpaver.trianglelist.datamanager.CsvCodec
-import com.jpaver.trianglelist.datamanager.DxfFileWriter
 import com.jpaver.trianglelist.datamanager.HeaderValues
 import com.jpaver.trianglelist.datamanager.PdfWriter
-import com.jpaver.trianglelist.datamanager.SfcWriter
 import com.jpaver.trianglelist.datamanager.XlsxWriter
-import com.jpaver.trianglelist.datamanager.saveTo
 import com.jpaver.trianglelist.editmodel.ConnParam
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
@@ -79,15 +76,12 @@ import com.jpaver.trianglelist.viewmodel.TitleParamStr
 import com.jpaver.trianglelist.viewmodel.TitleParams
 import com.jpaver.trianglelist.viewmodel.formattedString
 import com.jpaver.trianglelist.viewmodel.rules_triangle
-import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
 import java.io.OutputStream
 import java.io.OutputStreamWriter
@@ -368,8 +362,9 @@ class MainActivity : AppCompatActivity(),
 
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
-            if (it.getBoolean("pendingDxfExport")) {
-                fileType = "DXF"
+            if (it.containsKey("pendingDrawingFormat")) {
+                fileType = checkNotNull(it.getString("pendingDrawingFormat"))
+                filename = checkNotNull(it.getString("exportFilename"))
                 pendingDxfTextSizeMm = it.getFloat("exportDxfTextSizeMm", 0f).takeIf { mm -> mm > 0f }
                 drawingStartNumber = it.getInt("exportDxfStartNumber", 1)
                 isNumberReverse = it.getBoolean("exportDxfReverse")
@@ -2427,8 +2422,9 @@ class MainActivity : AppCompatActivity(),
     // ActivityResultLauncher の定義
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (fileType == "DXF") {
-            outState.putBoolean("pendingDxfExport", true)
+        if (DrawingFormat.find(fileType) != null) {
+            outState.putString("pendingDrawingFormat", fileType)
+            outState.putString("exportFilename", filename)
             outState.putFloat("exportDxfTextSizeMm", pendingDxfTextSizeMm ?: 0f)
             outState.putInt("exportDxfStartNumber", drawingStartNumber)
             outState.putBoolean("exportDxfReverse", isNumberReverse)
@@ -2449,16 +2445,20 @@ class MainActivity : AppCompatActivity(),
                     putString("uri", uri.toString())
                 }
 
-                if (fileType == "DXF") {
-                    exportDxfInBackground(
-                        pendingDxfTextSizeMm,
-                        open = { contentResolver.openOutputStream(uri) },
-                        deleteOnFailure = {
-                            if (!android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) {
-                                Log.w("DxfExport", "Provider declined to delete incomplete DXF")
-                            }
-                        },
-                    ) { showToast(getString(R.string.dxf_saved)) }
+                val format = DrawingFormat.find(fileType)
+                if (format != null) {
+                    lifecycleScope.launch {
+                        val saved = exportDrawing(
+                            format, pendingDxfTextSizeMm,
+                            open = { contentResolver.openOutputStream(uri) },
+                            deleteOnFailure = {
+                                if (!android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) {
+                                    Log.w("DrawingExport", "Provider declined to delete incomplete drawing")
+                                }
+                            },
+                        )
+                        if (saved) showToast(getString(R.string.drawing_saved, format.name))
+                    }
                     return@let
                 }
 
@@ -2467,7 +2467,6 @@ class MainActivity : AppCompatActivity(),
                     when (fileType) {
                         "CSV" -> writeCSV(BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")))
                         "PDF" -> savePDF(outputStream)
-                        "SFC" -> saveSFC(BufferedOutputStream(outputStream))
                         "XLSX" -> {
                             val xlsxWriter = XlsxWriter()
                             xlsxWriter.write(outputStream, trianglelist, myDeductionList, rosenname)
@@ -2483,26 +2482,6 @@ class MainActivity : AppCompatActivity(),
             }
         }
         setTitles()
-    }
-
-    private fun saveToFile(filename: String, writeData: (OutputStream) -> Unit) {
-        try {
-            // プライベート領域にファイルを開く
-            openFileOutput(filename, Context.MODE_PRIVATE).use { fileOutputStream ->
-                // データの書き込みを委譲
-                writeData(fileOutputStream)
-            }
-        } catch (e: IOException) {
-            e.printStackTrace()  // エラーハンドリング
-        }
-    }
-
-    private fun saveSfcToPrivate(filename: String) {
-        saveToFile(filename) { outputStream ->
-            BufferedOutputStream(outputStream).use { bufferedOutputStream ->
-                saveSFC(bufferedOutputStream)
-            }
-        }
     }
 
     //endregion
@@ -2639,7 +2618,7 @@ class MainActivity : AppCompatActivity(),
 
     private fun viewDxf() {
         chooseDxfTextSize { mm ->
-            withDxfReady(listOf(PRIVATE_FILENAME_DXF), mm) {
+            withDrawingsReady(listOf(PRIVATE_FILENAME_DXF), mm) {
                 LocalFileViewer(this).viewPrepared(PRIVATE_FILENAME_DXF, ::getAppLocalFile, "application/dxf")
             }
         }
@@ -2795,7 +2774,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun withShareUris(files: List<String>, textSizeMm: Float?, launch: (ArrayList<Uri>) -> Unit) {
-        withDxfReady(files, textSizeMm) { launch(makeShareUris(files)) }
+        withDrawingsReady(files, textSizeMm) { launch(makeShareUris(files)) }
     }
 
     private fun launchShareChooser(uris: ArrayList<Uri>) {
@@ -2835,8 +2814,8 @@ class MainActivity : AppCompatActivity(),
         // ファイル名のリストをループして各ファイルのURIを取得
         for (fileName in fileNames) {
             val newFile = File(filesDir, fileName)
-            // 常に現在のモデルから作り直す (古い中身を送らないため)。DXF は withDxfReady が裏で書き出し済み
-            if (!fileName.endsWith(".dxf")) saveToPrivate(fileName)
+            // 常に現在のモデルから作り直す (古い中身を送らないため)。図面は withDrawingsReady が裏で書き出し済み
+            if (DrawingFormat.find(fileName.substringAfterLast('.')) == null) saveToPrivate(fileName)
             if(newFile.exists())
             {
                 val uri = getAppLocalFile(this, fileName)
@@ -2856,99 +2835,62 @@ class MainActivity : AppCompatActivity(),
     //endregion
 
     //region File saving
-    /** 画面の状態から DXF の書き手を組む。モデルは複製するので、書き出し自体は裏の処理で回してよい。 */
-    private fun prepareDxfWriter(textSizeMm: Float?): DxfFileWriter {
-        val writer = DxfFileWriter(trianglelist.clone())
-        writer.zumeninfo = rStr
-        writer.titleTri_ = titleTriStr
-        writer.titleDed_ = titleDedStr
-        writer.dimensionTextPaperMm = textSizeMm
-        writer.drawingLength = trianglelist.measureMostLongLine()
-        writer.dedlist_ = myDeductionList.clone()
-        writer.setNames(koujiname, rosenname, gyousyaname, zumennum)
-        writer.isDebug = myview.isDebug_
-        writer.setStartNumber(drawingStartNumber)
-        writer.isReverse_ = isNumberReverse
-        return writer
-    }
+    private val drawingExport = DrawingExportCoordinator()
 
-    /**
-     * DXF の書き出し (自動割り付けを含み、長い路線では数十秒かかる) を裏の処理で回す。
-     * その間は「書き出しています」を出し、失敗したら理由を出す。画面の処理では回さない
-     * (7.76 は画面が止まり「アプリが応答しません」になり、割り付けの例外やメモリ不足でアプリが落ちた)。
-     */
-    private fun exportDxfInBackground(
-        textSizeMm: Float?,
-        open: () -> OutputStream?,
-        deleteOnFailure: () -> Unit,
-        onDone: () -> Unit,
-    ) {
-        val writer = prepareDxfWriter(textSizeMm)
-        val progress = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setMessage(R.string.dxf_exporting)
-            .setView(android.widget.ProgressBar(this).apply { isIndeterminate = true; setPadding(0, 32, 0, 32) })
-            .setCancelable(false)
-            .show()
+    private fun withDrawingsReady(files: List<String>, textSizeMm: Float?, then: () -> Unit) {
         lifecycleScope.launch {
-            val error = withContext(Dispatchers.Default) {
-                try {
-                    writeNewDxfDocument(open, deleteOnFailure) { out ->
-                        val buffer = BufferedWriter(OutputStreamWriter(out, "windows-31j"))
-                        writer.writer = buffer
-                        writer.save()
-                        buffer.flush()
-                    }
-                    null
-                } catch (e: OutOfMemoryError) {
-                    getString(R.string.dxf_export_out_of_memory)
-                } catch (e: Exception) {
-                    Log.e("DxfExport", "DXF export failed", e)
-                    e.message ?: e::class.simpleName.orEmpty()
-                }
+            for (file in files) {
+                val format = DrawingFormat.find(file.substringAfterLast('.')) ?: continue
+                val ready = exportDrawing(
+                    format, textSizeMm,
+                    open = { openFileOutput(file, Context.MODE_PRIVATE) },
+                    // 内部ファイルは次回上書きし、失敗時は外部に渡さない。
+                    deleteOnFailure = {},
+                )
+                if (!ready) return@launch
             }
-            if (progress.isShowing) progress.dismiss()
-            if (error == null) onDone()
-            else androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                .setMessage(getString(R.string.dxf_export_failed, error))
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
+            then()
         }
     }
 
-    /** 閲覧・共有・メール添付で DXF を含む時は、先に裏で書き出してから続ける。 */
-    private fun withDxfReady(fileNames: List<String>, textSizeMm: Float?, then: () -> Unit) {
-        val dxf = fileNames.firstOrNull { it.endsWith(".dxf") } ?: return then()
-        exportDxfInBackground(
-            textSizeMm,
-            open = { openFileOutput(dxf, Context.MODE_PRIVATE) },
-            // 内部ファイルは次の操作で上書きする。失敗時は外部に渡さない。
-            deleteOnFailure = {},
-            onDone = then,
+    private suspend fun <W : com.jpaver.trianglelist.datamanager.DrawingFileWriter> exportDrawing(
+        format: DrawingFormat<W>,
+        textSizeMm: Float?,
+        open: () -> OutputStream?,
+        deleteOnFailure: () -> Unit,
+    ): Boolean {
+        val progress = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(getString(R.string.drawing_exporting, format.name))
+            .setView(android.widget.ProgressBar(this).apply { isIndeterminate = true; setPadding(0, 32, 0, 32) })
+            .setCancelable(false)
+            .create()
+        val result = drawingExport.export(
+            snapshot = {
+                DrawingSnapshot(
+                    trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
+                    koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
+                    filename, myview.drawingTextScale(), textSizeMm, myview.isDebug_,
+                )
+            },
+            createWriter = { it.writer(format) },
+            open = open,
+            write = format.write,
+            deleteOnFailure = deleteOnFailure,
+            progress = { if (it) progress.show() else progress.dismiss() },
         )
-    }
-
-    private fun saveSFC(out: BufferedOutputStream) {
-        // 書き出す前にモデルの配置を確定させる (冪等)。画面 (MyView.setTriangleList) が
-        // 既に確定させているのが通常だが、**画面を経由せずに書き出す経路があっても
-        // 図面が崩れない**ようにここでも呼ぶ ── 配置が view 側の呼び出しに依存したままだと、
-        // 画面更新のタイミング次第で書き出しの中身が変わる (2026-08-27)
-        trianglelist.arrangeLabelsForDrawing(myview.drawingTextScale())
-
-        val writer = SfcWriter(trianglelist.clone(), myDeductionList.clone(), filename, drawingStartNumber, 47.6f)
-        writer.setNames(koujiname, rosenname, gyousyaname, zumennum)
-        writer.zumeninfo = rStr
-        // textscale は内部値 (getPrintTextScale) を使う = DXF と同一。単位モデル統一 (ADR 0010 段4) で
-        // SFC も「モデル実寸 + primitive ×unitscale」流儀になり、旧 textSize*20 (ADR 0001 の SFC 専用
-        // JIS 較正) は二重スケールになるため廃止。SFC 文字サイズは DXF と一致する。
-        writer.titleTri_ = titleTriStr
-        writer.titleDed_ = titleDedStr
-
-        writer.setStartNumber(drawingStartNumber)
-        writer.isReverse_ = isNumberReverse
-
-        writer.saveTo(out)
-        out.close()
-
+        val error = when (result) {
+            ExportResult.Success -> return true
+            ExportResult.OutOfMemory -> getString(R.string.drawing_export_out_of_memory)
+            is ExportResult.Failed -> {
+                Log.e("DrawingExport", "Export failed", result.cause)
+                result.cause.message ?: result.cause.javaClass.simpleName
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(getString(R.string.drawing_export_failed, format.name, error))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+        return false
     }
 
     private fun savePDF(out: OutputStream){
@@ -3073,10 +3015,6 @@ class MainActivity : AppCompatActivity(),
             "pdf" -> {
                 Log.d("FileSave", "saveToPrivate: saving as pdf")
                 savePdfToPrivate(filename)
-            }
-            "sfc" -> {
-                Log.d("FileSave", "saveToPrivate: saving as sfc")
-                saveSfcToPrivate(filename)
             }
             "csv" -> {
                 Log.d("FileSave", "saveToPrivate: saving as csv")
@@ -3401,20 +3339,3 @@ class MainActivity : AppCompatActivity(),
     // ---------------------------------------------
 
 } // end of class
-
-internal fun writeNewDxfDocument(open: () -> OutputStream?, delete: () -> Unit, write: (OutputStream) -> Unit) {
-    var complete = false
-    try {
-        val stream = open() ?: throw IOException("openOutputStream returned null")
-        stream.use(write)
-        complete = true
-    } finally {
-        if (!complete) {
-            try {
-                delete()
-            } catch (e: Exception) {
-                Log.w("DxfExport", "Could not delete incomplete DXF", e)
-            }
-        }
-    }
-}

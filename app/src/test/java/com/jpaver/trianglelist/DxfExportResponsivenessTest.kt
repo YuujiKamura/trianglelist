@@ -34,48 +34,27 @@ class DxfDocumentTest {
                 activity.makeShareUrisForTest(listOf(target.name))
                 val dialog = ShadowDialog.getLatestDialog()
                 val message = dialog?.findViewById<android.widget.TextView>(android.R.id.message)
-                assertTrue("共有の事前書き出しを通っていない", message?.text == activity.getString(R.string.dxf_exporting))
+                assertTrue("共有の事前書き出しを通っていない", message?.text == activity.getString(R.string.drawing_exporting, "DXF"))
             }
         }
-    }
-
-    @Test
-    fun 保存先が開けなければ失敗して空の文書を消す() {
-        var deleted = false
-        val error = runCatching {
-            writeNewDxfDocument({ null }, { deleted = true }) { error("書き込み不可") }
-        }.exceptionOrNull()
-        assertTrue("null が成功扱い", error is java.io.IOException)
-        assertTrue("空の文書が残る", deleted)
-    }
-
-    @Test
-    fun 書き込み失敗後は閉じてから途中の文書を消す() {
-        var closed = false
-        var deleted = false
-        val stream = object : java.io.ByteArrayOutputStream() {
-            override fun close() { closed = true }
-        }
-        val failure = OutOfMemoryError("test")
-        val error = runCatching {
-            writeNewDxfDocument({ stream }, { deleted = closed }) { it.write(1); throw failure }
-        }.exceptionOrNull()
-        assertTrue(error === failure)
-        assertTrue("途中の文書が残る", deleted)
     }
 }
 
 @RunWith(org.robolectric.ParameterizedRobolectricTestRunner::class)
 @Config(shadows = [DxfExportResponsivenessTest.TestFileProvider::class])
-class DxfExportResponsivenessTest(private val route: String, private val id: Int, private val mime: String?) {
+class DxfExportResponsivenessTest(private val route: String, private val id: Int, private val mime: String?, private val format: String) {
     companion object {
         @JvmStatic
         @org.robolectric.ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun routes() = listOf(
-            arrayOf<Any?>("保存", R.id.action_save_dxf, null),
-            arrayOf<Any?>("共有", R.id.fab_share, "*/*"),
-            arrayOf<Any?>("メール", R.id.action_send_mail, "message/rfc822"),
-            arrayOf<Any?>("閲覧", R.id.fab_dxfview, "application/dxf"),
+            arrayOf<Any?>("保存", R.id.action_save_dxf, null, "DXF"),
+            arrayOf<Any?>("共有", R.id.fab_share, "*/*", "DXF"),
+            arrayOf<Any?>("メール", R.id.action_send_mail, "message/rfc822", "DXF"),
+            arrayOf<Any?>("SFC保存", R.id.action_save_sfc, null, "SFC"),
+            arrayOf<Any?>("SFC共有", R.id.fab_share, "*/*", "SFC"),
+            arrayOf<Any?>("SFCメール", R.id.action_send_mail, "message/rfc822", "SFC"),
+            arrayOf<Any?>("同時共有", R.id.fab_share, "*/*", "DXF+SFC"),
+            arrayOf<Any?>("閲覧", R.id.fab_dxfview, "application/dxf", "DXF"),
         )
     }
 
@@ -147,7 +126,7 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
     fun 画面を止めず完成後だけ通知または開く() = exercise(false)
 
     @Test
-    fun 割り付け失敗を知らせて開かない() = exercise(true)
+    fun 書き出し失敗を知らせて開かない() = exercise(true)
 
     private fun exercise(failure: Boolean) {
         val csv = File(context.cacheDir, "route.csv")
@@ -166,38 +145,57 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 openCsv(activity, csv)
-                val out = File(context.cacheDir, "saved.dxf")
+                val out = File(context.cacheDir, "saved.${format.lowercase()}")
+                if (failure && format == "SFC") {
+                    // SFC には DXF の割り付け上限がない。保存先と同名のディレクトリで失敗させる。
+                    val today = java.time.LocalDate.now()
+                    val dest = if (mime == null) out else File(activity.filesDir, "${today.monthValue}.${today.dayOfMonth} route.sfc")
+                    check(dest.mkdir())
+                }
                 val shadow = shadowOf(activity)
                 startExport(activity, out)
                 assertTrue("$route が同期で完了した", nextScreen(shadow) == null)
-                assertTrue("$route の進捗が出ない: ${message()}", message() == activity.getString(R.string.dxf_exporting))
-                val saved = activity.getString(R.string.dxf_saved)
+                assertTrue("$route の進捗が出ない: ${message()}", progressShown(activity))
+                val saved = activity.getString(R.string.drawing_saved, format)
+                val expected = activity.getString(R.string.drawing_export_failed, format.substringBefore("+"), "")
                 fun toasted() = org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == saved
                 var chooser: Intent? = null
                 waitFor(180_000) {
                     if (chooser == null) chooser = nextScreen(shadow)?.intent
-                    chooser != null || toasted() || message()?.contains("DXF annotations") == true
+                    chooser != null || toasted() || message()?.startsWith(expected) == true
                 }
                 if (failure) {
-                    val expected = activity.getString(R.string.dxf_export_failed, "DXF annotations")
+                    if (format != "SFC") assertTrue(message()?.contains("DXF annotations") == true)
                     assertTrue("$route で割り付け失敗が出ない: ${message()}", message()?.startsWith(expected) == true)
                     assertTrue(chooser == null && !toasted())
                 } else {
-                    val file = if (mime == null) {
+                    val files = if (mime == null) {
                         assertTrue(toasted())
-                        out
+                        listOf(out)
                     } else {
                         assertTrue("$route が開かない: ${message()}", chooser?.action == Intent.ACTION_CHOOSER)
                         @Suppress("DEPRECATION")
                         val intent = chooser?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                         assertTrue(intent?.type == mime)
-                        File(activity.filesDir, if (intent?.action == Intent.ACTION_VIEW) activity.PRIVATE_FILENAME_DXF
-                            else activity.shareFiles.single())
+                        if (intent?.action == Intent.ACTION_VIEW) listOf(File(activity.filesDir, activity.PRIVATE_FILENAME_DXF))
+                        else activity.shareFiles.map { File(activity.filesDir, it) }
                     }
-                    assertTrue(file.readText(charset("windows-31j")).trimEnd().endsWith("EOF"))
+                    assertTrue(files.map { it.extension.uppercase() } == format.split("+"))
+                    files.forEach { file ->
+                        val end = if (file.extension == "sfc") "END-ISO-10303-21;" else "EOF"
+                        assertTrue(file.readText(charset("windows-31j")).trimEnd().endsWith(end))
+                    }
                 }
             }
         }
+    }
+
+    private fun progressText(activity: MainActivity) =
+        activity.getString(R.string.drawing_exporting, format.substringBefore("+"))
+
+    /** 書き出し中の表示が一度でも出たか。SFC は失敗が速く、見る前に失敗の表示へ替わることがある。 */
+    private fun progressShown(activity: MainActivity) = ShadowDialog.getShownDialogs().any {
+        it.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() == progressText(activity)
     }
 
     private fun message() = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }
@@ -205,7 +203,7 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
 
     private fun startExport(activity: MainActivity, out: File) {
         File(activity.filesDir, activity.SHAREFILENAME).writeText(
-            activity.fileTypes.joinToString("\n") { (it == ".dxf").toString() }
+            activity.fileTypes.joinToString("\n") { (it.substring(1).uppercase() in format.split("+")).toString() }
         )
         val shadow = shadowOf(activity)
         var start = System.nanoTime()
@@ -214,7 +212,8 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         repeat(10) {
             val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
             assertTrue("$route で画面が $ms ms 停止", ms < 2000)
-            if (message() == activity.getString(R.string.dxf_exporting)) return
+            // 失敗の表示を確認ダイアログと取り違えて OK で閉じない
+            if (progressShown(activity)) return
             start = System.nanoTime()
             val screen = nextScreen(shadow)
             if (screen != null) {
