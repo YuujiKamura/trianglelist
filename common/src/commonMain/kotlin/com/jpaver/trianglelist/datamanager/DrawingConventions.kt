@@ -30,8 +30,21 @@ data class DrawingConventions(
     val routeEmptyAreaWeight: Double = 0.6,
     val routeStartText: String = "始点",
     val routeEndText: String = "終点",
+    // 路線の割り付けの詰め方。SIMPLE は前から足して用紙に収まらなくなった所で切る (既定、2026-12-13)。
+    val routePacking: RoutePacking = RoutePacking.SIMPLE,
+    // SIMPLE で三角形の頂点の外形に足す、寸法・番号丸・旗の張り出し (寸法文字の紙面の高さ × 係数)。
+    val routeInkMarginFactor: Double = 1.0,
 ) {
+    fun routeInkMarginMm(dimensionTextPaperMm: Double): Double = dimensionTextPaperMm * routeInkMarginFactor
+
     companion object {
         val STANDARD = DrawingConventions()
     }
+}
+
+enum class RoutePacking {
+    /** 前から足していき、用紙に収まらなくなった所で切る。1枚に1帯。 */
+    SIMPLE,
+    /** 2段組み・帯幅のそろえ・測点での切断を費用で選ぶ (7.76 の RouteLayoutPlanner.plan)。 */
+    PACKED,
 }

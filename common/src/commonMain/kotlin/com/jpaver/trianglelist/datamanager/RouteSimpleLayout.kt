@@ -1,0 +1,124 @@
+package com.jpaver.trianglelist.datamanager
+
+import com.example.trilib.PointXY
+import kotlin.math.PI
+import kotlin.math.atan2
+
+/**
+ * 路線の割り付け「簡易」(DrawingConventions.routePacking = SIMPLE)。
+ *
+ * 大きい方から小さい方へ一方通行で決める: 縮尺 (routeScale) → 切れ目と向き (routeCuts) → 用紙 (routeSheets)。
+ * どの段も頂点と前の段の値だけを受け取り、後ろの段 (寸法・番号丸・旗の配置) の結果を待たない。
+ * 配置の張り出しは、頂点の外形に足す余白 inkMarginMm で見込む。
+ */
+internal object RouteSimpleLayout {
+    private val origin = PointXY(0.0, 0.0)
+
+    /** 回した座標系での外形。単位は渡した点の単位 (triangleBox では紙面 mm)。 */
+    data class PaperBox(val left: Double, val right: Double, val bottom: Double, val top: Double) {
+        val width get() = right - left
+        val height get() = top - bottom
+    }
+
+    /** 番号順の区間と、その区間を用紙に置くときに回す角度 (度)。 */
+    data class Band(val indices: IntRange, val angle: Double)
+
+    fun rotateBounds(points: List<PointXY>, angle: Double): PaperBox {
+        val turned = points.map { it.rotate(origin, angle) }
+        return PaperBox(turned.minOf { it.x }, turned.maxOf { it.x }, turned.minOf { it.y }, turned.maxOf { it.y })
+    }
+
+    /** 1 つの三角形を angle だけ回して 1/den で紙面に置いたときの外形 (mm) に、四方 marginMm を足したもの。 */
+    fun triangleBox(vertices: List<PointXY>, angle: Double, marginMm: Double, den: Double): PaperBox {
+        val b = rotateBounds(vertices, angle)
+        val k = 1000 / den
+        return PaperBox(b.left * k - marginMm, b.right * k + marginMm, b.bottom * k - marginMm, b.top * k + marginMm)
+    }
+
+    fun fits(box: PaperBox, area: PaperLayoutPlanner.PaperRect): Boolean =
+        box.width <= area.right - area.left && box.height <= area.top - area.bottom
+
+    fun grow(a: PaperBox, b: PaperBox) = PaperBox(
+        minOf(a.left, b.left), maxOf(a.right, b.right), minOf(a.bottom, b.bottom), maxOf(a.top, b.top),
+    )
+
+    /** 点の並びの主軸を水平にする角度 (RouteLayoutPlanner の alignment と同じ式)。 */
+    fun principalAngle(points: List<PointXY>): Double {
+        val x = points.sumOf { it.x } / points.size
+        val y = points.sumOf { it.y } / points.size
+        val xx = points.sumOf { (it.x - x) * (it.x - x) }
+        val yy = points.sumOf { (it.y - y) * (it.y - y) }
+        val xy = points.sumOf { (it.x - x) * (it.y - y) }
+        return -0.5 * atan2(2 * xy, xx - yy) * 180 / PI
+    }
+
+    /** 区間の主軸の角度を、先頭の三角形が左、末尾が右に来る向きにそろえたもの。 */
+    fun bandAngle(vertices: List<List<PointXY>>, range: IntRange): Double =
+        forward(vertices, range, principalAngle(range.flatMap { vertices[it] }))
+
+    private fun forward(vertices: List<List<PointXY>>, range: IntRange, angle: Double): Double {
+        fun centerX(index: Int) = vertices[index].sumOf { it.rotate(origin, angle).x }
+        return if (centerX(range.first) <= centerX(range.last)) angle else angle + 180
+    }
+
+    private fun bandBox(vertices: List<List<PointXY>>, range: IntRange, angle: Double, marginMm: Double, den: Double) =
+        range.map { triangleBox(vertices[it], angle, marginMm, den) }.reduce(::grow)
+
+    /**
+     * 段1: 頂点だけで縮尺を決める。路線全体が 1 帯で収まる標準の縮尺があればそれ、無ければ上限 (1/250)。
+     * 指定があれば上限で抑えて使う。どの場合も、三角形 1 つが単独で収まらなければ標準の縮尺を 1 段ずつ粗くする。
+     */
+    fun routeScale(
+        vertices: List<List<PointXY>>,
+        area: PaperLayoutPlanner.PaperRect,
+        conventions: DrawingConventions,
+        inkMarginMm: Double,
+        requestedDen: Double? = null,
+    ): Double {
+        val limit = conventions.routeScaleLimit
+        val whole = vertices.indices
+        val wholeAngle = bandAngle(vertices, whole)
+        val start = requestedDen?.coerceAtMost(limit)
+            ?: PaperLayoutPlanner.STANDARD_SCALES.filter { it < limit }
+                .firstOrNull { fits(bandBox(vertices, whole, wholeAngle, inkMarginMm, it), area) }
+            ?: limit
+        fun eachFits(den: Double) = vertices.all { fits(triangleBox(it, principalAngle(it), inkMarginMm, den), area) }
+        fun coarser(den: Double) = PaperLayoutPlanner.STANDARD_SCALES.firstOrNull { it > den } ?: (den * 2)
+        return generateSequence(start, ::coarser).first(::eachFits)
+    }
+
+    /** 区間を前から伸ばしている途中の値。 */
+    private data class Cutting(val bands: List<Band>, val current: Band)
+
+    /**
+     * 段2: 番号順に前から三角形を足し、区間の向きで回した外形 (頂点 + inkMarginMm) が用紙に収まらなくなった所で切る。
+     * 1 つ足すごとの手間はその区間の三角形の数で、区間の長さは用紙で上限があるので、全体は三角形の数に比例する。
+     */
+    fun routeCuts(
+        vertices: List<List<PointXY>>,
+        den: Double,
+        area: PaperLayoutPlanner.PaperRect,
+        inkMarginMm: Double,
+    ): List<Band> {
+        if (vertices.isEmpty()) return emptyList()
+        fun bandOf(range: IntRange) = Band(range, bandAngle(vertices, range))
+        fun fitting(band: Band) = fits(bandBox(vertices, band.indices, band.angle, inkMarginMm, den), area)
+        val last = (1..vertices.lastIndex).fold(Cutting(emptyList(), bandOf(0..0))) { cutting, index ->
+            val longer = bandOf(cutting.current.indices.first..index)
+            if (fitting(longer)) cutting.copy(current = longer)
+            else Cutting(cutting.bands + cutting.current, bandOf(index..index))
+        }
+        return last.bands + last.current
+    }
+
+    /** 配置のあとで用紙からはみ出した帯を、番号の真ん中で 2 つに切り直す。向きは段2 と同じ規則で求め直す。 */
+    fun split(vertices: List<List<PointXY>>, band: Band): List<Band> {
+        val range = band.indices
+        if (range.first == range.last) return listOf(band)
+        val middle = range.first + (range.count() + 1) / 2
+        return listOf(range.first until middle, middle..range.last).map { Band(it, bandAngle(vertices, it)) }
+    }
+
+    /** 段3: 1 枚に 1 帯、番号順。 */
+    fun routeSheets(bands: List<Band>): List<List<Band>> = bands.map { listOf(it) }
+}
