@@ -63,10 +63,16 @@ class EscapeCostTest {
 
         // 検出のみ (画面の色分けが使うのはこれ)
         val detectList = CsvCodec.buildMixed(doc, CsvCodec.build(doc), 1f)
-        ModelOverlapAnalyzer.analyze(detectList, textSize = ts) // JIT ウォームアップ
-        val detectStart = System.nanoTime()
-        repeat(10) { ModelOverlapAnalyzer.analyze(detectList, textSize = ts) }
-        val detectMs = (System.nanoTime() - detectStart) / 1e6 / 10
+        fun detect() = ModelOverlapAnalyzer.analyze(detectList, textSize = ts)
+        repeat(10) { detect() }
+
+        // 並列ビルド中の一時的な待ち時間に左右されにくいよう、10 回平均の中央値で判定する。
+        val samples = List(5) {
+            val start = System.nanoTime()
+            repeat(10) { detect() }
+            (System.nanoTime() - start) / 1e6 / 10
+        }
+        val detectMs = samples.sorted()[samples.size / 2]
 
         // 補正 (探索)
         val fixList = CsvCodec.buildMixed(doc, CsvCodec.build(doc), 1f)
@@ -75,9 +81,9 @@ class EscapeCostTest {
         DimensionTextEscape.apply(fixList, DimensionTextEscape.solve(fixList, ts))
         val fixMs = (System.nanoTime() - fixStart) / 1e6
 
-        println("[cost] 図形25/寸法57: 検出=%.2fms 補正=%.1fms".format(detectMs, fixMs))
+        println("[cost] 図形25/寸法57: 検出中央値=%.2fms 補正=%.1fms".format(detectMs, fixMs))
 
         // 検出が編集ごとに回せない重さになったら設計が変わる (色分けを常時出せなくなる)
-        assertTrue(detectMs < 20.0, "検出が重くなりすぎ: ${detectMs}ms")
+        assertTrue(detectMs < 20.0, "検出が重くなりすぎ: ${detectMs}ms (各組の平均ms=$samples)")
     }
 }
