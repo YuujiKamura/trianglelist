@@ -396,10 +396,51 @@ class DxfPaperSpaceAutoLayoutTest {
         }
     }
 
-    private fun buildRouteList(segmentCount: Int, segLen: Float = 10f, width: Float = 4f): TriangleList {
+    /**
+     * 測点名の文字の頭は、どの向きの路線でも、どの方式でも、その測点の三角形 (次の番号 = 終点の側) を向く。
+     * 自動割り付けは逆さの文字を起こすが、測点名まで起こすと辺のわずかな傾きで頭が前後に入れ替わる
+     * (2026-12-12 大江本線で No.0〜3 と No.4〜11 が逆向きになった)。
+     * 軸: 路線の初期角 0..345 度 (15 度刻み) x 方式 (VIEWPORT / FILLET) x 測点の三角形の接続 (B 辺 / C 辺)。
+     */
+    @Test
+    fun everyStationNameFacesItsOwnTriangleWhateverTheRouteAngleAndLayout() {
+        val failures = mutableListOf<String>()
+        for (deg in 0 until 360 step 15) for (mode in RouteLayoutMode.values()) {
+            val list = buildRouteList(segmentCount = 40, startAngle = deg.toFloat())
+            val named = (2..38 step 3).toList()
+            for (n in named) list.getBy(n).name = "No.$n"
+            val output = StringBuilder()
+            DxfFileWriter(trilist_ = list).apply {
+                writer = output
+                routeLayoutMode = mode
+            }.save()
+            val texts = records(output).map { it.toMap() }
+                .filter { it[0] == "TEXT" && it[67] != "1" }
+            fun at(t: Map<Int, String>): Pair<Double, Double> {
+                val x = t[11]?.toDouble() ?: t.getValue(10).toDouble()
+                val y = t[21]?.toDouble() ?: t.getValue(20).toDouble()
+                return x to y
+            }
+            for (n in named) {
+                val station = texts.filter { it[1] == "No.$n" }
+                if (station.isEmpty()) { failures += "deg=$deg $mode No.$n: 無い"; continue }
+                for (t in station) {
+                    val (x, y) = at(t)
+                    val circle = texts.filter { it[1] == "$n" }.map(::at)
+                        .minByOrNull { (cx, cy) -> (cx - x) * (cx - x) + (cy - y) * (cy - y) }!!
+                    val head = ((t[50]?.toDouble() ?: 0.0) + 90.0) * kotlin.math.PI / 180.0
+                    val dot = kotlin.math.cos(head) * (circle.first - x) + kotlin.math.sin(head) * (circle.second - y)
+                    if (dot <= 0.0) failures += "deg=$deg $mode No.$n rot=${t[50]}"
+                }
+            }
+        }
+        assertTrue(failures.isEmpty(), "測点名の頭が自分の三角形を向かない: ${failures.size} 件 ${failures.take(10)}")
+    }
+
+    private fun buildRouteList(segmentCount: Int, segLen: Float = 10f, width: Float = 4f, startAngle: Float = 180f): TriangleList {
         val list = TriangleList()
         val diag = kotlin.math.hypot(segLen.toDouble(), width.toDouble()).toFloat()
-        list.add(Triangle(width, segLen, diag, com.example.trilib.PointXY(0f, 0f), 180f), true)
+        list.add(Triangle(width, segLen, diag, com.example.trilib.PointXY(0f, 0f), startAngle), true)
         for (i in 1 until segmentCount) {
             val prev = list.getBy(list.size())
             if (i % 2 == 1) {

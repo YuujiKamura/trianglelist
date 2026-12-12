@@ -72,7 +72,7 @@ class SokutenAngleParityTest {
                 val place = DimensionLayout.layout(
                     tri.pointAB, tri.point[0],
                     DimensionLayout.SIDE_SOKUTEN, tri.dim.horizontal.s,
-                    tri.scaleFactor.toDouble(), TEXT_HEIGHT, 0.0, tri.name
+                    tri.scaleFactor.toDouble(), TEXT_HEIGHT, 0.0, tri.name, tri.pointBC
                 )
                 val a = place.pointA
                 val b = place.pointB

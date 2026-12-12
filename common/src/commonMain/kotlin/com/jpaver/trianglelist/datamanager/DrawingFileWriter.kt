@@ -303,12 +303,12 @@ open class DrawingFileWriter {
         val place = DimensionLayout.layout(
             tri.pointAB, tri.point[0],
             DimensionLayout.SIDE_SOKUTEN, tri.dim.horizontal.s,
-            tri.scaleFactor.toDouble(), ts.toDouble(), 0.0, tri.name
+            tri.scaleFactor.toDouble(), ts.toDouble(), 0.0, tri.name, tri.pointBC
         )
         val pa = place.pointA
         val pb = place.pointB
         return listOf(
-            DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, pa.calcSokAngle(pb, 1), 1f),
+            DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, pa.calcSokAngle(pb, 1), 1f, keepDirection = true),
             DrawPrim.Line(pa, pb, color, annotation = true),
         )
     }

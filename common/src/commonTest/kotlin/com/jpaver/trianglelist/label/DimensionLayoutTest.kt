@@ -139,6 +139,36 @@ class DimensionLayoutTest {
         }
     }
 
+    /**
+     * 測点名の文字の頭 (pointA->pointB に沿って書いた文字の上 = 左法線) は、
+     * 測点を持つ三角形の内側 = 次の番号の側 = 終点の側を向く。路線を回して置いても向きが崩れない。
+     * 軸: 辺の向き 0..345 度 (15 度刻み) x 旗の左右 (horizontal 0/1) x 内側がどちらか (左/右)。
+     */
+    @Test
+    fun `測点名の文字の頭は辺の向きと旗の左右によらず内側を向く`() {
+        val failures = mutableListOf<String>()
+        for (deg in 0 until 360 step 15) {
+            val a = deg * kotlin.math.PI / 180.0
+            val left = PointXY(0.0, 0.0)
+            val right = PointXY(10 * kotlin.math.cos(a), 10 * kotlin.math.sin(a))
+            for (h in listOf(0, 1)) for (side in listOf(1.0, -1.0)) {
+                // 辺の中点から法線方向に 5 離れた点 = 三角形の内側の頂点
+                val nx = -kotlin.math.sin(a) * side
+                val ny = kotlin.math.cos(a) * side
+                val forward = PointXY(5 * kotlin.math.cos(a) + 5 * nx, 5 * kotlin.math.sin(a) + 5 * ny)
+                val p = DimensionLayout.layout(
+                    left, right, vertical = DimensionLayout.SIDE_SOKUTEN, horizontal = h,
+                    scale = 1.0, dimheight = 0.25, text = "No.1", forward = forward
+                )
+                val dx = p.pointB.x - p.pointA.x
+                val dy = p.pointB.y - p.pointA.y
+                val cross = dx * (forward.y - p.pointA.y) - dy * (forward.x - p.pointA.x)
+                if (cross <= 0.0) failures += "deg=$deg h=$h side=$side"
+            }
+        }
+        assertTrue(failures.isEmpty(), "頭が内側を向かない: ${failures.size} 件 ${failures.take(8)}")
+    }
+
     @Test
     fun `測点名のhorizontal1は辺の向こう側の外側に置く`() {
         val p = DimensionLayout.layout(PointXY(0f, 0f), PointXY(0f, 10f), vertical = DimensionLayout.SIDE_SOKUTEN, horizontal = 1, scale = 1.0)

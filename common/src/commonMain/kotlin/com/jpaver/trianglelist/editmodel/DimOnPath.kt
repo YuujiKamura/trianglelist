@@ -7,7 +7,9 @@ data class DimOnPath(
     var vertical: Int = 1,
     var horizontal: Int = 0,
     private var dimheight: Double = 0.05,
-    var text: String = ""
+    var text: String = "",
+    /** 測点名の文字の頭を向ける点 (図形の内側)。DimensionLayout.layout の forward と同じ */
+    var forward: com.example.trilib.PointXY? = null
 ) {
 
     var pointA: com.example.trilib.PointXY = com.example.trilib.PointXY(0f, 0f)
@@ -60,7 +62,13 @@ data class DimOnPath(
         val outerleft  = tmp
 
         setPointAB( outerleft, outerright )
-        if( pointA.y < pointB.y ) pointA.flip( pointB )
+        val f = forward
+        val swap = if (f != null) {
+            val dx = pointB.x - pointA.x
+            val dy = pointB.y - pointA.y
+            dx * (f.y - pointA.y) - dy * (f.x - pointA.x) < 0.0
+        } else pointA.y < pointB.y
+        if( swap ) pointA.flip( pointB )
     }
 
     fun initDimPoint(leftP: com.example.trilib.PointXY, rightP: com.example.trilib.PointXY){
