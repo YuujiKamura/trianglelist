@@ -104,4 +104,34 @@ class PaperLayoutPlannerTest {
         assertEquals(baseline.scaleDen, withStation.scaleDen)
         assertEquals(station.x, snapped.viewCenterX + snapped.paperWidth * withStation.scaleDen / 2, 1e-6)
     }
+
+    @Test
+    fun compactDrawingWhoseLabelsOverflowStepsToTheNextScaleInsteadOfFailing() {
+        // Android の DXF 保存で、注記の外形が頂点から見積もった縮尺の 1 枚に収まらず
+        // IllegalStateException でアプリが落ちた (2026-12-12、120 三角形の帯状の路線)
+        val pts = listOf(PointXY(0.0, 0.0), PointXY(15000.0, 0.0), PointXY(15000.0, 12000.0), PointXY(0.0, 12000.0))
+        val first = PaperLayoutPlanner.plan(pts, Paper.A3_LAND, splitLongRoutes = false).scaleDen
+        val asked = mutableListOf<Double>()
+        val plan = PaperLayoutPlanner.plan(pts, Paper.A3_LAND, splitLongRoutes = false) { den ->
+            asked += den
+            // 図形の右へ 1 枚分はみ出す注記 (モデルの長さで一定)
+            val reach = 15000.0 + 400.0 * first
+            PaperLayoutPlanner.Content(labelOutlinesMm = listOf(listOf(PointXY(reach - 500.0, 6000.0), PointXY(reach, 6500.0))))
+        }
+        assertTrue(plan.scaleDen > first, "縮尺が ${plan.scaleDen} のまま (最初 $first)")
+        assertEquals(1, plan.sheets.size)
+        assertEquals(plan.scaleDen, asked.last(), "最後に注記を置いた縮尺で計画していない")
+    }
+
+    @Test
+    fun compactDrawingWithLabelsThatNeverFitReportsAReadableError() {
+        val pts = listOf(PointXY(0.0, 0.0), PointXY(15000.0, 0.0), PointXY(15000.0, 12000.0), PointXY(0.0, 12000.0))
+        val error = kotlin.runCatching {
+            PaperLayoutPlanner.plan(pts, Paper.A3_LAND, splitLongRoutes = false) { den ->
+                // 縮尺を下げても紙の 2 倍に広がる注記
+                PaperLayoutPlanner.Content(labelOutlinesMm = listOf(listOf(PointXY(0.0, 0.0), PointXY(900.0 * den, 0.0))))
+            }
+        }.exceptionOrNull()
+        assertTrue(error is DxfLayoutException, "読める失敗にならない: $error")
+    }
 }

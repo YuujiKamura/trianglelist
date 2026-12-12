@@ -18,6 +18,9 @@ import kotlin.math.sin
  * - 細長い路線図形（長辺/短辺 >= 2.2）: 主軸方向（PCA）を水平に寝かせる twist 角（DXF 51）を
  *   算出し、1シート2段または複数シート（Layout1, Layout2, ...）へ自動分割する。
  */
+/** 図面を用紙に割り付けられない。画面に理由を出して、アプリは落とさない。 */
+class DxfLayoutException(message: String) : IllegalStateException(message)
+
 object PaperLayoutPlanner {
 
     data class ViewportBand(
@@ -198,6 +201,27 @@ object PaperLayoutPlanner {
                 -dx * sin(effectiveAxisRad) + dy * cos(effectiveAxisRad))
         }
 
+        if (!useAlignedAxis) {
+            // 頂点から見積もった縮尺で注記まで 1 枚に収まらなければ、次の標準縮尺へ下げて置き直す
+            // 標準縮尺の最大 (1/2000) で打ち止め。それより粗いと寸法が読めない (7.75 も最大 1/1500)
+            val candidates = listOf(scaleDen) + STANDARD_SCALES.filter { it > scaleDen }
+            for (den in candidates) {
+                val placed = placeLabels(den)
+                val footprints = (modelPointsMm.map(::listOf) + placed.geometryOutlinesMm + placed.labelOutlinesMm)
+                    .map { outline -> bounds(outline.map(::project)) }
+                val startU = footprints.minOf { it.minU } - 2 * den
+                val endU = footprints.maxOf { it.maxU } + 2 * den
+                val needBandH = (footprints.maxOf { it.maxV } - footprints.minOf { it.minV }) / den + 4.0
+                if (endU - startU > usableW * den || needBandH > safeAboveTitleH) continue
+                val midV = (footprints.minOf { it.minV } + footprints.maxOf { it.maxV }) / 2.0
+                val center = uvToModel((startU + endU) / 2, midV)
+                val single = ViewportBand(usableLeft + usableW / 2, safeAboveTitleBottom + safeAboveTitleH / 2,
+                    usableW, safeAboveTitleH, center.x, center.y, safeAboveTitleH * den, twistDeg)
+                return PaperLayoutPlan(den, listOf(SheetPlan("Layout1", 1, 1, listOf(single))))
+            }
+            throw DxfLayoutException("DXF annotations exceed the single-sheet drawing area up to 1/${candidates.last()}")
+        }
+
         val content = placeLabels(scaleDen)
         val outlines = (modelPointsMm.map(::listOf) + content.geometryOutlinesMm + content.labelOutlinesMm)
             .map { outline -> outline.map(::project) }
@@ -218,8 +242,7 @@ object PaperLayoutPlanner {
                 center.x, center.y, height * scaleDen, twistDeg)
         }
 
-        if (!useAlignedAxis || fitsSingle) {
-            check(fitsSingle) { "DXF annotations exceed the single-sheet drawing area at 1/$scaleDen" }
+        if (fitsSingle) {
             val single = band((startU + endU - modelWidth) / 2, usableW, midV,
                 safeAboveTitleBottom, safeAboveTitleH, usableLeft)
             return PaperLayoutPlan(scaleDen, listOf(SheetPlan("Layout1", 1, 1, listOf(single))))
@@ -237,7 +260,7 @@ object PaperLayoutPlanner {
         val sheets = mutableListOf<SheetPlan>()
 
         fun addSheet(bands: List<ViewportBand>) {
-            check(sheets.size < conventions.maxSheets) { "DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$scaleDen" }
+            if (sheets.size >= conventions.maxSheets) throw DxfLayoutException("DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$scaleDen")
             val number = sheets.size + 1
             sheets += SheetPlan("Layout$number", number, 0, bands)
         }
@@ -279,7 +302,7 @@ object PaperLayoutPlanner {
 
         var cursor = startU
         while (cursor < endU - 1e-3) {
-            check(sheets.size < conventions.maxSheets) { "DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$scaleDen" }
+            if (sheets.size >= conventions.maxSheets) throw DxfLayoutException("DXF auto-layout exceeds ${conventions.maxSheets} sheets at 1/$scaleDen")
             val bands = mutableListOf<ViewportBand>()
             for (index in 0 until perSheet) {
                 if (cursor >= endU - 1e-3) break
