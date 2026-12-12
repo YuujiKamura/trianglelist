@@ -41,11 +41,17 @@ object TextFootprint {
      * alignH: 0=左 1=中央 2=右。alignV: 0=ベースライン 1=下 2=中央 3=上 (DXF と同じ)。
      */
     fun local(text: String, height: Double, alignH: Int, alignV: Int): LabelMetrics.InkBox {
+        // 寄せは送り幅 (空白を含む) で決まり、インクは前後の空白を除いた範囲に乗る。
+        // 寸法の文字列は先頭に空白を持つ (" 1.6") ので、空白まで箱に入れると短い辺で箱が辺より長くなる
         val w = width(text, height)
         val h = height(height)
         val left = when (alignH) { 1 -> -w / 2; 2 -> -w; else -> 0.0 }
         val bottom = when (alignV) { 2 -> -h / 2; 3 -> -h; else -> 0.0 }
-        return LabelMetrics.InkBox(left, left + w, bottom, bottom + h)
+        val lead = width(text.takeWhile { it == ' ' }, height)
+        val trail = width(text.takeLastWhile { it == ' ' }, height)
+        val inkLeft = if (lead + trail >= w) left else left + lead
+        val inkRight = if (lead + trail >= w) left + w else left + w - trail
+        return LabelMetrics.InkBox(inkLeft, inkRight, bottom, bottom + h)
     }
 
     /** 基準点 anchor のまわりに angleDeg 回した箱。 */

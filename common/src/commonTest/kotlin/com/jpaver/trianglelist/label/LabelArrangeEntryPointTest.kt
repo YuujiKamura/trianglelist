@@ -22,10 +22,15 @@ import kotlin.test.assertTrue
 class LabelArrangeEntryPointTest {
 
     private val NL = 10.toChar().toString()
-    private val csv = "1,6.0,5.0,4.0,-1,-1" + NL +
-        "2,5.0,4.0,3.5,1,1" + NL +
-        "3,4.0,3.5,3.0,1,2" + NL +
-        "4,3.5,3.0,2.5,2,1" + NL
+    // 幅 1.0 m・長さ 3 m の細い三角形が交互に並ぶ路線。寸法文字が辺に入りきらず、必ず重なる
+    private val csv = buildString {
+        val diag = kotlin.math.hypot(1.0, 3.0).toFloat()
+        append("1,1.0,3.0,$diag,-1,-1").append(NL)
+        for (n in 2..30) {
+            if (n % 2 == 0) append("$n,$diag,1.0,3.0,${n - 1},2").append(NL)
+            else append("$n,1.0,3.0,$diag,${n - 1},1").append(NL)
+        }
+    }
 
     @AfterTest
     fun restore() {

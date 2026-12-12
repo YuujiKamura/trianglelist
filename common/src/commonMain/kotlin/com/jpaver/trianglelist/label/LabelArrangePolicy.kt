@@ -79,6 +79,7 @@ object LabelArrange {
         if (!enabled) return
         LabelArrangeReset.reset(list)
         NumberCircleEscape.apply(list, NumberCircleEscape.solve(list, textSize))
-        DimensionTextEscape.apply(list, DimensionTextEscape.solve(list, textSize))
+        // 寸法値は候補 × 費用の最小化で決める (ADR 0012)
+        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize))
     }
 }
