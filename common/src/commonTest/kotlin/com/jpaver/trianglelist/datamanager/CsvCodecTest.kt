@@ -14,6 +14,21 @@ import kotlin.test.assertTrue
  */
 class CsvCodecTest {
 
+    @Test
+    fun paperTextSize_roundtrips_independently_of_screen_text_size() {
+        val legacy = "1,3.0,3.0,3.0,-1,-1\nTextSize, 30.0\n"
+        val doc = CsvCodec.parse(legacy + "TextSizeMm, 1.8\n")
+        assertEquals(30f, doc.textSize)
+        assertTrue(doc.postLines.isEmpty())
+        assertEquals(1.8f, doc.textSizeMm)
+        val baked = CsvCodec.bake(CsvCodec.build(doc), doc)
+        val serialized = CsvCodec.serialize(baked)
+        assertTrue(serialized.lineSequence().any { it == "TextSizeMm, 1.8" })
+        assertEquals(serialized, CsvCodec.serialize(CsvCodec.parse(serialized)))
+        assertTrue(CsvCodec.serialize(baked.copy(textSizeMm = null)).lineSequence().none { it.startsWith("TextSizeMm,") })
+        assertEquals(legacy, CsvCodec.serialize(CsvCodec.parse(legacy)))
+    }
+
     /** アプリ writeCSV (MainActivity:2745-2792) と同じ構成の完全形式 fixture */
     private val fullCsv =
         "koujiname, 工事A\n" +

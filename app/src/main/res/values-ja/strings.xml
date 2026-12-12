@@ -77,4 +77,8 @@
     <string name="action_save_xlsx">Xlsx出力</string>
     <string name="action_auto_arrange">寸法の自動配置</string>
     <string name="action_text_size_mm">寸法の紙面サイズ</string>
+    <string name="dxf_specify_text_size">文字サイズを指定する (DXF)</string>
+    <string name="dxf_text_size">DXF の寸法文字サイズ</string>
+    <string name="dxf_text_size_csv">CSV (%1$.1f mm)</string>
+    <string name="dxf_text_size_app">アプリ設定 (%1$.1f mm)</string>
 </resources>
