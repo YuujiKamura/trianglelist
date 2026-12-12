@@ -362,7 +362,7 @@ object LabelPlacer {
             val a = items[i].candidates[ci]
             val b = items[j].candidates[cj]
             var sum = 0.0
-            for (x in a.boxes) for (y in b.boxes) sum += overlap(x.penetrationDepth(y), w.labelOverlap)
+            for (x in a.boxes) for (y in b.boxes) sum += overlap(x.penetrationDepth(y), w.labelOverlap, 1e-9)
             for (s in a.leaders) {
                 for (y in b.boxes) if (leaderNear(y, s.first, s.second)) sum += w.leaderThroughLabel + w.perHit
                 for (t in b.leaders) if (crosses(s, t)) sum += w.leaderCrossesLeader + w.perHit
@@ -378,8 +378,8 @@ object LabelPlacer {
                 for (ref in grid.query(box.center.x - r, box.center.y - r, box.center.x + r, box.center.y + r).distinct()) {
                     sum += when (ref.kind) {
                         0 -> { val s = segments[ref.index]; if (isOwn(item, s)) 0.0 else overlap(box.penetrationDepthSegment(s.first, s.second), w.edgeOverlap) }
-                        1 -> { val (c, rad) = circles[ref.index]; overlap(box.penetrationDepthCircle(c, rad), w.circleOverlap) }
-                        else -> overlap(box.penetrationDepth(boxes[ref.index]), w.labelOverlap)
+                        1 -> { val (c, rad) = circles[ref.index]; overlap(box.penetrationDepthCircle(c, rad), w.circleOverlap, 1e-9) }
+                        else -> overlap(box.penetrationDepth(boxes[ref.index]), w.labelOverlap, 1e-9)
                     }
                 }
             }
@@ -396,8 +396,9 @@ object LabelPlacer {
             return sum
         }
 
-        private fun overlap(depth: Double?, weight: Double): Double =
-            if (depth == null || depth <= touch) 0.0 else weight * (1.0 + depth / h) + w.perHit
+        /** 文字が辺に接するのは正常 (touch まで許す)。文字どうし・丸とは少しでも重なれば当たり (limit = 0)。 */
+        private fun overlap(depth: Double?, weight: Double, limit: Double = touch): Double =
+            if (depth == null || depth <= limit) 0.0 else weight * (1.0 + depth / h) + w.perHit
 
         private fun deep(depth: Double?): Boolean = depth != null && depth > touch
 

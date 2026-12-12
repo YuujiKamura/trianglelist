@@ -510,6 +510,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val flags = RouteDeductionFlags(textscale_, RED, ::deductionLabelLine)
             // 控除の旗は、この帯がすでに描く寸法・番号丸・引出線をよける
             val bandLabels = filter(::isRouteAnnotation).map(::routeOutline).filter { it.isNotEmpty() }
+            val bandShapes = filterIsInstance<DrawPrim.Hatch>().map { it.points }
             val bandPoints = flatMap(::routeOutline)
             val bandBounds = if (bandPoints.isEmpty()) null else doubleArrayOf(
                 bandPoints.minOf { it.x }, bandPoints.minOf { it.y }, bandPoints.maxOf { it.x }, bandPoints.maxOf { it.y })
@@ -520,7 +521,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 deduction.pointFlag = source.pointFlag.rotate(origin, angle)
                 // The DXF box writer reverses the stored angle.
                 deduction.shapeAngle = -(source.shapeAngle) + angle
-                addAll(flags.place(deduction, bandLabels, bandBounds))
+                addAll(flags.place(deduction, bandLabels, bandBounds, bandShapes))
                 when (deduction.type) {
                     "Circle" -> add(DrawPrim.Circle(deduction.point, deduction.lengthX / 2, RED))
                     "Box" -> {

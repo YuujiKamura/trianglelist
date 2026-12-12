@@ -18,7 +18,12 @@ internal class RouteDeductionFlags(
      * obstacles are outlines of what the band already draws (dimension text, number circles, leaders):
      * the flag's text and leader keep off them when a clear position exists (2026-12-12 D route Layout5).
      */
-    fun place(deduction: Deduction, obstacles: List<List<PointXY>> = emptyList(), bounds: DoubleArray? = null): List<DrawPrim> {
+    fun place(
+        deduction: Deduction,
+        obstacles: List<List<PointXY>> = emptyList(),
+        bounds: DoubleArray? = null,
+        shapes: List<List<PointXY>> = emptyList(),
+    ): List<DrawPrim> {
         val original = deduction.pointFlag
         val height = textHeight.toDouble()
         val textWidth = TextFit.estimateWidth(deduction.infoStr, CapHeight(textHeight)).toDouble()
@@ -64,9 +69,23 @@ internal class RouteDeductionFlags(
         val reach = AVOID_ROWS * 1.5 * height + textWidth + height * 4 + deduction.point.lengthTo(original)
         val nearObstacles = obstacles.filter { o -> o.any { kotlin.math.abs(it.x - original.x) <= reach && kotlin.math.abs(it.y - original.y) <= reach } }
         val obstacleExtents = nearObstacles.map(::extent)
+        val nearShapes = shapes.filter { o -> o.any { kotlin.math.abs(it.x - original.x) <= reach && kotlin.math.abs(it.y - original.y) <= reach } }
+        val shapeExtents = nearShapes.map(::extent)
         fun obstacleHits(candidate: Flag): Int {
             val e = extentOf(candidate)
             return nearObstacles.indices.count { overlaps(e, obstacleExtents[it]) && hitsObstacle(candidate, nearObstacles[it]) }
+        }
+        // 旗の文字と棚は図形 (三角形・台形) の外に出す。引出線は図形を渡ってよい (2026-12-12 ユーザー「旗揚を外に出してくれれば読める」)
+        fun outsideShapes(candidate: Flag): Boolean {
+            val box = candidate.box
+            val r = kotlin.math.hypot(box.widthMm, box.heightMm) / 2
+            val e = doubleArrayOf(box.center.x - r, box.center.y - r, box.center.x + r, box.center.y + r)
+            return nearShapes.indices.none { i ->
+                val poly = nearShapes[i]
+                overlaps(e, shapeExtents[i]) && (
+                    poly.indices.any { box.intersectsSegment(poly[it], poly[(it + 1) % poly.size]) } ||
+                        insidePolygon(box.center, poly))
+            }
         }
         // 帯の外形 (bounds) を広げない位置だけを、よけるための候補にする (広げると用紙の割り付けが変わる)
         fun insideBounds(candidate: Flag): Boolean {
@@ -77,12 +96,12 @@ internal class RouteDeductionFlags(
         fun clearOfFlags(candidate: Flag) = placed.none { coversFlag(candidate, it) || coversFlag(it, candidate) }
 
         val asDrawn = flagAt(original)
-        val selected = if (clearOfFlags(asDrawn) && obstacleHits(asDrawn) == 0) asDrawn else {
+        val selected = if (clearOfFlags(asDrawn) && obstacleHits(asDrawn) == 0 && outsideShapes(asDrawn)) asDrawn else {
             val rowStep = 1.5 * height
             val highest = (placed.map { maxOf(it.box.center.y + it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) } + original.y).maxOf { it }
             val lowest = (placed.map { minOf(it.box.center.y - it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) } + original.y).minOf { it }
             val positions = sequence {
-                for (row in 1..12) {
+                for (row in 1..AVOID_ROWS) {
                     val step = row * rowStep
                     yield(original.plus(0.0, step))
                     yield(original.plus(0.0, -step))
@@ -96,11 +115,12 @@ internal class RouteDeductionFlags(
             val clearShelves = candidates.filter { candidate -> placed.none { coversFlag(candidate, it) } }
             // If the deduction itself lies under another flag, its leader starts in that footprint.
             val ordered = clearShelves.filter { candidate -> placed.none { coversFlag(it, candidate) } } + clearShelves
-            // Nearest position (within AVOID_ROWS rows, so the band does not grow) that also keeps off
-            // the band's own labels; else the first position clear of other flags, as before.
-            val nearby = candidates.take(1 + AVOID_ROWS * 4).toSet()
-            val near = ordered.filter { it in nearby && (it === candidates[0] || insideBounds(it)) }
-            near.firstOrNull { obstacleHits(it) == 0 } ?: near.minByOrNull { obstacleHits(it) } ?: ordered.firstOrNull() ?: asDrawn
+            // 近い順に、図形の外で寸法などにも当たらない位置。帯の外形を広げない位置を先に探す
+            val outside = ordered.filter(::outsideShapes)
+            outside.firstOrNull { insideBounds(it) && obstacleHits(it) == 0 }
+                ?: outside.firstOrNull { obstacleHits(it) == 0 }
+                ?: outside.minByOrNull { obstacleHits(it) }
+                ?: ordered.firstOrNull() ?: asDrawn
         }
         placed += selected
         return listOf(selected.leader, selected.shelf, selected.text)
@@ -108,7 +128,18 @@ internal class RouteDeductionFlags(
 
     companion object {
         /** 控除の旗を、帯の寸法などをよけるために動かす段数の上限 (1 段 = 文字高の 1.5 倍)。 */
-        const val AVOID_ROWS = 6
+        const val AVOID_ROWS = 20
+
+        fun insidePolygon(p: PointXY, poly: List<PointXY>): Boolean {
+            var inside = false
+            var j = poly.size - 1
+            for (i in poly.indices) {
+                val a = poly[i]; val b = poly[j]
+                if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside
+                j = i
+            }
+            return inside
+        }
 
         /** Proper crossing of segments p1-p2 and q1-q2 (touching ends do not count). */
         fun crosses(p1: PointXY, p2: PointXY, q1: PointXY, q2: PointXY): Boolean {

@@ -222,6 +222,28 @@ class DimensionPlacerTest {
         assertTrue(hits.isEmpty(), "測点名に重なる寸法: $hits")
     }
 
+    @Test
+    fun 中の番号丸が辺に掛かるなら入る所へ寄せる() {
+        // 置いた所では辺に掛かるが、内接円の中心なら収まる (D 路線 318 は紙で 0.47 mm 掛かっていた、2026-12-12 Codex 検査)
+        val ts = 0.625f
+        val r = ts * 0.85
+        val list = load(around321)
+        val t = list.getBy(1) // D 路線 318
+        fun clearance() = t.edges().minOf { e ->
+            val a = e.left; val b = e.right
+            val dx = b.x - a.x; val dy = b.y - a.y
+            val u = (((t.pointnumber.x - a.x) * dx + (t.pointnumber.y - a.y) * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+            kotlin.math.hypot(a.x + u * dx - t.pointnumber.x, a.y + u * dy - t.pointnumber.y)
+        } - r
+        // 自動の位置 (autoAlign) が辺寄りに置いた状態を作る: 重心から A 辺の中点へ 6 割寄せる
+        val midA = PointXY((t.point[0].x + t.pointAB.x) / 2, (t.point[0].y + t.pointAB.y) / 2)
+        t.pointnumber = PointXY(t.pointcenter.x + (midA.x - t.pointcenter.x) * 0.6, t.pointcenter.y + (midA.y - t.pointcenter.y) * 0.6)
+        assertTrue(t.containsPoint(t.pointnumber) && clearance() < 0, "前提: 中にあって辺に掛かる (${clearance()})")
+        LabelArrange.run(edit(list), ts, enabled = true)
+        assertTrue(t.containsPoint(t.pointnumber), "丸は中のまま")
+        assertTrue(clearance() >= -ts * 0.02, "丸が辺に掛かる (${clearance()})")
+    }
+
     // D 路線 327〜331 (2026-12-12): 329 の番号丸の引出線が寸法 1.0 を貫き、3.15 の旗揚げ線とも交わっていた。
     private val around329 = listOf(
         "1, 2.34, 5.31, 5.0, -1, -1, No.44, 0.34432, 1.87658, false, 4, 0, 0, 0, 3, 3, 3, 1, 0, 2, false, false, 139.99599, 697.6522, 81.39248, -86.44071",

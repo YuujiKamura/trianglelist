@@ -87,8 +87,9 @@ object DimensionPlacer {
         list.forEachItemIndexed { num, shape ->
             shape.applyDimTextSize(textSize)
             shape.edges().forEach { segments += it.left to it.right }
-            // 図形の外へ引き出した番号丸は、寸法と一緒に置き場所を選ぶ。中にある丸は動かさない
-            if (shape is Triangle && !shape.pointNumber.flag.isMovedByUser && !shape.containsPoint(shape.pointnumber)) escaped += num to shape
+            // 図形の外へ引き出した番号丸と、中にあっても自分の辺に掛かる番号丸は、寸法と一緒に置き場所を選ぶ
+            if (shape is Triangle && !shape.pointNumber.flag.isMovedByUser &&
+                (!shape.containsPoint(shape.pointnumber) || ownClearance(shape, shape.pointnumber, radius) < -h * 0.02)) escaped += num to shape
             else circles += shape.pointNumberAnchor() to radius
             val specs = shape.emitDimensionSpecs(1f, 0)
             if (shape !is Triangle) {
@@ -203,6 +204,13 @@ object DimensionPlacer {
         return picked
     }
 
+    /** 自分の辺に丸が掛かる時の費用 (辺への重なり 1 件と同じ重さ)。 */
+    private const val OWN_EDGE_PENALTY = 108.0
+
+    /** 丸 (中心 p、半径 radius) と三角形 t の辺との余白。負なら辺に掛かる。 */
+    private fun ownClearance(t: Triangle, p: PointXY, radius: Double): Double =
+        t.edges().minOf { segmentDistance(p, it.left, it.right) } - radius
+
     private fun incenter(t: Triangle): PointXY? {
         val a = t.point[0]; val b = t.pointAB; val c = t.pointBC
         val la = b.lengthTo(c); val lb = c.lengthTo(a); val lc = a.lengthTo(b)
@@ -260,15 +268,22 @@ object DimensionPlacer {
         fun candidate(p: PointXY, w: DoubleArray?, preference: Double): Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate> {
             val tip = tipPoint(w)
             val inOther = others.any { it.containsPoint(p) }
+            val inside = t.containsPoint(p)
             return (p to w) to LabelPlacer.Candidate(
                 LabelBox(p, radius * 2, radius * 2),
-                listOf(tip to p.offset(tip, radius)),
-                preference + (if (inOther) 4.0 else 0.0) + (if (w != null) 0.3 else 0.0),
+                if (inside) emptyList() else listOf(tip to p.offset(tip, radius)),
+                preference + (if (inOther) 4.0 else 0.0) + (if (w != null) 0.3 else 0.0) +
+                    // 自分の辺は箱ではなく丸で測る (LabelPlacer は自分の辺を数えない)
+                    (if (ownClearance(t, p, radius) < -radius * 0.04) OWN_EDGE_PENALTY else 0.0),
             )
         }
         val pc = t.pointcenter
         val d = pc.lengthTo(pn)
         val current = candidate(pn, keepTip, 0.0)
+        // 中にある丸は、収まる中の位置だけから選ぶ
+        if (t.containsPoint(pn)) return listOf(current) + insideOptions(t, radius).map { p ->
+            (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.5)
+        }
         if (d <= radius * 2) return listOf(current)
         val base = kotlin.math.atan2(pn.y - pc.y, pn.x - pc.x)
         val places = CIRCLE_TURNS.flatMap { turn -> CIRCLE_REACH.map { turn to it } }.mapNotNull { (turn, reach) ->
