@@ -1,0 +1,32 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_gravity="bottom|center_horizontal" android:layout_margin="12dp"
+    android:background="@drawable/preview_panel" android:elevation="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingVertical="10dp">
+        <TextView android:id="@+id/preview_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:fontFamily="sans-serif-medium"
+            android:textSize="18sp" android:textColor="#FFFFFF" android:text="@string/preview_intro"/>
+        <TextView android:id="@+id/preview_hint" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginVertical="5dp"
+            android:fontFamily="sans-serif" android:textSize="14sp" android:textColor="#CBDEDF"
+            android:accessibilityLiveRegion="polite" android:text="@string/preview_description"/>
+        <LinearLayout android:id="@+id/preview_switch" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:visibility="gone" android:orientation="horizontal">
+            <Button android:id="@+id/preview_before" style="@style/LabelAction"
+                android:background="@drawable/preview_chip" android:text="@string/preview_before"/>
+            <Button android:id="@+id/preview_after" style="@style/LabelAction"
+                android:layout_marginStart="6dp" android:background="@drawable/preview_chip" android:text="@string/preview_after"/>
+        </LinearLayout>
+        <CheckBox android:id="@+id/preview_keep" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:visibility="gone"
+            android:checked="true" android:text="@string/preview_keep" android:fontFamily="sans-serif"
+            android:textColor="#E2F1F0" android:buttonTint="#94F4D7" android:textSize="14sp"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <Button android:id="@+id/preview_cancel" style="@style/LabelAction" android:text="@string/preview_later"/>
+            <Button android:id="@+id/preview_apply" style="@style/LabelAction" android:text="@string/preview_try"
+                android:background="@drawable/preview_chip" android:textColor="#94F4D7"/>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

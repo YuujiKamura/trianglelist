@@ -135,6 +135,9 @@ class MyView(context: Context, attrs: AttributeSet?) :
     var colorindex_ = 4
 
     var myScale = 1f
+    internal var previewActive = false
+    internal var previewChanges = emptyMap<Int, Set<Int>>()
+    private val previewGreen = Color.rgb(112, 245, 190)
     var trianglelist: TriangleList = TriangleList()
     var myDeductionList: DeductionList = DeductionList()
 
@@ -337,7 +340,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
             }
             2 -> {
                     this.scaleGestureDetector.onTouchEvent(event)
-                    this.rotateGestureDetector.onTouchEvent(event)
+                    if (!previewActive) this.rotateGestureDetector.onTouchEvent(event)
 
                     if (!isScaleBegin) {
                         isViewScaling = true
@@ -351,7 +354,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
         }
 
         if( event.action == ACTION_UP ) {
-            if (isScaleBegin) {
+            if (isScaleBegin && !previewActive) {
                 (context as? MainActivity)?.onGestureEnd()
             }
             isScaleBegin = false
@@ -360,7 +363,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
             // 指を離した所で保存要求を出す。ピンチ回転/ズーム・タップ選択など
             // setCommonFabListener を通らない操作をここで拾う。実際に書くかは
             // 内容比較が決めるので、view 操作だけで何も変わっていなければ書かれない。
-            (context as? MainActivity)?.requestAutosave()
+            if (!previewActive) (context as? MainActivity)?.requestAutosave()
         }
 
         return true
@@ -434,7 +437,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
     }
 
     override fun onSingleTapUp(e: MotionEvent): Boolean {
-        (context as MainActivity).setTargetEditText(zoomSize*0.5f)
+        if (!previewActive) (context as MainActivity).setTargetEditText(zoomSize*0.5f)
         return true
 
     }
@@ -445,7 +448,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
         p2: Float,
         p3: Float
     ): Boolean {
-        if( ( p3 * p3 ) > 10000000f && !(context as MainActivity).deductionMode ) (context as MainActivity).fabReplace()
+        if( !previewActive && ( p3 * p3 ) > 10000000f && !(context as MainActivity).deductionMode ) (context as MainActivity).fabReplace()
         return true
     }
 
@@ -711,12 +714,23 @@ class MyView(context: Context, attrs: AttributeSet?) :
         if(tri.dim.horizontal.c > 2) canvas.drawPath(makePath(placeC), paintLine)
 
         // 番号
+        val changed = if (isPrintPDF_) null else previewChanges[tri.mynumber]
+        val normal = paintDim.color
+        val numberColor = paintB.color
+        if (changed?.contains(-1) == true) {
+            paintDim.color = previewGreen
+            paintB.color = previewGreen
+        }
         drawTriangleNumber(canvas, tri, paintDim, paintB)
+        paintB.color = numberColor
+        paintDim.color = if (changed?.contains(0) == true) previewGreen else normal
 
         // 寸法
         if(tri.mynumber == 1 || tri.connectionSide > 2 || tri.cParam_.type != 0 )
             drawDigits( canvas, la, makePath(placeA), placeA.offsetH, placeA.offsetV, paintDim, margin )
+        paintDim.color = if (changed?.contains(1) == true) previewGreen else normal
         drawDigits( canvas, lb, makePath(placeB), placeB.offsetH, placeB.offsetV, paintDim, margin )
+        paintDim.color = if (changed?.contains(2) == true) previewGreen else normal
         drawDigits( canvas, lc, makePath(placeC), placeC.offsetH, placeC.offsetV, paintDim, margin )
         paintDim.color = savedDimColor
 
