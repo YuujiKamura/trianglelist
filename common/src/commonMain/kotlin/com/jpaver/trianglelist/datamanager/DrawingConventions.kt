@@ -30,12 +30,6 @@ data class DrawingConventions(
     val routeEmptyAreaWeight: Double = 0.6,
     val routeStartText: String = "始点",
     val routeEndText: String = "終点",
-    /**
-     * 文字は紙の下辺か右辺から読める向きに置く。縦は右辺から (下から上へ) 読み、
-     * 垂直から左上->右下へこの角度までも右辺から読む側に寄せる。読める範囲は (-90+これ, 90+これ] 度。
-     * 出典: JIS B 0001:2019 の寸法数値の向き (MONOist「3D CADとJIS製図(8)」の抜粋で確認、原文は未確認)。
-     */
-    val readableFromRightSlackDeg: Double = 30.0,
 ) {
     companion object {
         val STANDARD = DrawingConventions()

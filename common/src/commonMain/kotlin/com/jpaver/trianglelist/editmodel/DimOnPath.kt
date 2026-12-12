@@ -8,8 +8,10 @@ data class DimOnPath(
     var horizontal: Int = 0,
     private var dimheight: Double = 0.05,
     var text: String = "",
-    /** 測点名の文字の頭を向ける点 (図形の内側)。DimensionLayout.layout の forward と同じ */
-    var forward: com.example.trilib.PointXY? = null
+    /** 測点名と A 辺の文字の頭を向ける点 (図形の内側)。DimensionLayout.layout の forward と同じ */
+    var forward: com.example.trilib.PointXY? = null,
+    /** ビューの右向き (省略時 +x)。文字の向きは DimensionLayout.reversed だけで決める (ADR 0011) */
+    var viewRight: com.example.trilib.PointXY? = null
 ) {
 
     var pointA: com.example.trilib.PointXY = com.example.trilib.PointXY(0f, 0f)
@@ -63,11 +65,7 @@ data class DimOnPath(
 
         setPointAB( outerleft, outerright )
         val f = forward
-        val swap = if (f != null) {
-            val dx = pointB.x - pointA.x
-            val dy = pointB.y - pointA.y
-            dx * (f.y - pointA.y) - dy * (f.x - pointA.x) < 0.0
-        } else pointA.y < pointB.y
+        val swap = if (f != null) !com.jpaver.trianglelist.label.DimensionLayout.headsToward(pointA, pointB, f) else pointA.y < pointB.y
         if( swap ) pointA.flip( pointB )
     }
 
@@ -90,7 +88,7 @@ data class DimOnPath(
         }
 
         // 上下逆さまにならない様に反転
-        if( pointA.x >= pointB.x ){ // 夾角の、 1:外、3:内
+        if( com.jpaver.trianglelist.label.DimensionLayout.reversed(pointA, pointB, viewRight, forward) ){ // 夾角の、 1:外、3:内
             clockwise = "A" // ANTI CLOCKWISE
             offsetH = -offsetH
             val tmp = pointA
@@ -150,10 +148,10 @@ data class DimOnPath(
         // 外側
         if (vertical == OUTER) {
             // 基準線が右向き の場合
-            return if ( rightP.isVectorToRight(leftP) ) LOWER else UPPER
+            return if ( com.jpaver.trianglelist.label.DimensionLayout.reversed(leftP, rightP, viewRight, forward) ) LOWER else UPPER
         }
 
         // 内側
-        return if ( rightP.isVectorToRight(leftP) ) UPPER else LOWER
+        return if ( com.jpaver.trianglelist.label.DimensionLayout.reversed(leftP, rightP, viewRight, forward) ) UPPER else LOWER
     }
 }

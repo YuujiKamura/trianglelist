@@ -50,8 +50,6 @@ sealed interface DrawPrim {
         val alignV: Int = 0,
         val angle: Double = 0.0,
         val scale: Float = 1f,
-        /** 向きに意味がある文字 (測点名: 頭が終点を向く)。逆さの文字を起こす処理をかけない */
-        val keepDirection: Boolean = false,
     ) : DrawPrim
 
     data class Hatch(

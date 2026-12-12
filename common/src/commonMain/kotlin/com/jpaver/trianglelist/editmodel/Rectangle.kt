@@ -208,37 +208,25 @@ class Rectangle(
         val dh = dimHeight.toDouble()
         val specs = mutableListOf<DimensionSpec>()
 
-        // 2026-06-19: 幅員寸法と測点は「上辺(C辺)」の向きに固定する (yuuji 指示)
-        // [可読性拡張]: 指定された閾値 (dimThresholdAngle) を下限に、それを超える下向きの傾きは
-        // 180度反転して「上向き」を維持する。
-        val rawTopAngle = getLine(2).getAngle()
-        val thresh = dimThresholdAngle.toDouble()
-        val topSideAngle = run {
-            var a = rawTopAngle
-            while (a <= -180.0) a += 360.0
-            while (a > 180.0) a -= 360.0
-            if (a > thresh) a - 180.0
-            else if (a < -thresh) a + 180.0
-            else a
-        }
+        // 文字の向きは DimensionLayout の 1 か所で決まる (ADR 0011)。幅員の辺はどれもほぼ平行なので、
+        // 旧来の「上辺の向きに固定」(2026-06-19) と同じく全部同じ向きに揃う。
 
-        fun spec(side: Int, line: Line, v: Int, h: Int, fixedAngle: Double? = null): DimensionSpec {
+        fun spec(side: Int, line: Line, v: Int, h: Int): DimensionSpec {
             val place = com.jpaver.trianglelist.label.DimensionLayout.layout(line.right, line.left, v, h, ds, dh, 0.0)
             val len = (line.left.lengthTo(line.right) / scale).toFloat()
-            val ang = fixedAngle ?: line.left.calcDimAngle(line.right)
-            return DimensionSpec(side, len.formattedString(2), place, ang, h, v, h > 2)
+            return DimensionSpec(side, len.formattedString(2), place, place.angle, h, v, h > 2)
         }
 
-        if (nodeA == null || cParam_.type != 0) specs.add(spec(0, Line(g.pointDA, g.pointAB), dimVertical.a, dimHorizontal.a, topSideAngle))
-        specs.add(spec(2, Line(g.pointBC, g.pointCD), dimVertical.c, dimHorizontal.c, topSideAngle))
+        if (nodeA == null || cParam_.type != 0) specs.add(spec(0, Line(g.pointDA, g.pointAB), dimVertical.a, dimHorizontal.a))
+        specs.add(spec(2, Line(g.pointBC, g.pointCD), dimVertical.c, dimHorizontal.c))
         if (showSide3) {
-            specs.add(spec(3, Line(g.pointCD, g.pointDA), dimVerticalD, dimHorizontalD, topSideAngle))
+            specs.add(spec(3, Line(g.pointCD, g.pointDA), dimVerticalD, dimHorizontalD))
         }
 
         val spine = getSpine()
         val placeB = com.jpaver.trianglelist.label.DimensionLayout.layout(spine.right, spine.left, dimVertical.b, dimHorizontal.b, ds, dh, 0.0)
         val extLen = (height / scale).toFloat()
-        specs.add(DimensionSpec(1, extLen.formattedString(2), placeB, spine.left.calcDimAngle(spine.right), dimHorizontal.b, dimVertical.b, dimHorizontal.b > 2))
+        specs.add(DimensionSpec(1, extLen.formattedString(2), placeB, placeB.angle, dimHorizontal.b, dimVertical.b, dimHorizontal.b > 2))
 
         // 測点 (Station Flag) - 2026-06-19 SoT 統合
         if (name.isNotEmpty()) {
@@ -249,7 +237,7 @@ class Rectangle(
                 ds, dh, 0.0, name, geo().pointBC
             )
             // 測点も補正済み角度に固定
-            specs.add(DimensionSpec(4, name, placeS, topSideAngle, dimHorizontal.s, com.jpaver.trianglelist.label.DimensionLayout.SIDE_SOKUTEN, true))
+            specs.add(DimensionSpec(4, name, placeS, placeS.pointB.calcSokAngle(placeS.pointA, sokutenListVector), dimHorizontal.s, com.jpaver.trianglelist.label.DimensionLayout.SIDE_SOKUTEN, true))
         }
 
         return specs

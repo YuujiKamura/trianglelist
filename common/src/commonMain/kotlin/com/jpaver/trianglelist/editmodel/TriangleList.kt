@@ -1214,7 +1214,22 @@ open class TriangleList : EditList<Triangle> {
             ti.mynumber = start + i
             rev.trilist.add(ti)
         }
+        rev.relinkNodes(trilist)
         return rev
+    }
+
+    /**
+     * 複製した図形の親子の参照を、複製元 (originals、同じ並び) から複製側の図形へ付け替える。
+     * 複製元を指したままだと、親子をたどる処理 (setChildsToAllParents 後の寸法の内外など) が複製元を見て狂う。
+     */
+    private fun relinkNodes(originals: List<Triangle>) {
+        fun map(n: CycleShape?): CycleShape? {
+            val i = originals.indexOfFirst { it === n }
+            return if (i >= 0) trilist[i] else n
+        }
+        for (t in trilist) {
+            t.node.a = map(t.node.a); t.node.b = map(t.node.b); t.node.c = map(t.node.c); t.node.d = map(t.node.d)
+        }
     }
 
     /**

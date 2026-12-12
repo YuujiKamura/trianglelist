@@ -217,7 +217,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
     override fun emitDimensionSpecs(scale: Float, sokutenListVector: Int): List<DimensionSpec> {
         val s = scaleFactor.toDouble()
         val dh = dimHeight.toDouble()
-        val placeA = com.jpaver.trianglelist.label.DimensionLayout.layout(pointAB, point[0], dim.vertical.a, dim.horizontal.a, s, dh, 0.0)
+        val placeA = com.jpaver.trianglelist.label.DimensionLayout.layout(pointAB, point[0], dim.vertical.a, dim.horizontal.a, s, dh, 0.0, forward = pointBC)
         val placeB = com.jpaver.trianglelist.label.DimensionLayout.layout(pointBC, pointAB, dim.vertical.b, dim.horizontal.b, s, dh, 0.0)
         val placeC = com.jpaver.trianglelist.label.DimensionLayout.layout(point[0], pointBC, dim.vertical.c, dim.horizontal.c, s, dh, 0.0)
         this.setLengthStr()
@@ -230,10 +230,10 @@ class Triangle : CycleShape, Cloneable<Triangle> {
         // が既に同じ理由で connectionType_ も見る修正済み、emitA だけ漏れていた)。
         val emitA = (nodeA == null && node.a == null) || connectionSide > 2 || connectionType_ > 0
         if (emitA) {
-            specs.add(DimensionSpec(0, strLengthA, placeA, pointAB.calcDimAngle(pointCA), dim.horizontal.a, dim.vertical.a, dim.horizontal.a > 2))
+            specs.add(DimensionSpec(0, strLengthA, placeA, placeA.angle, dim.horizontal.a, dim.vertical.a, dim.horizontal.a > 2))
         }
-        specs.add(DimensionSpec(1, strLengthB, placeB, pointBC.calcDimAngle(pointAB), dim.horizontal.b, dim.vertical.b, dim.horizontal.b > 2))
-        specs.add(DimensionSpec(2, strLengthC, placeC, pointCA.calcDimAngle(pointBC), dim.horizontal.c, dim.vertical.c, dim.horizontal.c > 2))
+        specs.add(DimensionSpec(1, strLengthB, placeB, placeB.angle, dim.horizontal.b, dim.vertical.b, dim.horizontal.b > 2))
+        specs.add(DimensionSpec(2, strLengthC, placeC, placeC.angle, dim.horizontal.c, dim.vertical.c, dim.horizontal.c > 2))
 
         // 測点 (Station Flag) - 2026-06-19 SoT 統合
         if (name.isNotEmpty()) {

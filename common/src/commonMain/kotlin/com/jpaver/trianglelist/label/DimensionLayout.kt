@@ -13,7 +13,9 @@ data class DimensionPlacement(
     val verticalDxf: Int,
     val pointA: PointXY,
     val pointB: PointXY,
-    val clockwise: String
+    val clockwise: String,
+    /** 文字の角度 (度、0..360)。pointA -> pointB の向き。書き出しはこれをそのまま使う */
+    val angle: Double = 0.0
 )
 
 /**
@@ -61,7 +63,8 @@ object DimensionLayout {
         dimheight: Double = 0.05,
         gapPaperMm: Double = 0.0,
         text: String = "",
-        forward: PointXY? = null
+        forward: PointXY? = null,
+        viewRight: PointXY? = null
     ): DimensionPlacement {
         val offsetUpper = -dimheight * 0.2
         val offsetLower = dimheight * 0.9
@@ -95,13 +98,7 @@ object DimensionLayout {
             // forward (測点を持つ図形の内側 = 次の番号 = 終点の側) があれば頭をそちらへ向ける。
             // 無ければ従来どおり y 降順 (横に流れる路線で上下逆さまにならない) に正規化する。
             // y 降順は路線を回して置くと辺のわずかな傾きで向きが入れ替わる (2026-12-12 実例の本線)。
-            val swap = if (forward != null) {
-                val dx = pointB.x - pointA.x
-                val dy = pointB.y - pointA.y
-                dx * (forward.y - pointA.y) - dy * (forward.x - pointA.x) < 0.0
-            } else {
-                pointA.y < pointB.y
-            }
+            val swap = if (forward != null) !headsToward(pointA, pointB, forward) else pointA.y < pointB.y
             if (swap) {
                 val tmp = pointA
                 pointA = pointB
@@ -136,7 +133,7 @@ object DimensionLayout {
 
             // 上下逆さまにならない様に反転 (DimOnPath は AB swap + offsetH 符号反転 +
             // offsetV の入れ替えのみ。vertical 変数は反転しない)
-            if (pointA.x >= pointB.x) {
+            if (reversed(pointA, pointB, viewRight, forward)) {
                 clockwise = "A"
                 offsetH = -offsetH
                 val tmp = pointA
@@ -165,10 +162,11 @@ object DimensionLayout {
             dimpoint = dimpoint,
             offsetH = offsetH,
             offsetV = offsetV,
-            verticalDxf = verticalDxf(leftP, rightP, v),
+            verticalDxf = verticalDxf(reversed(leftP, rightP, viewRight, forward), v),
             pointA = pointA,
             pointB = pointB,
-            clockwise = clockwise
+            clockwise = clockwise,
+            angle = textAngle(pointA, pointB)
         )
     }
 
@@ -196,11 +194,44 @@ object DimensionLayout {
         )
     }
 
-    // 基準線の方向が右向きか左向きかで上下を反転する (DXF の垂直位置合わせコード)
-    private fun verticalDxf(leftP: PointXY, rightP: PointXY, vertical: Int): Int {
-        if (vertical == OUTER) {
-            return if (rightP.isVectorToRight(leftP)) LOWER else UPPER
-        }
-        return if (rightP.isVectorToRight(leftP)) UPPER else LOWER
+    // 文字を裏返したかで上下を反転する (DXF の垂直位置合わせコード)。置く側は辺に対して変わらない
+    private fun verticalDxf(reversed: Boolean, vertical: Int): Int {
+        if (vertical == OUTER) return if (reversed) LOWER else UPPER
+        return if (reversed) UPPER else LOWER
     }
+
+    /** a -> b の向き (度、0..360)。式は旧 calcDimAngle と同じで、向きが変わらない文字の数値を保つ */
+    private fun textAngle(a: PointXY, b: PointXY): Double {
+        var angle = -(kotlin.math.atan2(b.x - a.x, b.y - a.y) * 180 / kotlin.math.PI) + 90.0
+        if (angle < 0.0) angle += 360.0
+        if (angle >= 360.0) angle -= 360.0
+        return angle
+    }
+
+    /** 縦の文字を右から読む側に寄せる幅 (度)。JIS B 0001:2019 の寸法数値の向き (MONOist の抜粋で確認、原文未確認) */
+    const val READABLE_SLACK_DEG = 30.0
+
+    /**
+     * 文字の読む向きの規則 (ADR 0011)。アプリで文字の向きを決めるのはここだけ。
+     * from -> to に沿って書く文字を裏返すべきか。
+     *  - forward がある文字 (A 辺の寸法) は、ビューの上で縦に近い (右向きと 45 度を超えて交わる) とき
+     *    図形の進む向きに従い、文字の頭を forward の側 (自分の図形の内側 = 終点の側) へ向ける。
+     *    横に近い A 辺は下の規則のまま (頭を内側へ向けると逆さになるため)。
+     *  - それ以外はビューの右向き viewRight (省略時はモデルの +x = 画面の右) から見た角度が
+     *    [-90+30, 90+30) に入るように置く。紙の下辺か右辺から読め、縦は下から上へ読む。
+     * 自動割り付けは区間を回して置くので、その区間を置いた用紙の右向き (モデルでの向き) を viewRight に渡す。
+     */
+    fun reversed(from: PointXY, to: PointXY, viewRight: PointXY?, forward: PointXY? = null): Boolean {
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val view = if (viewRight == null) 0.0 else kotlin.math.atan2(viewRight.y, viewRight.x) * 180 / kotlin.math.PI
+        val a = ((kotlin.math.atan2(dy, dx) * 180 / kotlin.math.PI - view) % 360.0 + 540.0) % 360.0 - 180.0
+        if (forward != null && kotlin.math.abs(kotlin.math.abs(a) - 90.0) < 45.0) return !headsToward(from, to, forward)
+        // ちょうど -60 度 (正三角形の辺など) は従来どおり右から読む側に残す
+        return a >= 90.0 + READABLE_SLACK_DEG || a < -90.0 + READABLE_SLACK_DEG
+    }
+
+    /** from -> to に沿う文字の頭 (左法線) が点 p の側を向くか。測点名は常にこれで決める */
+    fun headsToward(from: PointXY, to: PointXY, p: PointXY): Boolean =
+        (to.x - from.x) * (p.y - from.y) - (to.y - from.y) * (p.x - from.x) >= 0.0
 }

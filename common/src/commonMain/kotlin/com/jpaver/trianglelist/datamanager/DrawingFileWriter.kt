@@ -156,8 +156,8 @@ open class DrawingFileWriter {
         prims += DrawPrim.Line(tl, bl, WHITE)
         // 寸法 (DimensionLayout = 三角形と同じ式層)。底辺A・上辺C は実辺長、延長B は垂線 rect.height
         fun dim(start: com.example.trilib.PointXY, end: com.example.trilib.PointXY, v: Int, h: Int, len: Float) {
-            val place = DimensionLayout.layout(end, start, v, h, ds, dh, 0.0)
-            prims += DrawPrim.Text(len.formattedString(2), place.dimpoint, WHITE, ts, 1, place.verticalDxf, start.calcDimAngle(end), 1f)
+            val place = DimensionLayout.layout(end, start, v, h, ds, dh, 0.0, viewRight = viewRight)
+            prims += DrawPrim.Text(len.formattedString(2), place.dimpoint, WHITE, ts, 1, place.verticalDxf, place.angle, 1f)
             if (h > 2) prims += DrawPrim.Line(place.pointA, place.pointB, WHITE, annotation = true)
         }
         dim(bl, br, rect.dimVertical.a, rect.dimHorizontal.a, bl.lengthTo(br).toFloat())
@@ -191,8 +191,14 @@ open class DrawingFileWriter {
         val (pca, pab, _) = xyPointXYTriple(tri)
         val (placeA, _, _) = layoutTriple(tri)
         val (la, _, _) = stringTriple(tri)
-        return listOf(dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, pab.calcDimAngle(pca)))
+        return listOf(dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, placeA.angle))
     }
+
+    /**
+     * 文字の向きの基準にするビューの右向き (ADR 0011)。null は画面と同じモデルの +x。
+     * 自動割り付けは区間ごとに、その区間を左から右へ置いたときの右向きを入れて図形を組む。
+     */
+    protected var viewRight: com.example.trilib.PointXY? = null
 
     protected open fun buildTrianglePrims(tri: Triangle): List<DrawPrim> {
         val (pca, pab, pbc) = xyPointXYTriple(tri)
@@ -213,9 +219,9 @@ open class DrawingFileWriter {
 
         // 寸法値
         if (tri.mynumber == 1 || tri.connectionSide > 2)
-            prims += dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, pab.calcDimAngle(pca))
-        prims += dimTextPrim(placeB.verticalDxf, lb, placeB.dimpoint, pbc.calcDimAngle(pab))
-        prims += dimTextPrim(placeC.verticalDxf, lc, placeC.dimpoint, pca.calcDimAngle(pbc))
+            prims += dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, placeA.angle)
+        prims += dimTextPrim(placeB.verticalDxf, lb, placeB.dimpoint, placeB.angle)
+        prims += dimTextPrim(placeC.verticalDxf, lc, placeC.dimpoint, placeC.angle)
 
         // 旗揚げ線
         prims += dimFlagPrims(tri, placeA, placeB, placeC, WHITE)
@@ -308,7 +314,7 @@ open class DrawingFileWriter {
         val pa = place.pointA
         val pb = place.pointB
         return listOf(
-            DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, pa.calcSokAngle(pb, 1), 1f, keepDirection = true),
+            DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, pa.calcSokAngle(pb, 1), 1f),
             DrawPrim.Line(pa, pb, color, annotation = true),
         )
     }
@@ -322,9 +328,9 @@ open class DrawingFileWriter {
         val scale = tri.scaleFactor.toDouble()
         val dimheight = tri.dimHeight.toDouble()
         return Triple(
-            DimensionLayout.layout(tri.pointAB, tri.point[0], tri.dim.vertical.a, tri.dim.horizontal.a, scale, dimheight, 0.0),
-            DimensionLayout.layout(tri.pointBC, tri.pointAB, tri.dim.vertical.b, tri.dim.horizontal.b, scale, dimheight, 0.0),
-            DimensionLayout.layout(tri.point[0], tri.pointBC, tri.dim.vertical.c, tri.dim.horizontal.c, scale, dimheight, 0.0)
+            DimensionLayout.layout(tri.pointAB, tri.point[0], tri.dim.vertical.a, tri.dim.horizontal.a, scale, dimheight, 0.0, forward = tri.pointBC, viewRight = viewRight),
+            DimensionLayout.layout(tri.pointBC, tri.pointAB, tri.dim.vertical.b, tri.dim.horizontal.b, scale, dimheight, 0.0, viewRight = viewRight),
+            DimensionLayout.layout(tri.point[0], tri.pointBC, tri.dim.vertical.c, tri.dim.horizontal.c, scale, dimheight, 0.0, viewRight = viewRight)
         )
     }
 

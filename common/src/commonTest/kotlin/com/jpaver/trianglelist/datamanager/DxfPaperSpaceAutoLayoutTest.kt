@@ -438,13 +438,13 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     /**
-     * 寸法値は紙の下辺か右辺から読める向きに置く。縦の寸法は下から上へ読む (右辺から読む)。
-     * 垂直から左上->右下へ 30 度の範囲も右辺から読む側に寄せる (JIS B 0001:2019 の寸法数値の向き)。
-     * 紙の上の角度 = モデルの角度 + その帯のビューのねじれ。許す範囲は (-60, 120] 度。
-     * 軸: 路線の初期角 0..359 度 (1 度刻み: ビューのねじれが 90 度の前後どちらにも来るように) x 方式 (VIEWPORT / FILLET)。
+     * 寸法値の向きは図形を組むときに用紙の右向きを渡して決まる (ADR 0011)。用紙の上で [-60, 120) 度
+     * (下辺か右辺から読める)。A 辺だけは進む向き (区間を置いた用紙では右) に頭を向けるので -90 度前後。
+     * どちらでもない逆さ (120 度超、-135 度未満) が無いことを確かめる。
+     * 軸: 路線の初期角 0..359 度 (1 度刻み) x 方式 (VIEWPORT / FILLET)。
      */
     @Test
-    fun everyDimensionReadsFromTheBottomOrRightOfTheSheet() {
+    fun everyDimensionReadsAlongTheRouteFromStartToEnd() {
         val failures = mutableListOf<String>()
         val dimension = Regex("""\s*\d+\.\d+""")
         for (deg in 0 until 360 step 1) for (mode in RouteLayoutMode.values()) {
@@ -460,10 +460,10 @@ class DxfPaperSpaceAutoLayoutTest {
                 val band = t[8]?.removePrefix("C-ROUTE-ANNOT-")?.toIntOrNull() ?: continue
                 val twist = if (mode == RouteLayoutMode.VIEWPORT) twists[band - 1] else 0.0
                 val paper = (((t[50]?.toDouble() ?: 0.0) + twist) % 360 + 540) % 360 - 180
-                if (paper <= -60.0 + 1e-6 || paper > 120.0 + 1e-6) failures += "deg=$deg $mode '${t[1]}' 紙=%.1f".format(paper)
+                if (paper > 120.0 + 1e-6 || paper < -135.0 - 1e-6) failures += "deg=$deg $mode '${t[1]}' 紙=%.1f band=$band xy=${t[10]},${t[20]} v=${t[73]}".format(paper)
             }
         }
-        assertTrue(failures.isEmpty(), "下辺・右辺から読めない寸法: ${failures.size} 件 ${failures.take(10)}")
+        assertTrue(failures.isEmpty(), "進む向きに揃わない寸法: ${failures.size} 件 ${failures.take(10)}")
     }
 
     /** 幅が少しずつ変わり、境目の辺が左右どちらにも数度傾く路線 (実例の本線と同じ作り) */

@@ -446,8 +446,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             if (parent >= 0) rectangleOwners[parent] else owner(center(child).plus(triangleShift))
         }
         val deductionOwners = deductions.dedlist_.map { owner(it.point) }
-        var shapes = emptyList<MutableList<DrawPrim>>()
-        var seamSideA = emptyList<List<DrawPrim>>()
+        // 文字の向きはビューの右を基準に配置を作るときに決まる (ADR 0011)。区間は角度 angle だけ回して
+        // 置くので、そのビューの右はモデルでは +x を -angle 回した向き。角度ごとに作り直して覚えておく。
+        var buildShapes: (PointXY?) -> Pair<List<List<DrawPrim>>, List<List<DrawPrim>>> = { Pair(emptyList(), emptyList()) }
+        val shapesByAngle = HashMap<Double, Pair<List<List<DrawPrim>>, List<List<DrawPrim>>>>()
+        fun shapesAt(angle: Double) = shapesByAngle.getOrPut(angle) {
+            val r = -angle * kotlin.math.PI / 180.0
+            buildShapes(PointXY(kotlin.math.cos(r), kotlin.math.sin(r)))
+        }
         val indexByNumber = triangles.withIndex().associate { (index, triangle) -> triangle.mynumber to index }
         val parentIndex = triangles.map { indexByNumber[it.parentnumber] }
         val vertices = triangles.map { it.vertices() }
@@ -482,6 +488,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         var paperUnits = 1.0
 
         fun scene(indices: IntRange, angle: Double): List<DrawPrim> = buildList {
+            val (shapes, seamSideA) = shapesAt(angle)
             for (index in indices) {
                 addAll(shapes[index].map { it.place(angle, origin) })
                 // The parent sits in another band: write the shared side here too.
@@ -607,18 +614,24 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 prepareLabels(den)
                 seamSigns = RouteSeamSigns(conventions, den, WHITE)
                 paperUnits = 1000 / den
-                shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
-                seamSideA = triangles.map(::buildSuppressedSideAPrims)
-                traps_.forEachIndexed { index, rectangle ->
-                    shapes[rectangleOwners[index]].addAll(
-                        (buildRectangleHatchPrims(rectangle) +
-                            buildRectanglePrims(rectangle, triangles.size + index + 1)).map { it.place(0.0, triangleShift) },
-                    )
-                }
-                children.forEachIndexed { index, child ->
-                    shapes[childOwners[index]].addAll(
-                        (buildTriangleHatchPrims(child) + buildTrianglePrims(child)).map { it.place(0.0, triangleShift) },
-                    )
+                shapesByAngle.clear()
+                buildShapes = { right ->
+                    viewRight = right
+                    val shapes = triangles.map { (buildTriangleHatchPrims(it) + buildTrianglePrims(it)).toMutableList() }
+                    val seamSideA = triangles.map(::buildSuppressedSideAPrims)
+                    traps_.forEachIndexed { index, rectangle ->
+                        shapes[rectangleOwners[index]].addAll(
+                            (buildRectangleHatchPrims(rectangle) +
+                                buildRectanglePrims(rectangle, triangles.size + index + 1)).map { it.place(0.0, triangleShift) },
+                        )
+                    }
+                    children.forEachIndexed { index, child ->
+                        shapes[childOwners[index]].addAll(
+                            (buildTriangleHatchPrims(child) + buildTrianglePrims(child)).map { it.place(0.0, triangleShift) },
+                        )
+                    }
+                    viewRight = null
+                    Pair(shapes, seamSideA)
                 }
             },
             cleanCut = { indices, angle ->
@@ -692,7 +705,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         // Undo the view twist without applying the upright-text rule a second time.
         val anchor = if (alignV == 3 && angle < 0) pos.plus(-0.05, -0.05) else pos
-        val modelAngle = angle - twist
+        val modelAngle = ((angle - twist) % 360 + 360) % 360 // 通常の書き出しと同じ 0..360
         val modelAnchor = anchor.rotate(origin, -twist)
         val position = if (alignV == 3 && modelAngle < 0) modelAnchor.plus(0.05, 0.05) else modelAnchor
         return copy(pos = position, angle = modelAngle)
@@ -705,16 +718,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             is DrawPrim.Hatch -> copy(points = points.map(::place))
             is DrawPrim.Circle -> copy(center = place(center))
             is DrawPrim.Text -> {
-                val rotated = ((this.angle + angle) % 360 + 540) % 360 - 180
-                val slack = conventions.readableFromRightSlackDeg
-                val flip = !keepDirection && (rotated > 90 + slack || rotated <= -90 + slack)
+                // 文字の向きは寸法の配置 (DimensionLayout.reversed、ADR 0011) で決まっている。
+                // 区間は進む向きを左から右へ置くので、ここでは回すだけで向きを決め直さない。
+                // 番号丸の番号だけは図形の向きによらず正立させる。
                 if (color == BLUE && alignH == 1 && alignV == 2) copy(pos = place(pos), angle = 0.0)
-                else copy(
-                    pos = place(pos),
-                    angle = if (flip) rotated - 180 * kotlin.math.sign(rotated) else rotated,
-                    alignH = if (flip) 2 - alignH else alignH,
-                    alignV = if (flip && (alignV == 1 || alignV == 3)) 4 - alignV else alignV,
-                )
+                else copy(pos = place(pos), angle = ((this.angle + angle) % 360 + 360) % 360)
             }
             is DrawPrim.Rect -> error("Unexpected route rectangle primitive")
         }
