@@ -251,12 +251,14 @@ fun placeTriangles(triangles: List<TriData>): Map<Int, PlacedTriangle> {
     return placed
 }
 
-/** PointXY.calcDimAngle() 準拠 — 基線に沿った読みやすいテキスト角度 */
+/** 基線に沿った読みやすいテキスト角度 (0..360)。向きはアプリ共通の DimensionLayout.reversed で決める (ADR 0011) */
 fun calcDimAngle(from: Vertex, to: Vertex): Double {
-    var angle = Math.toDegrees(atan2(to.x - from.x, to.y - from.y))
-    angle = -angle + 90.0
-    if (angle > 90.0) angle -= 180.0
+    val a = com.example.trilib.PointXY(from.x, from.y)
+    val b = com.example.trilib.PointXY(to.x, to.y)
+    val reversed = com.jpaver.trianglelist.label.DimensionLayout.reversed(a, b, null)
+    var angle = if (reversed) Math.toDegrees(atan2(from.y - to.y, from.x - to.x)) else Math.toDegrees(atan2(to.y - from.y, to.x - from.x))
     if (angle < 0.0) angle += 360.0
+    if (angle >= 360.0) angle -= 360.0
     return angle
 }
 

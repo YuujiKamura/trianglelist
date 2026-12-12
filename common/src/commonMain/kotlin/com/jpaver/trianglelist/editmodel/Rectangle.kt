@@ -211,8 +211,11 @@ class Rectangle(
         // 文字の向きは DimensionLayout の 1 か所で決まる (ADR 0011)。幅員の辺はどれもほぼ平行なので、
         // 旧来の「上辺の向きに固定」(2026-06-19) と同じく全部同じ向きに揃う。
 
+        // A 辺 (親と共有する辺) は三角形と同じく進む向き (自分の図形の内側) を見る (ADR 0011)
+        val inside = vertices().let { vs -> PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size) }
         fun spec(side: Int, line: Line, v: Int, h: Int): DimensionSpec {
-            val place = com.jpaver.trianglelist.label.DimensionLayout.layout(line.right, line.left, v, h, ds, dh, 0.0)
+            val place = com.jpaver.trianglelist.label.DimensionLayout.layout(line.right, line.left, v, h, ds, dh, 0.0,
+                forward = if (side == 0) inside else null)
             val len = (line.left.lengthTo(line.right) / scale).toFloat()
             return DimensionSpec(side, len.formattedString(2), place, place.angle, h, v, h > 2)
         }

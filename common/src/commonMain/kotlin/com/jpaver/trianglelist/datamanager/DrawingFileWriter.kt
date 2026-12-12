@@ -155,12 +155,14 @@ open class DrawingFileWriter {
         prims += DrawPrim.Line(tr, tl, WHITE)
         prims += DrawPrim.Line(tl, bl, WHITE)
         // 寸法 (DimensionLayout = 三角形と同じ式層)。底辺A・上辺C は実辺長、延長B は垂線 rect.height
-        fun dim(start: com.example.trilib.PointXY, end: com.example.trilib.PointXY, v: Int, h: Int, len: Float) {
-            val place = DimensionLayout.layout(end, start, v, h, ds, dh, 0.0, viewRight = viewRight)
+        val inside = com.example.trilib.PointXY((bl.x + br.x + tr.x + tl.x) / 4f, (bl.y + br.y + tr.y + tl.y) / 4f)
+        fun dim(start: com.example.trilib.PointXY, end: com.example.trilib.PointXY, v: Int, h: Int, len: Float, sideA: Boolean = false) {
+            // A 辺 (底辺、親と共有) は三角形と同じく自分の図形の内側を見る (ADR 0011)
+            val place = DimensionLayout.layout(end, start, v, h, ds, dh, 0.0, forward = if (sideA) inside else null, viewRight = viewRight)
             prims += DrawPrim.Text(len.formattedString(2), place.dimpoint, WHITE, ts, 1, place.verticalDxf, place.angle, 1f)
             if (h > 2) prims += DrawPrim.Line(place.pointA, place.pointB, WHITE, annotation = true)
         }
-        dim(bl, br, rect.dimVertical.a, rect.dimHorizontal.a, bl.lengthTo(br).toFloat())
+        dim(bl, br, rect.dimVertical.a, rect.dimHorizontal.a, bl.lengthTo(br).toFloat(), sideA = true)
         dim(tr, tl, rect.dimVertical.c, rect.dimHorizontal.c, tr.lengthTo(tl).toFloat())
         val perpFoot = bl.crossOffset(br, rect.height)
         dim(bl, perpFoot, rect.dimVertical.b, rect.dimHorizontal.b, rect.height.toFloat())
