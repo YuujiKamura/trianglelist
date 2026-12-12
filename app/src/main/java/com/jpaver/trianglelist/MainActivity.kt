@@ -2864,6 +2864,12 @@ class MainActivity : AppCompatActivity(),
             .setView(android.widget.ProgressBar(this).apply { isIndeterminate = true; setPadding(0, 32, 0, 32) })
             .setCancelable(false)
             .create()
+        // 書き出し中に画面が作り直されたら (ダークモード切替など)、窓が外される前に閉じる。
+        val closeOnDestroy = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+                if (progress.isShowing) progress.dismiss()
+            }
+        }
         val result = drawingExport.export(
             snapshot = {
                 DrawingSnapshot(
@@ -2876,7 +2882,16 @@ class MainActivity : AppCompatActivity(),
             open = open,
             write = format.write,
             deleteOnFailure = deleteOnFailure,
-            progress = { if (it) progress.show() else progress.dismiss() },
+            progress = { showing ->
+                if (showing) {
+                    lifecycle.addObserver(closeOnDestroy)
+                    progress.show()
+                } else {
+                    lifecycle.removeObserver(closeOnDestroy)
+                    // 破棄後の窓は WindowManager から外れていて、dismiss は例外を投げる。
+                    if (progress.isShowing && !isDestroyed) progress.dismiss()
+                }
+            },
         )
         val error = when (result) {
             ExportResult.Success -> return true
