@@ -74,6 +74,7 @@
     </string-array>
     <string name="action_privacy">PrivacyPolicy</string>
     <string name="action_save_xlsx">Export Xlsx</string>
+    <string name="dxf_saved">DXF saved</string>
     <string name="dxf_exporting">Exporting DXF…</string>
     <string name="dxf_export_failed">Could not export DXF: %1$s</string>
     <string name="dxf_export_out_of_memory">The drawing is too large for this device\'s memory</string>

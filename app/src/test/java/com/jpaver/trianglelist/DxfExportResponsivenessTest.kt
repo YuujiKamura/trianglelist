@@ -118,7 +118,13 @@ class DxfExportResponsivenessTest {
                 waitFor(180_000) { out.readText(charset("windows-31j")).trimEnd().endsWith("EOF") }
                 val text = out.readText(charset("windows-31j"))
                 assertTrue("DXF が書き出されていない (${text.length} 文字)", text.trimEnd().endsWith("EOF"))
-                assertTrue("保存先を選んだあと画面が $blockedMs ms 止まった (500 ms 未満であること)", blockedMs < 500)
+                // 書き出しを画面の処理で回すと 139 三角形で 5 秒以上止まる (7.76 は 5113 ms)。ダイアログの用意などは
+                // PC の負荷で 200〜1000 ms 揺れるので、線は書き出し本体を回したかどうかが分かれる 2 秒に置く
+                assertTrue("保存先を選んだあと画面が $blockedMs ms 止まった (2000 ms 未満であること)", blockedMs < 2000)
+                // 書き出しが終わったことを知らせる (エミュレータでダイアログが黙って消えるだけだった、2026-12-12)
+                waitFor(10_000) { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == activity.getString(R.string.dxf_saved) }
+                val toast = org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
+                assertTrue("書き出しが終わっても知らせが出ない (Toast: $toast)", toast == activity.getString(R.string.dxf_saved))
             }
         }
     }

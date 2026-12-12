@@ -2452,7 +2452,7 @@ class MainActivity : AppCompatActivity(),
                 if (fileType == "DXF") {
                     exportDxfInBackground(pendingDxfTextSizeMm, { writer ->
                         contentResolver.openOutputStream(uri)?.use { writeDxf(writer, it) }
-                    })
+                    }) { showToast(getString(R.string.dxf_saved)) }
                     return@let
                 }
 
