@@ -141,12 +141,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             }
             triangles.forEach { it.applyDimTextSize(textscale_) }
         }
-        // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れて寸法を置き直す (ADR 0012)
-        val arrangeSeams: (Set<Int>) -> Unit = { seamNumbers ->
+        // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れ、各区間を置いた用紙の文字の向き (ADR 0011) で
+        // 寸法を置き直す (ADR 0012)。向きを変えずに判定すると、回した区間で文字が重なる
+        val arrangeSeams: (Set<Int>, Map<Int, PointXY>) -> Unit = { seamNumbers, rights ->
             if (arrangeLabels) {
                 val labels = EditList<CycleShape>()
                 shapesForLayout.forEach { labels.add(it) }
-                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers)
+                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, viewRight = { rights[it] })
                 triangles.forEach { it.applyDimTextSize(textscale_) }
             }
         }
@@ -440,7 +441,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         upperTitleBottom: Double,
         requestedDen: Double?,
         prepareLabels: (Double) -> Unit,
-        arrangeSeams: (Set<Int>) -> Unit,
+        arrangeSeams: (Set<Int>, Map<Int, PointXY>) -> Unit,
     ): RouteOutput {
         fun center(shape: CycleShape): PointXY {
             val vertices = shape.vertices()
@@ -507,6 +508,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             }
             val flags = RouteDeductionFlags(textscale_, RED, ::deductionLabelLine)
+            // 控除の旗は、この帯がすでに描く寸法・番号丸・引出線をよける
+            val bandLabels = filter(::isRouteAnnotation).map(::routeOutline).filter { it.isNotEmpty() }
+            val bandPoints = flatMap(::routeOutline)
+            val bandBounds = if (bandPoints.isEmpty()) null else doubleArrayOf(
+                bandPoints.minOf { it.x }, bandPoints.minOf { it.y }, bandPoints.maxOf { it.x }, bandPoints.maxOf { it.y })
             deductions.dedlist_.forEachIndexed { index, source ->
                 if (deductionOwners[index] !in indices) return@forEachIndexed
                 val deduction = source.clone()
@@ -514,7 +520,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 deduction.pointFlag = source.pointFlag.rotate(origin, angle)
                 // The DXF box writer reverses the stored angle.
                 deduction.shapeAngle = -(source.shapeAngle) + angle
-                addAll(flags.place(deduction))
+                addAll(flags.place(deduction, bandLabels, bandBounds))
                 when (deduction.type) {
                     "Circle" -> add(DrawPrim.Circle(deduction.point, deduction.lengthX / 2, RED))
                     "Box" -> {
@@ -662,16 +668,20 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             },
             outline = { indices, angle -> scene(indices, angle).flatMap(::routeOutline) },
         )
-        if (conventions.repeatSeamDimension) {
+        run {
             val runOfIndex = IntArray(triangles.size)
             route.placements.forEachIndexed { run, placement -> placement.indices.forEach { runOfIndex[it] = run } }
-            val seamNumbers = parentIndex.withIndex()
+            val seamNumbers = if (!conventions.repeatSeamDimension) emptySet() else parentIndex.withIndex()
                 .filter { (child, parent) -> parent != null && runOfIndex[parent] != runOfIndex[child] }
                 .map { it.index + 1 }.toSet()
-            if (seamNumbers.isNotEmpty()) {
-                arrangeSeams(seamNumbers)
-                shapesByAngle.clear()
+            // 区間を置いた用紙の右 (モデルでの向き)。shapesAt と同じ式
+            val rights = HashMap<Int, PointXY>()
+            route.placements.forEach { placement ->
+                val r = -placement.angle * kotlin.math.PI / 180.0
+                placement.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
             }
+            arrangeSeams(seamNumbers, rights)
+            shapesByAngle.clear()
         }
         val clips = mutableListOf<List<PointXY>>()
         val runs = mutableListOf<RouteRun>()

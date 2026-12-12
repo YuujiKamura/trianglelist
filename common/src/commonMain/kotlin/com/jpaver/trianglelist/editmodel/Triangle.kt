@@ -261,10 +261,36 @@ class Triangle : CycleShape, Cloneable<Triangle> {
      * A 辺の寸法。親と共有する A 辺は普段は親が書くので emitDimensionSpecs に出ないが、
      * 自動割り付けで親が別の紙・帯に行くと、継ぎ目でこの三角形の側にもう一度書く (ADR 0012)。
      */
-    fun sideADimensionSpec(): DimensionSpec {
+    fun sideADimensionSpec(): DimensionSpec = dimensionSpec(0, null)
+
+    /**
+     * 測点名の位置と向き (書き出しの DrawingFileWriter.sokutenPrims と配置の判定が共有する)。
+     * 頭は図形の進行方向 (pointA -> pointB)。textHeight は実際に描く文字の高さ。測点名が無ければ null。
+     */
+    fun sokutenSpec(textHeight: Double): DimensionSpec? {
+        if (name.isEmpty()) return null
+        val place = com.jpaver.trianglelist.label.DimensionLayout.layout(
+            pointAB, point[0],
+            com.jpaver.trianglelist.label.DimensionLayout.SIDE_SOKUTEN, dim.horizontal.s,
+            scaleFactor.toDouble(), textHeight, 0.0, name, pointBC
+        )
+        return DimensionSpec(4, name, place, place.pointA.calcSokAngle(place.pointB, 1), dim.horizontal.s,
+            com.jpaver.trianglelist.label.DimensionLayout.SIDE_SOKUTEN, true)
+    }
+
+    /**
+     * 辺 side (0=A, 1=B, 2=C) の寸法を、文字の向きの基準 viewRight (ADR 0011) で置いたもの。
+     * 自動割り付けで区間を回して置く時は、その用紙の右を渡す (配置の判定と書き出しを同じ向きにする)。
+     */
+    fun dimensionSpec(side: Int, viewRight: com.example.trilib.PointXY?): DimensionSpec {
         setLengthStr()
-        val placeA = dimensionPlacement(0)
-        return DimensionSpec(0, strLengthA, placeA, placeA.angle, dim.horizontal.a, dim.vertical.a, dim.horizontal.a > 2)
+        val place = dimensionPlacement(side, viewRight)
+        val (text, h, v) = when (side) {
+            0 -> Triple(strLengthA, dim.horizontal.a, dim.vertical.a)
+            1 -> Triple(strLengthB, dim.horizontal.b, dim.vertical.b)
+            else -> Triple(strLengthC, dim.horizontal.c, dim.vertical.c)
+        }
+        return DimensionSpec(side, text, place, place.angle, h, v, h > 2)
     }
 
     /**

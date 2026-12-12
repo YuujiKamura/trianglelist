@@ -181,6 +181,47 @@ class DimensionPlacerTest {
         val hits = boxes.indices.flatMap { i -> (i + 1 until boxes.size).filter { boxes[i].second.intersects(boxes[it].second) }.map { boxes[i].first + "x" + boxes[it].first } }
         assertTrue(hits.isEmpty(), "寸法どうしが重なる: $hits")
     }
+    @Test
+    fun 区間を回した用紙の文字の向きで重なりを判定する() {
+        // 自動割り付けは区間を回して置き、文字の向きはその用紙の右 (viewRight) で決まる (ADR 0011)。
+        // 置き場所もその向きで判定しないと、書き出した図面で文字が重なる (D 路線 Layout6 の 4.70 と 2.08、2026-12-12 Codex 検査)
+        val ts = 0.625f
+        for (deg in listOf(90.0, 180.0, 250.0)) {
+            val r = deg * kotlin.math.PI / 180
+            val right = PointXY(kotlin.math.cos(r), kotlin.math.sin(r))
+            val list = load(around321)
+            val e = edit(list)
+            LabelArrange.run(e, ts, enabled = true, viewRight = { right })
+            val boxes = (1..list.size()).flatMap { n ->
+                val t = list.getBy(n).also { it.applyDimTextSize(ts) }
+                (0..2).filter { it > 0 || n == 1 }.map { side ->
+                    val sp = t.dimensionSpec(side, right)
+                    "$n:$side" to TextFootprint.box(sp.text, ts.toDouble(), alignH = 1, alignV = sp.place.verticalDxf, angleDeg = sp.angle, anchor = sp.place.dimpoint)
+                }
+            }
+            val hits = boxes.indices.flatMap { i -> (i + 1 until boxes.size).filter { boxes[i].second.intersects(boxes[it].second) }.map { boxes[i].first + "x" + boxes[it].first } }
+            assertTrue(hits.isEmpty(), "deg=$deg 寸法どうしが重なる: $hits")
+        }
+    }
+
+    @Test
+    fun 測点名は書き出しと同じ位置で判定する() {
+        // 書き出しの測点名 (DrawingFileWriter.sokutenPrims) と配置の判定が別の式だと、
+        // 図面で寸法が測点名に重なる (D 路線 Layout6 の 4.15 と No.44、2026-12-12 Codex 検査)
+        val ts = 0.625f
+        val list = load(around329)
+        LabelArrange.run(edit(list), ts, enabled = true)
+        val station = list.getBy(1).sokutenSpec(ts.toDouble())!!
+        val stationBox = TextFootprint.box(station.text, ts.toDouble(), alignH = 1, alignV = station.place.verticalDxf, angleDeg = station.angle, anchor = station.place.dimpoint)
+        val hits = (1..list.size()).flatMap { n ->
+            val t = list.getBy(n).also { it.applyDimTextSize(ts) }
+            (1..2).map { side -> t.dimensionSpec(side, null) }.filter { sp ->
+                TextFootprint.box(sp.text, ts.toDouble(), alignH = 1, alignV = sp.place.verticalDxf, angleDeg = sp.angle, anchor = sp.place.dimpoint).intersects(stationBox)
+            }.map { "$n:${it.side}" }
+        }
+        assertTrue(hits.isEmpty(), "測点名に重なる寸法: $hits")
+    }
+
     // D 路線 327〜331 (2026-12-12): 329 の番号丸の引出線が寸法 1.0 を貫き、3.15 の旗揚げ線とも交わっていた。
     private val around329 = listOf(
         "1, 2.34, 5.31, 5.0, -1, -1, No.44, 0.34432, 1.87658, false, 4, 0, 0, 0, 3, 3, 3, 1, 0, 2, false, false, 139.99599, 697.6522, 81.39248, -86.44071",

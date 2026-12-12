@@ -307,16 +307,11 @@ open class DrawingFileWriter {
         // 埋めるキャッシュで、書き出し経路では 0f のまま (CycleShape.kt:30) — それを渡すと
         // 旗線長 = textWidth + dimheight*0.4 が 0 になり dimpoint が NaN 化する。
         // 直下の DrawPrim.Text も ts で描くので、レイアウトと実寸がこれで一致する。
-        val place = DimensionLayout.layout(
-            tri.pointAB, tri.point[0],
-            DimensionLayout.SIDE_SOKUTEN, tri.dim.horizontal.s,
-            tri.scaleFactor.toDouble(), ts.toDouble(), 0.0, tri.name, tri.pointBC
-        )
-        val pa = place.pointA
-        val pb = place.pointB
+        val spec = tri.sokutenSpec(ts.toDouble()) ?: return emptyList()
+        val place = spec.place
         return listOf(
-            DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, pa.calcSokAngle(pb, 1), 1f),
-            DrawPrim.Line(pa, pb, color, annotation = true),
+            DrawPrim.Text(tri.name, place.dimpoint, color, ts, align1, align2, spec.angle, 1f),
+            DrawPrim.Line(place.pointA, place.pointB, color, annotation = true),
         )
     }
 

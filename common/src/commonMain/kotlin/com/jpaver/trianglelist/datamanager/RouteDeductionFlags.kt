@@ -13,8 +13,12 @@ internal class RouteDeductionFlags(
 
     private val placed = mutableListOf<Flag>()
 
-    /** The input deduction belongs to the temporary, horizontally aligned band scene. */
-    fun place(deduction: Deduction): List<DrawPrim> {
+    /**
+     * The input deduction belongs to the temporary, horizontally aligned band scene.
+     * obstacles are outlines of what the band already draws (dimension text, number circles, leaders):
+     * the flag's text and leader keep off them when a clear position exists (2026-12-12 D route Layout5).
+     */
+    fun place(deduction: Deduction, obstacles: List<List<PointXY>> = emptyList(), bounds: DoubleArray? = null): List<DrawPrim> {
         val original = deduction.pointFlag
         val height = textHeight.toDouble()
         val textWidth = TextFit.estimateWidth(deduction.infoStr, CapHeight(textHeight)).toDouble()
@@ -38,11 +42,45 @@ internal class RouteDeductionFlags(
         fun coversFlag(candidate: Flag, other: Flag): Boolean = candidate.box.intersects(other.box) ||
             candidate.box.intersectsSegment(other.leader.p1, other.leader.p2)
 
+        fun extent(points: List<PointXY>) = doubleArrayOf(points.minOf { it.x }, points.minOf { it.y }, points.maxOf { it.x }, points.maxOf { it.y })
+        fun extentOf(candidate: Flag): DoubleArray {
+            val b = candidate.box
+            val r = kotlin.math.hypot(b.widthMm, b.heightMm) / 2
+            return doubleArrayOf(
+                minOf(b.center.x - r, candidate.leader.p1.x, candidate.leader.p2.x), minOf(b.center.y - r, candidate.leader.p1.y, candidate.leader.p2.y),
+                maxOf(b.center.x + r, candidate.leader.p1.x, candidate.leader.p2.x), maxOf(b.center.y + r, candidate.leader.p1.y, candidate.leader.p2.y),
+            )
+        }
+        fun overlaps(a: DoubleArray, b: DoubleArray) = a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+        fun hitsObstacle(candidate: Flag, outline: List<PointXY>): Boolean {
+            if (outline.isEmpty()) return false
+            val edges = if (outline.size == 1) listOf(outline[0] to outline[0])
+                else outline.indices.map { outline[it] to outline[(it + 1) % outline.size] }
+            return edges.any { (a, b) ->
+                candidate.box.intersectsSegment(a, b) || crosses(candidate.leader.p1, candidate.leader.p2, a, b)
+            }
+        }
+        // 届く範囲 (旗を動かす最大の距離 + 文字幅) にある相手だけ調べる
+        val reach = AVOID_ROWS * 1.5 * height + textWidth + height * 4 + deduction.point.lengthTo(original)
+        val nearObstacles = obstacles.filter { o -> o.any { kotlin.math.abs(it.x - original.x) <= reach && kotlin.math.abs(it.y - original.y) <= reach } }
+        val obstacleExtents = nearObstacles.map(::extent)
+        fun obstacleHits(candidate: Flag): Int {
+            val e = extentOf(candidate)
+            return nearObstacles.indices.count { overlaps(e, obstacleExtents[it]) && hitsObstacle(candidate, nearObstacles[it]) }
+        }
+        // 帯の外形 (bounds) を広げない位置だけを、よけるための候補にする (広げると用紙の割り付けが変わる)
+        fun insideBounds(candidate: Flag): Boolean {
+            val b = bounds ?: return true
+            val e = extentOf(candidate)
+            return e[0] >= b[0] && e[1] >= b[1] && e[2] <= b[2] && e[3] <= b[3]
+        }
+        fun clearOfFlags(candidate: Flag) = placed.none { coversFlag(candidate, it) || coversFlag(it, candidate) }
+
         val asDrawn = flagAt(original)
-        val selected = if (placed.none { coversFlag(asDrawn, it) || coversFlag(it, asDrawn) }) asDrawn else {
+        val selected = if (clearOfFlags(asDrawn) && obstacleHits(asDrawn) == 0) asDrawn else {
             val rowStep = 1.5 * height
-            val highest = placed.maxOf { maxOf(it.box.center.y + it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) }
-            val lowest = placed.minOf { minOf(it.box.center.y - it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) }
+            val highest = (placed.map { maxOf(it.box.center.y + it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) } + original.y).maxOf { it }
+            val lowest = (placed.map { minOf(it.box.center.y - it.box.heightMm / 2, it.leader.p1.y, it.leader.p2.y) } + original.y).minOf { it }
             val positions = sequence {
                 for (row in 1..12) {
                     val step = row * rowStep
@@ -54,14 +92,30 @@ internal class RouteDeductionFlags(
                 yield(PointXY(original.x, highest + rowStep))
                 yield(PointXY(original.x, lowest - rowStep * 2))
             }
-            val clearShelves = positions.map(::flagAt).filter { candidate ->
-                placed.none { coversFlag(candidate, it) }
-            }
+            val candidates = (sequenceOf(original) + positions).map(::flagAt).toList()
+            val clearShelves = candidates.filter { candidate -> placed.none { coversFlag(candidate, it) } }
             // If the deduction itself lies under another flag, its leader starts in that footprint.
-            clearShelves.firstOrNull { candidate -> placed.none { coversFlag(it, candidate) } }
-                ?: clearShelves.first()
+            val ordered = clearShelves.filter { candidate -> placed.none { coversFlag(it, candidate) } } + clearShelves
+            // Nearest position (within AVOID_ROWS rows, so the band does not grow) that also keeps off
+            // the band's own labels; else the first position clear of other flags, as before.
+            val nearby = candidates.take(1 + AVOID_ROWS * 4).toSet()
+            val near = ordered.filter { it in nearby && (it === candidates[0] || insideBounds(it)) }
+            near.firstOrNull { obstacleHits(it) == 0 } ?: near.minByOrNull { obstacleHits(it) } ?: ordered.firstOrNull() ?: asDrawn
         }
         placed += selected
         return listOf(selected.leader, selected.shelf, selected.text)
+    }
+
+    companion object {
+        /** 控除の旗を、帯の寸法などをよけるために動かす段数の上限 (1 段 = 文字高の 1.5 倍)。 */
+        const val AVOID_ROWS = 6
+
+        /** Proper crossing of segments p1-p2 and q1-q2 (touching ends do not count). */
+        fun crosses(p1: PointXY, p2: PointXY, q1: PointXY, q2: PointXY): Boolean {
+            fun side(a: PointXY, b: PointXY, c: PointXY) = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+            val d1 = side(q1, q2, p1); val d2 = side(q1, q2, p2)
+            val d3 = side(p1, p2, q1); val d4 = side(p1, p2, q2)
+            return d1 * d2 < 0 && d3 * d4 < 0
+        }
     }
 }

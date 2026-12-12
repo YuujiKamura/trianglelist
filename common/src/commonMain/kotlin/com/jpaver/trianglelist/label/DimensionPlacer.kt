@@ -70,6 +70,7 @@ object DimensionPlacer {
         preferences: Preferences = Preferences(),
         weights: LabelPlacer.Weights = LabelPlacer.Weights(),
         explain: String? = null,
+        viewRight: (Int) -> PointXY? = { null },
         seamSideA: Set<Int> = emptySet(),
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
@@ -101,8 +102,10 @@ object DimensionPlacer {
             val seamA = num in seamSideA && specs.none { it.side == 0 }
             for (spec in if (seamA) listOf(shape.sideADimensionSpec()) + specs else specs) {
                 if (spec.side == SIDE_SOKUTEN) {
-                    boxes += boxOf(spec.text, h, spec.place.verticalDxf, spec.angle, spec.place.dimpoint)
-                    segments += spec.place.pointA to spec.place.pointB
+                    // 書き出しと同じ測点名の位置 (Triangle.sokutenSpec)
+                    val st = shape.sokutenSpec(h) ?: continue
+                    boxes += boxOf(st.text, h, st.place.verticalDxf, st.angle, st.place.dimpoint)
+                    segments += st.place.pointA to st.place.pointB
                     continue
                 }
                 val side = spec.side
@@ -113,7 +116,8 @@ object DimensionPlacer {
                     setHorizontal(shape, side, o.code)
                     setLift(shape, side, o.lift)
                     setSlide(shape, side, o.slide)
-                    val s = if (side == 0) shape.sideADimensionSpec() else shape.emitDimensionSpecs(1f, 0).first { it.side == side }
+                    // 書き出しと同じ文字の向き (区間を置いた用紙の右) で判定する (ADR 0011)
+                    val s = shape.dimensionSpec(side, viewRight(num))
                     val base = when (o.code) { 0 -> preferences.center; 1, 2 -> preferences.slide; else -> preferences.flag } +
                         kotlin.math.abs(o.slide) * preferences.slidePerStep
                     LabelPlacer.Candidate(
