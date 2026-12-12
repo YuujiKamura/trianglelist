@@ -437,6 +437,54 @@ class DxfPaperSpaceAutoLayoutTest {
         assertTrue(failures.isEmpty(), "測点名の頭が自分の三角形を向かない: ${failures.size} 件 ${failures.take(10)}")
     }
 
+    /**
+     * 寸法値は紙の下辺か右辺から読める向きに置く。縦の寸法は下から上へ読む (右辺から読む)。
+     * 垂直から左上->右下へ 30 度の範囲も右辺から読む側に寄せる (JIS B 0001:2019 の寸法数値の向き)。
+     * 紙の上の角度 = モデルの角度 + その帯のビューのねじれ。許す範囲は (-60, 120] 度。
+     * 軸: 路線の初期角 0..359 度 (1 度刻み: ビューのねじれが 90 度の前後どちらにも来るように) x 方式 (VIEWPORT / FILLET)。
+     */
+    @Test
+    fun everyDimensionReadsFromTheBottomOrRightOfTheSheet() {
+        val failures = mutableListOf<String>()
+        val dimension = Regex("""\s*\d+\.\d+""")
+        for (deg in 0 until 360 step 1) for (mode in RouteLayoutMode.values()) {
+            val output = StringBuilder()
+            val dxf = DxfFileWriter(trilist_ = buildLeaningRouteList(segmentCount = 40, startAngle = deg.toFloat())).apply {
+                writer = output
+                routeLayoutMode = mode
+            }
+            dxf.save()
+            val twists = dxf.lastLayoutPlan!!.sheets.flatMap { it.bands }.map { it.twistAngleDeg }
+            for (t in records(output).map { it.toMap() }) {
+                if (t[0] != "TEXT" || t[67] == "1" || !dimension.matches(t[1] ?: "")) continue
+                val band = t[8]?.removePrefix("C-ROUTE-ANNOT-")?.toIntOrNull() ?: continue
+                val twist = if (mode == RouteLayoutMode.VIEWPORT) twists[band - 1] else 0.0
+                val paper = (((t[50]?.toDouble() ?: 0.0) + twist) % 360 + 540) % 360 - 180
+                if (paper <= -60.0 + 1e-6 || paper > 120.0 + 1e-6) failures += "deg=$deg $mode '${t[1]}' 紙=%.1f".format(paper)
+            }
+        }
+        assertTrue(failures.isEmpty(), "下辺・右辺から読めない寸法: ${failures.size} 件 ${failures.take(10)}")
+    }
+
+    /** 幅が少しずつ変わり、境目の辺が左右どちらにも数度傾く路線 (実例の本線と同じ作り) */
+    private fun buildLeaningRouteList(segmentCount: Int, startAngle: Float, segLen: Float = 10f): TriangleList {
+        fun width(i: Int) = 3.45f + 0.6f * (((i * 7) % 5) - 2) / 2f
+        val list = TriangleList()
+        var w = width(0)
+        list.add(Triangle(w, segLen, kotlin.math.hypot(segLen.toDouble(), w.toDouble()).toFloat(),
+            com.example.trilib.PointXY(0f, 0f), startAngle), true)
+        for (i in 1 until segmentCount) {
+            val prev = list.getBy(list.size())
+            if (i % 2 == 1) {
+                w = width(i)
+                list.add(Triangle(prev, 2, w, segLen), true)
+            } else {
+                list.add(Triangle(prev, 1, segLen, kotlin.math.hypot(segLen.toDouble(), w.toDouble()).toFloat()), true)
+            }
+        }
+        return list
+    }
+
     private fun buildRouteList(segmentCount: Int, segLen: Float = 10f, width: Float = 4f, startAngle: Float = 180f): TriangleList {
         val list = TriangleList()
         val diag = kotlin.math.hypot(segLen.toDouble(), width.toDouble()).toFloat()

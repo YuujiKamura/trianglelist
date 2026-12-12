@@ -706,7 +706,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             is DrawPrim.Circle -> copy(center = place(center))
             is DrawPrim.Text -> {
                 val rotated = ((this.angle + angle) % 360 + 540) % 360 - 180
-                val flip = !keepDirection && (rotated > 90 || rotated < -90)
+                val slack = conventions.readableFromRightSlackDeg
+                val flip = !keepDirection && (rotated > 90 + slack || rotated <= -90 + slack)
                 if (color == BLUE && alignH == 1 && alignV == 2) copy(pos = place(pos), angle = 0.0)
                 else copy(
                     pos = place(pos),
