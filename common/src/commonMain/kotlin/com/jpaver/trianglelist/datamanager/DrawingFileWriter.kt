@@ -14,6 +14,7 @@ import com.jpaver.trianglelist.label.DimensionPlacement
 import com.jpaver.trianglelist.viewmodel.TitleParamStr
 import com.jpaver.trianglelist.viewmodel.formattedString
 import com.jpaver.trianglelist.editmodel.isCollide
+import com.jpaver.trianglelist.sharedSideInside
 
 open class DrawingFileWriter {
     //region parameter
@@ -331,8 +332,8 @@ open class DrawingFileWriter {
         val dimheight = tri.dimHeight.toDouble()
         return Triple(
             DimensionLayout.layout(tri.pointAB, tri.point[0], tri.dim.vertical.a, tri.dim.horizontal.a, scale, dimheight, 0.0, forward = tri.pointBC, viewRight = viewRight),
-            DimensionLayout.layout(tri.pointBC, tri.pointAB, tri.dim.vertical.b, tri.dim.horizontal.b, scale, dimheight, 0.0, viewRight = viewRight),
-            DimensionLayout.layout(tri.point[0], tri.pointBC, tri.dim.vertical.c, tri.dim.horizontal.c, scale, dimheight, 0.0, viewRight = viewRight)
+            DimensionLayout.layout(tri.pointBC, tri.pointAB, tri.dim.vertical.b, tri.dim.horizontal.b, scale, dimheight, 0.0, forward = tri.sharedSideInside(1), viewRight = viewRight),
+            DimensionLayout.layout(tri.point[0], tri.pointBC, tri.dim.vertical.c, tri.dim.horizontal.c, scale, dimheight, 0.0, forward = tri.sharedSideInside(2), viewRight = viewRight)
         )
     }
 

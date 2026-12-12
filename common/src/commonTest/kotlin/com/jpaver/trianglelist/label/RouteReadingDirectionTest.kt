@@ -76,10 +76,14 @@ class RouteReadingDirectionTest {
             for (n in 1..list.size()) for (spec in list.getBy(n).emitDimensionSpecs(1f, 1)) {
                 if (spec.side > 2) continue
                 val tri = list.getBy(n)
-                val l0 = tri.getLine(0)
-                val steep = abs(sin(atan2(l0.right.y - l0.left.y, l0.right.x - l0.left.x))) > sin(PI / 4) + 1e-9
-                if (spec.side == 0 && steep) {
-                    if (!headToward(spec.angle, spec.place.pointA, tri.pointBC)) failures += "deg=$deg #$n 縦の A 辺の頭が図形の内側を向かない"
+                val ln = tri.getLine(spec.side)
+                val steep = abs(sin(atan2(ln.right.y - ln.left.y, ln.right.x - ln.left.x))) > sin(PI / 4) + 1e-9
+                // 子の A 辺でもある B/C 辺 (親側で書く共有辺) も A 辺と同じく、頭を子の側へ向ける
+                val child = when (spec.side) { 1 -> tri.node.b; 2 -> tri.node.c; else -> null }?.takeIf { it.node.a === tri }
+                val inside = if (spec.side == 0) tri.pointBC
+                    else child?.vertices()?.let { vs -> PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size) }
+                if (inside != null && steep) {
+                    if (!headToward(spec.angle, spec.place.pointA, inside)) failures += "deg=$deg #$n side=${spec.side} 縦の A 辺の頭が子 (終点) の側を向かない"
                     continue
                 }
                 if (abs(norm(spec.angle - spec.place.angle)) > 1e-9) failures += "deg=$deg #$n side=${spec.side} 書き出しの角 ${spec.angle} != 配置 ${spec.place.angle}"

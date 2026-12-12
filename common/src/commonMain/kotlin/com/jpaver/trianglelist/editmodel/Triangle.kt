@@ -4,6 +4,7 @@ import com.jpaver.trianglelist.Bounds
 import com.jpaver.trianglelist.getAngleBySide
 import com.jpaver.trianglelist.getLengthByIndex
 import com.jpaver.trianglelist.getPointBySide
+import com.jpaver.trianglelist.sharedSideInside
 import com.jpaver.trianglelist.setLengthStr
 import com.jpaver.trianglelist.setDimPath
 import com.jpaver.trianglelist.viewmodel.Cloneable
@@ -218,8 +219,8 @@ class Triangle : CycleShape, Cloneable<Triangle> {
         val s = scaleFactor.toDouble()
         val dh = dimHeight.toDouble()
         val placeA = com.jpaver.trianglelist.label.DimensionLayout.layout(pointAB, point[0], dim.vertical.a, dim.horizontal.a, s, dh, 0.0, forward = pointBC)
-        val placeB = com.jpaver.trianglelist.label.DimensionLayout.layout(pointBC, pointAB, dim.vertical.b, dim.horizontal.b, s, dh, 0.0)
-        val placeC = com.jpaver.trianglelist.label.DimensionLayout.layout(point[0], pointBC, dim.vertical.c, dim.horizontal.c, s, dh, 0.0)
+        val placeB = com.jpaver.trianglelist.label.DimensionLayout.layout(pointBC, pointAB, dim.vertical.b, dim.horizontal.b, s, dh, 0.0, forward = sharedSideInside(1))
+        val placeC = com.jpaver.trianglelist.label.DimensionLayout.layout(point[0], pointBC, dim.vertical.c, dim.horizontal.c, s, dh, 0.0, forward = sharedSideInside(2))
         this.setLengthStr()
         val specs = mutableListOf<DimensionSpec>()
         // connectionSide (コード 3-10) だけでなく connectionType_ (ConnParam.type) も見る:

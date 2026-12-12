@@ -21,11 +21,23 @@ internal fun Triangle.arrangeDims(isVertical: Boolean = false, isHorizontal: Boo
     setDimPoint()
 }
 
+/**
+ * A 辺の文字の頭を向ける点 (ADR 0011)。side 0 (自分の A 辺) は自分の内側 (pointBC)。
+ * side 1/2 は、そこに子がつながっていれば子の A 辺でもあるので、子の内側 (重心)。それ以外は null。
+ */
+fun Triangle.sharedSideInside(side: Int): com.example.trilib.PointXY? = when (side) {
+    0 -> pointBC
+    1, 2 -> (if (side == 1) node.b else node.c)?.takeIf { it.node.a === this }
+        ?.vertices()?.takeIf { it.isNotEmpty() }
+        ?.let { vs -> com.example.trilib.PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size) }
+    else -> null
+}
+
 fun Triangle.setDimPath(ts: Float = dimHeight) {
     dimHeight = ts
     dimOnPath[0] = DimOnPath(scaleFactor.toDouble(), pointAB, point[0], dim.vertical.a, dim.horizontal.a, ts.toDouble(), forward = pointBC)
-    dimOnPath[1] = DimOnPath(scaleFactor.toDouble(), pointBC, pointAB, dim.vertical.b, dim.horizontal.b, ts.toDouble())
-    dimOnPath[2] = DimOnPath(scaleFactor.toDouble(), point[0], pointBC, dim.vertical.c, dim.horizontal.c, ts.toDouble())
+    dimOnPath[1] = DimOnPath(scaleFactor.toDouble(), pointBC, pointAB, dim.vertical.b, dim.horizontal.b, ts.toDouble(), forward = sharedSideInside(1))
+    dimOnPath[2] = DimOnPath(scaleFactor.toDouble(), point[0], pointBC, dim.vertical.c, dim.horizontal.c, ts.toDouble(), forward = sharedSideInside(2))
     pathS = DimOnPath(scaleFactor.toDouble(), pointAB, point[0], SIDE_SOKUTEN, dim.horizontal.s, ts.toDouble(), name, pointBC)
 }
 
