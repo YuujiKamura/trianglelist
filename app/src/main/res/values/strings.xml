@@ -131,6 +131,9 @@
     <string name="dxf_text_size_mm" translatable="false">%1$.1f mm</string>
     <string name="dxf_text_size_csv">CSV (%1$.1f mm)</string>
     <string name="dxf_text_size_app">アプリ設定 (%1$.1f mm)</string>
+    <string name="dxf_exporting">DXF を書き出しています…</string>
+    <string name="dxf_export_failed">DXF を書き出せませんでした: %1$s</string>
+    <string name="dxf_export_out_of_memory">図面が大きすぎて端末のメモリが足りません</string>
 
     <!-- かんたん操作ガイド・成功体験の誘導 -->
     <string name="action_quick_guide">操作ガイド</string>

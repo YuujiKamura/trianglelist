@@ -85,6 +85,10 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Writer
@@ -2445,6 +2449,13 @@ class MainActivity : AppCompatActivity(),
                     putString("uri", uri.toString())
                 }
 
+                if (fileType == "DXF") {
+                    exportDxfInBackground(pendingDxfTextSizeMm, { writer ->
+                        contentResolver.openOutputStream(uri)?.use { writeDxf(writer, it) }
+                    })
+                    return@let
+                }
+
                 // 保存処理
                 contentResolver.openOutputStream(uri)?.use { outputStream ->
                     when (fileType) {
@@ -2681,7 +2692,7 @@ class MainActivity : AppCompatActivity(),
         showDialogInputZumenTitles("Send Mail", {
             showFileTypeSelectionDialog( {
                 withShareDxfTextSize(shareFiles.toList()) { files, mm ->
-                    launchMailChooser(makeShareUris(files, mm))
+                    withDxfReady(files, mm) { launchMailChooser(makeShareUris(files, mm)) }
                 }
             } )
         } )
@@ -2798,7 +2809,10 @@ class MainActivity : AppCompatActivity(),
         withShareDxfTextSize(fileNames.toList(), ::launchShareChooser)
     }
 
-    private fun launchShareChooser(fileNames: List<String>, textSizeMm: Float?) {
+    private fun launchShareChooser(fileNames: List<String>, textSizeMm: Float?) =
+        withDxfReady(fileNames, textSizeMm) { launchShareChooserNow(fileNames, textSizeMm) }
+
+    private fun launchShareChooserNow(fileNames: List<String>, textSizeMm: Float?) {
         Log.d("ShareFiles", "begin")
 
         val uris = makeShareUris(fileNames, textSizeMm)
@@ -2838,8 +2852,8 @@ class MainActivity : AppCompatActivity(),
         // ファイル名のリストをループして各ファイルのURIを取得
         for (fileName in fileNames) {
             val newFile = File(filesDir, fileName)
-            // 常に現在のモデルから作り直す (古い中身を送らないため)
-            saveToPrivate(fileName, textSizeMm)
+            // 常に現在のモデルから作り直す (古い中身を送らないため)。DXF は withDxfReady が裏で書き出し済み
+            if (!(dxfPrebuilt && fileName.endsWith(".dxf"))) saveToPrivate(fileName, textSizeMm)
             if(newFile.exists())
             {
                 val uri = getAppLocalFile(this, fileName)
@@ -2859,27 +2873,82 @@ class MainActivity : AppCompatActivity(),
     //endregion
 
     //region File saving
-    private fun saveDXF(bWriter: BufferedWriter, textSizeMm: Float?): BufferedWriter {
+    /** 画面の状態から DXF の書き手を組む。モデルは複製するので、書き出し自体は裏の処理で回してよい。 */
+    private fun prepareDxfWriter(textSizeMm: Float?): DxfFileWriter {
         val writer = DxfFileWriter(trianglelist.clone())
         writer.zumeninfo = rStr
         writer.titleTri_ = titleTriStr
         writer.titleDed_ = titleDedStr
         writer.dimensionTextPaperMm = textSizeMm
-
-        writer.writer = bWriter
         writer.drawingLength = trianglelist.measureMostLongLine()
         writer.dedlist_ = myDeductionList.clone()
         writer.setNames(koujiname, rosenname, gyousyaname, zumennum)
         writer.isDebug = myview.isDebug_
-
         writer.setStartNumber(drawingStartNumber)
         writer.isReverse_ = isNumberReverse
+        return writer
+    }
 
+    private fun saveDXF(bWriter: BufferedWriter, textSizeMm: Float?): BufferedWriter {
+        val writer = prepareDxfWriter(textSizeMm)
+        writer.writer = bWriter
         writer.save()
         bWriter.close()
-
         return bWriter
     }
+
+    private fun writeDxf(writer: DxfFileWriter, out: OutputStream) {
+        val bWriter = BufferedWriter(OutputStreamWriter(out, "windows-31j"))
+        writer.writer = bWriter
+        writer.save()
+        bWriter.flush()
+    }
+
+    /**
+     * DXF の書き出し (自動割り付けを含み、長い路線では数十秒かかる) を裏の処理で回す。
+     * その間は「書き出しています」を出し、失敗したら理由を出す。画面の処理では回さない
+     * (7.76 は画面が止まり「アプリが応答しません」になり、割り付けの例外やメモリ不足でアプリが落ちた)。
+     */
+    private fun exportDxfInBackground(textSizeMm: Float?, write: (DxfFileWriter) -> Unit, onDone: () -> Unit = {}) {
+        val writer = prepareDxfWriter(textSizeMm)
+        val progress = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(R.string.dxf_exporting)
+            .setView(android.widget.ProgressBar(this).apply { isIndeterminate = true; setPadding(0, 32, 0, 32) })
+            .setCancelable(false)
+            .show()
+        lifecycleScope.launch {
+            val error = withContext(Dispatchers.Default) {
+                try {
+                    write(writer)
+                    null
+                } catch (e: OutOfMemoryError) {
+                    getString(R.string.dxf_export_out_of_memory)
+                } catch (e: Exception) {
+                    Log.e("DxfExport", "DXF export failed", e)
+                    e.message ?: e::class.simpleName.orEmpty()
+                }
+            }
+            if (progress.isShowing) progress.dismiss()
+            if (error == null) onDone()
+            else androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                .setMessage(getString(R.string.dxf_export_failed, error))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
+
+    /** 共有・メール添付で DXF を含む時は、先に裏で書き出してから続ける。 */
+    private fun withDxfReady(fileNames: List<String>, textSizeMm: Float?, then: () -> Unit) {
+        val dxf = fileNames.firstOrNull { it.endsWith(".dxf") } ?: return then()
+        exportDxfInBackground(textSizeMm, { writer ->
+            openFileOutput(dxf, Context.MODE_PRIVATE).use { writeDxf(writer, it) }
+        }) {
+            dxfPrebuilt = true
+            try { then() } finally { dxfPrebuilt = false }
+        }
+    }
+
+    private var dxfPrebuilt = false
 
     private fun saveSFC(out: BufferedOutputStream) {
         // 書き出す前にモデルの配置を確定させる (冪等)。画面 (MyView.setTriangleList) が
