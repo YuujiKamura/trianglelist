@@ -74,12 +74,13 @@ object LabelArrange {
         list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>,
         textSize: Float,
         enabled: Boolean = LabelArrangePolicy.enabled,
+        seamSideA: Set<Int> = emptySet(),
     ) {
         if (textSize <= 0f) return
         if (!enabled) return
         LabelArrangeReset.reset(list)
         NumberCircleEscape.apply(list, NumberCircleEscape.solve(list, textSize))
         // 寸法値は候補 × 費用の最小化で決める (ADR 0012)
-        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize))
+        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA))
     }
 }

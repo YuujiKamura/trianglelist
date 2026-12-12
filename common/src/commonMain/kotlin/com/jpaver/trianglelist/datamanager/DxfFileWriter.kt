@@ -141,11 +141,20 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             }
             triangles.forEach { it.applyDimTextSize(textscale_) }
         }
+        // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れて寸法を置き直す (ADR 0012)
+        val arrangeSeams: (Set<Int>) -> Unit = { seamNumbers ->
+            if (arrangeLabels) {
+                val labels = EditList<CycleShape>()
+                shapesForLayout.forEach { labels.add(it) }
+                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers)
+                triangles.forEach { it.applyDimTextSize(textscale_) }
+            }
+        }
         // Keep route order when reverse numbering changes only the displayed labels.
         val routeTriangles = trilistNumbered.trilist
         val route = if (RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() }, conventions)) {
             planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
-                shift, upperTitle.bottom, requestedDen, prepareLabels)
+                shift, upperTitle.bottom, requestedDen, prepareLabels, arrangeSeams)
         } else null
         val plan = route?.plan ?: PaperLayoutPlanner.plan(
             modelPointsMm = modelPointsMm,
@@ -431,6 +440,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         upperTitleBottom: Double,
         requestedDen: Double?,
         prepareLabels: (Double) -> Unit,
+        arrangeSeams: (Set<Int>) -> Unit,
     ): RouteOutput {
         fun center(shape: CycleShape): PointXY {
             val vertices = shape.vertices()
@@ -652,6 +662,17 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             },
             outline = { indices, angle -> scene(indices, angle).flatMap(::routeOutline) },
         )
+        if (conventions.repeatSeamDimension) {
+            val runOfIndex = IntArray(triangles.size)
+            route.placements.forEachIndexed { run, placement -> placement.indices.forEach { runOfIndex[it] = run } }
+            val seamNumbers = parentIndex.withIndex()
+                .filter { (child, parent) -> parent != null && runOfIndex[parent] != runOfIndex[child] }
+                .map { it.index + 1 }.toSet()
+            if (seamNumbers.isNotEmpty()) {
+                arrangeSeams(seamNumbers)
+                shapesByAngle.clear()
+            }
+        }
         val clips = mutableListOf<List<PointXY>>()
         val runs = mutableListOf<RouteRun>()
         val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }

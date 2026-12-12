@@ -2,6 +2,7 @@ package com.jpaver.trianglelist.label
 
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.editmodel.CycleShape
+import com.jpaver.trianglelist.editmodel.DimensionSpec
 import com.jpaver.trianglelist.editmodel.EditList
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
@@ -114,5 +115,29 @@ class DimensionPlacerTest {
         DimensionPlacer.apply(list, DimensionPlacer.solve(list, ts))
         val third = (1..list.size()).map { (list.get(it) as Triangle).let { t -> Triple(t.dimHorizontal.a, t.dimHorizontal.b, t.dimHorizontal.c) } }
         assertEquals(second, third)
+    }
+    // D 路線 313→314 (2026-12-12): 314 が次の紙の先頭に来ると、親と共有する A 辺 5.57 を
+    // 314 の側にもう一度書く。細い三角形なので B 辺 5.16 の文字と重なっていた。
+    @Test
+    fun ページ頭でもう一度書くA辺も判定に入る() {
+        val ts = 0.625f
+        // 313, 314 の行から番号と座標だけ外したもの (縦の配置 313: 3,1,3 / 314: 3,3,1 を含む)
+        val nl = 10.toChar().toString()
+        val list = com.jpaver.trianglelist.web.WebCsvReader.read(
+            "1, 6.5, 7.5, 5.57, -1, -1, , 0, 0, false, 4, 0, 0, 0, 3, 1, 3, 1, 0, 2, false, false, 225.49492, 0, 0, -86.44071" + nl +
+            "2, 5.57, 5.16, 2.05, 1, 2, , 0, 0, false, 4, 0, 0, 0, 3, 3, 1, 2, 0, 2, false, false, 149.09367, 0, 0, -86.44071" + nl,
+        ).apply { setChildsToAllParents() }
+        val e = edit(list)
+        LabelArrangeReset.reset(e)
+        val t = list.getBy(2)
+        fun box(spec: DimensionSpec) = TextFootprint.box(spec.text, ts.toDouble(), alignH = 1,
+            alignV = spec.place.verticalDxf, angleDeg = spec.angle, anchor = spec.place.dimpoint)
+        t.applyDimTextSize(ts)
+        assertTrue(box(t.sideADimensionSpec()).intersects(box(t.emitDimensionSpecs(1f, 0).first { it.side == 1 })),
+            "前提: 何もしなければ A 辺と B 辺の文字が重なる")
+        DimensionPlacer.apply(e, DimensionPlacer.solve(e, ts, seamSideA = setOf(2)))
+        val a = box(t.sideADimensionSpec())
+        val others = t.emitDimensionSpecs(1f, 0).filter { it.side in 1..2 }.map(::box)
+        assertTrue(others.none { it.intersects(a) }, "ページ頭の A 辺の文字が B/C 辺の文字と重なっている")
     }
 }

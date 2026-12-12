@@ -215,10 +215,20 @@ class Triangle : CycleShape, Cloneable<Triangle> {
      * CycleShape 基底の node.a に親を保持する (継ぎ目が違う)。両方 null = 親共有なし → A 辺寸法 emit。
      * sokutenListVector はリスト全体の回転方向で、測点の角度計算に使用する。
      */
+    /**
+     * A 辺の寸法。親と共有する A 辺は普段は親が書くので emitDimensionSpecs に出ないが、
+     * 自動割り付けで親が別の紙・帯に行くと、継ぎ目でこの三角形の側にもう一度書く (ADR 0012)。
+     */
+    fun sideADimensionSpec(): DimensionSpec {
+        setLengthStr()
+        val placeA = com.jpaver.trianglelist.label.DimensionLayout.layout(pointAB, point[0], dim.vertical.a, dim.horizontal.a,
+            scaleFactor.toDouble(), dimHeight.toDouble(), 0.0, forward = pointBC)
+        return DimensionSpec(0, strLengthA, placeA, placeA.angle, dim.horizontal.a, dim.vertical.a, dim.horizontal.a > 2)
+    }
+
     override fun emitDimensionSpecs(scale: Float, sokutenListVector: Int): List<DimensionSpec> {
         val s = scaleFactor.toDouble()
         val dh = dimHeight.toDouble()
-        val placeA = com.jpaver.trianglelist.label.DimensionLayout.layout(pointAB, point[0], dim.vertical.a, dim.horizontal.a, s, dh, 0.0, forward = pointBC)
         val placeB = com.jpaver.trianglelist.label.DimensionLayout.layout(pointBC, pointAB, dim.vertical.b, dim.horizontal.b, s, dh, 0.0, forward = sharedSideInside(1))
         val placeC = com.jpaver.trianglelist.label.DimensionLayout.layout(point[0], pointBC, dim.vertical.c, dim.horizontal.c, s, dh, 0.0, forward = sharedSideInside(2))
         this.setLengthStr()
@@ -230,9 +240,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
         // 「未接続」扱いになり、寸法が消える (TriangleList.setDimsUnconnectedSideToOuter:338-341
         // が既に同じ理由で connectionType_ も見る修正済み、emitA だけ漏れていた)。
         val emitA = (nodeA == null && node.a == null) || connectionSide > 2 || connectionType_ > 0
-        if (emitA) {
-            specs.add(DimensionSpec(0, strLengthA, placeA, placeA.angle, dim.horizontal.a, dim.vertical.a, dim.horizontal.a > 2))
-        }
+        if (emitA) specs.add(sideADimensionSpec())
         specs.add(DimensionSpec(1, strLengthB, placeB, placeB.angle, dim.horizontal.b, dim.vertical.b, dim.horizontal.b > 2))
         specs.add(DimensionSpec(2, strLengthC, placeC, placeC.angle, dim.horizontal.c, dim.vertical.c, dim.horizontal.c > 2))
 

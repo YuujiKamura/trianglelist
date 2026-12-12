@@ -14,6 +14,9 @@ import com.jpaver.trianglelist.editmodel.Triangle
  * 候補は CSV に保存される横の配置コードだけ: 0=中央, 1/2=辺に沿って寄せる, 3/4=旗揚げ。
  * 縦 (辺の内側/外側) は図形の帰属の規則 (Dims.autoDimVertical 等) が決めるので、この版では動かさない。
  * 手で動かした辺は、その位置を強く好む候補として扱い、紙の上で重なる時だけ動かす。
+ *
+ * seamSideA は、自動割り付けで親と別の紙・帯に分かれ、継ぎ目で A 辺をもう一度書く三角形の番号。
+ * その A 辺も描かれる文字なので、候補を持つ寸法として一緒に解く。
  */
 object DimensionPlacer {
 
@@ -35,6 +38,7 @@ object DimensionPlacer {
         preferences: Preferences = Preferences(),
         weights: LabelPlacer.Weights = LabelPlacer.Weights(),
         explain: String? = null,
+        seamSideA: Set<Int> = emptySet(),
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
         val h = textSize.toDouble()
@@ -57,7 +61,8 @@ object DimensionPlacer {
                 }
                 return@forEachItemIndexed
             }
-            for (spec in specs) {
+            val seamA = num in seamSideA && specs.none { it.side == 0 }
+            for (spec in if (seamA) listOf(shape.sideADimensionSpec()) + specs else specs) {
                 if (spec.side == SIDE_SOKUTEN) {
                     boxes += boxOf(spec.text, h, spec.place.verticalDxf, spec.angle, spec.place.dimpoint)
                     segments += spec.place.pointA to spec.place.pointB
@@ -68,7 +73,7 @@ object DimensionPlacer {
                 val manual = shape.dim.flag.getOrNull(side)?.isMovedByUser == true
                 val candidates = CODES.map { code ->
                     setHorizontal(shape, side, code)
-                    val s = shape.emitDimensionSpecs(1f, 0).first { it.side == side }
+                    val s = if (side == 0) shape.sideADimensionSpec() else shape.emitDimensionSpecs(1f, 0).first { it.side == side }
                     val base = when (code) { 0 -> preferences.center; 1, 2 -> preferences.slide; else -> preferences.flag }
                     LabelPlacer.Candidate(
                         boxOf(s.text, h, s.place.verticalDxf, s.angle, s.place.dimpoint),
