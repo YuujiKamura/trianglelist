@@ -50,7 +50,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         get() = modelTextSize ?: trilist_.getPrintTextScale(1f, "dxf")
         set(value) { modelTextSize = value }
 
-    var dimensionTextPaperMm: Float? = null
     internal var arrangeLabels: Boolean = true
     override var printscale_ = trilist_.getPrintScale(1f)
     // 注意: printscale_は縮尺分母の逆数 (0.5 = 1/50, 0.04 = 1/25など)
