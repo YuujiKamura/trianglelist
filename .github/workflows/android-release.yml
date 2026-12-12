@@ -44,16 +44,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 21
 
       - name: Cache Robolectric artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
@@ -61,7 +61,7 @@ jobs:
             robolectric-${{ runner.os }}-
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5.0.2
 
       # push 型 CI (android-ci.yml) が既に共有ロジックを検証しているはずだが、公開直前に
       # app モジュールだけもう一度実走する (ここが red のまま公開するのは絶対に避ける)。
@@ -83,7 +83,7 @@ jobs:
     steps:
       - name: Checkout repository
         if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Restore release keystore and write keystore.properties
         if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
@@ -100,14 +100,14 @@ jobs:
 
       - name: Setup JDK 21
         if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Gradle
         if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5.0.2
 
       - name: Publish ${{ matrix.flavor }}
         if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
