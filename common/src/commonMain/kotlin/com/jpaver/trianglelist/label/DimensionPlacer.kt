@@ -74,6 +74,7 @@ object DimensionPlacer {
         explain: String? = null,
         viewRight: (Int) -> PointXY? = { null },
         seamSideA: Set<Int> = emptySet(),
+        fixedFlags: Map<Int, CollisionField> = emptyMap(),
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
         val h = textSize.toDouble()
@@ -92,7 +93,8 @@ object DimensionPlacer {
             shape.edges().forEach { segments += it.left to it.right }
             // 図形の外へ引き出した番号丸と、中にあっても自分の辺に掛かる番号丸は、寸法と一緒に置き場所を選ぶ
             if (shape is Triangle && !shape.pointNumber.flag.isMovedByUser &&
-                (!shape.containsPoint(shape.pointnumber) || ownClearance(shape, shape.pointnumber, radius) < -h * 0.02)) escaped += num to shape
+                (!shape.containsPoint(shape.pointnumber) || ownClearance(shape, shape.pointnumber, radius) < -h * 0.02 ||
+                    !fixedFlags[num]?.queryCircle(shape.pointnumber, radius).isNullOrEmpty())) escaped += num to shape
             else circles += shape.pointNumberAnchor() to radius
             val specs = shape.emitDimensionSpecs(1f, 0)
             if (shape !is Triangle) {
@@ -143,7 +145,7 @@ object DimensionPlacer {
                 val edge = shape.edges()[side]
                 val paired = span?.let { "dim:${shape.parentnumber}:${it.side}" }
                 items += LabelPlacer.Item("dim:$num:$side", candidates, options.indexOf(current).coerceAtLeast(0),
-                    listOf(edge.left to edge.right), pairedLeaderId = paired)
+                    listOf(edge.left to edge.right), pairedLeaderId = paired, fixedFlags = fixedFlags[num])
                 optionsOf += options
                 keys += Triple(shape, num, side)
             }
@@ -151,7 +153,7 @@ object DimensionPlacer {
 
         val circleItems = escaped.map { (num, t) ->
             val options = circleOptions(t, radius, list)
-            items += LabelPlacer.Item("circle:$num", options.map { it.second }, 0, t.edges().map { it.left to it.right })
+            items += LabelPlacer.Item("circle:$num", options.map { it.second }, 0, t.edges().map { it.left to it.right }, fixedFlags = fixedFlags[num])
             Triple(num, t, options.map { it.first })
         }
 

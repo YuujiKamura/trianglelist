@@ -12,6 +12,37 @@ class RouteDeductionFlagsTest {
         point = PointXY(x, y), pointFlag = PointXY(80.0, -80.0))
 
     // 旗 1 本 = 引出線 1 本 (控除の位置 → 折れ点) + 折れ点を起点とする横線 1 本 + 横線の上の文字
+    @Test fun nearColumnLeavesTheShorterLeaderVertical() {
+        val ink = RouteDeductionFlags.place(listOf(flag(1, -0.3, 0.08), flag(2, -1.8)), road,
+            roadOutline, 40.0, 0.625f, 1, labels = emptyList())
+        val lines = ink.filterIsInstance<DrawPrim.Line>()
+        val long = lines[0]
+        val short = lines[2]
+        assertEquals(short.p1.x, short.p2.x)
+        val t = (short.p1.y - long.p1.y) / (long.p2.y - long.p1.y)
+        assertTrue(long.p1.x + t * (long.p2.x - long.p1.x) < short.p1.x)
+    }
+
+    @Test fun boundaryFlagsPointAwayFromTheOppositeEdge() {
+        val edges = listOf(-1.0, 2.0).map { y -> PointXY(-5.0, y) to PointXY(5.0, y) }
+        val ink = RouteDeductionFlags.place(listOf(flag(1, -1.0), flag(2, 2.0), flag(3, -0.8, 2.0)),
+            road, roadOutline, 40.0, 0.625f, 1, exposed = edges)
+        val lines = ink.filterIsInstance<DrawPrim.Line>()
+        assertTrue(lines[0].p2.y < -3 && lines[2].p2.y > 3 && lines[4].p2.y < -3)
+        assertEquals(2.0, lines[4].p1.x)
+    }
+
+    @Test fun nearbyDeductionsUseSeparateExitsBeforePlacingLabels() {
+        val edges = listOf(PointXY(-5.0, 2.0) to PointXY(5.0, 2.0),
+            PointXY(-5.0, -1.0) to PointXY(5.0, -1.0))
+        val ink = RouteDeductionFlags.place(listOf(flag(1, 0.8), flag(2, 0.2)), road, roadOutline,
+            40.0, 0.625f, 1, exposed = edges)
+        val lines = ink.filterIsInstance<DrawPrim.Line>()
+        assertTrue(lines[0].p2.y > 3 && lines[2].p2.y < -3)
+        assertEquals(0.0, lines[0].p2.x)
+        assertEquals(0.0, lines[2].p2.x)
+    }
+
     @Test fun eachFlagIsOneLeaderOneLineAndText() {
         // 横線より離れた 2 本は別の群。それぞれ近い側へ真上・真下
         val items = RouteDeductionFlags.place(listOf(flag(1, 1.0, -5.0), flag(2, -1.0, 5.0)), road, roadOutline, 40.0, 0.625f, 1)

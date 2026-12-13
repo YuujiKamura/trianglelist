@@ -176,10 +176,12 @@ class FlagRuleTest {
     }
 
     @Test fun leadersOnOneLineAreForbidden() {
-        // 縦一列の旗に真上・真下は採らない (引出線が重なる)。次の 30° を採る
+        // 同じ列なら出口に近い方を垂直に残し、他方の折れ点だけずらす。
         val points = listOf(PointXY(0.0, 0.0), PointXY(0.0, 0.8))
         val flags = FlagRule.choose(points, listOf(3.0, 3.0), emptyList(), emptyList(), limits(), clear, step, true)
-        assertTrue(flags.all { it.knee.x != it.point.x }, "$flags")
+        assertEquals(points[1].x, flags[1].knee.x)
+        assertTrue(flags[0].knee.x < flags[1].knee.x)
+        assertTrue(flags[0].knee.y > flags[1].knee.y)
         assertFalse(FlagRule.overlapping(points, FlagRule.Direction(true, 30), 1e-9))
     }
 

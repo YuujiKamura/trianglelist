@@ -34,6 +34,7 @@ object LabelPlacer {
         val initial: Int,
         val ownSegments: List<Pair<PointXY, PointXY>> = emptyList(),
         val pairedLeaderId: String? = null,
+        val fixedFlags: CollisionField? = null,
     )
 
     /** 動かない障害物。 */
@@ -411,6 +412,7 @@ object LabelPlacer {
         private fun fixedCost(item: Item, cand: Candidate): Double {
             var sum = 0.0
             for (box in cand.boxes) {
+                item.fixedFlags?.query(box)?.forEach { sum += overlap(it.depthMm, w.labelOverlap, 1e-9) }
                 val r = box.boundingRadiusMm
                 for (ref in grid.query(box.center.x - r, box.center.y - r, box.center.x + r, box.center.y + r).distinct()) {
                     sum += when (ref.kind) {

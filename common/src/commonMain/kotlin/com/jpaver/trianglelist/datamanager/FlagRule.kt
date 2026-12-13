@@ -13,7 +13,7 @@ import kotlin.math.sin
  *
  * 1. 向きは上下 2 × 垂直からの角度 5 (0, 右30, 右60, 左30, 左60) の 10 通りだけ。横線は引出線の傾く側へ (垂直は右へ)。
  * 2. 控除の位置どうしが横線の長さより近い旗は群にし、群ごとに 1 つの向きを選ぶ (引出線は平行)。
- *    10 通りを決まった順に見て、禁止 (境目・紙・引出線の重なり) を満たすもののうち、寸法・丸を横切る数が最少のもの。
+ *    10 通りを決まった順に見て、禁止 (境目・紙・引出線の重なり) を満たすもののうち、既に置いた旗を横切る数が最少のもの。
  *    境目サインは割り付けで決まるペーパー空間のラベルで、旗の後から置くので見ない。
  * 3. 群の中は、引出線に直角な方向で横線の伸びる側に近い旗ほど内側。他は一段ずつ外へ。
  * 4. 一番内側の横線は、その引出線と横線の上 (下) にある外形の外。
@@ -118,9 +118,9 @@ internal object FlagRule {
             fun outside(f: Flag) = edgeOver(outline, minOf(p.x, f.lineStart.x), maxOf(p.x, f.lineEnd.x), d.up, p.y) + s * gap
             // 傾いた引出線は高くするほど横へ進むので、真上の外形の外に出るまで繰り返す (外へ単調に進む)
             var y = p.y + s * gap
-            repeat(64) {
+            for (attempt in 0 until 64) {
                 val next = outside(flagAt(y))
-                if (if (d.up) next <= y + 1e-12 else next >= y - 1e-12) return@repeat
+                if (if (d.up) next <= y + 1e-12 else next >= y - 1e-12) break
                 y = next
             }
             previous?.let { y = if (d.up) maxOf(y, it + step) else minOf(y, it - step) }
@@ -188,7 +188,7 @@ internal object FlagRule {
 
     /**
      * 1 つの群の向きを選んで置く。10 通りを決まった順に 1 回ずつ見る。
-     * 禁止を満たす向きのうち寸法・丸 (labels) を横切る数が最少のもの (同数なら順の早いもの)。
+     * 禁止を満たす向きのうち固定物 (labels) を横切る数が最少のもの (同数なら順の早いもの)。
      * どの向きも禁止に掛かるときは、禁止に掛かる旗の少ないもの、次に横切る数の少ないもの。
      */
     fun choose(
@@ -202,7 +202,13 @@ internal object FlagRule {
             onTry(d)
             val line = overlapping(points, d, limits.textHeight * 0.3)
             val flags = stack(points, widths, outline, d, clear, step, textBelow)
+            if (line && d.degrees == 0) {
+                val shifted = separateVertical(flags, d.up, limits.textHeight, outline, clear, textBelow, step)
+                if (shifted != null && forbidden(shifted, limits) == 0 &&
+                    shifted.all { hits(it, labels, limits.textHeight) == 0 }) return shifted
+            }
             val score = (forbidden(flags, limits) + if (line) points.size else 0) to flags.sumOf { hits(it, labels, limits.textHeight) }
+            if (score.first == 0 && score.second == 0) return flags
             if (score.first < bestScore.first || score.first == bestScore.first && score.second < bestScore.second) {
                 best = flags; bestScore = score
             }
@@ -210,17 +216,57 @@ internal object FlagRule {
         return best!!
     }
 
+    // 横線を右へ出すので、同じ列の手前の旗を垂直に残し、奥の折れ点だけ左へ離す。
+    private fun separateVertical(
+        flags: List<Flag>, up: Boolean, height: Double, outline: List<List<PointXY>>,
+        clear: Double, textBelow: Double, step: Double,
+    ): List<Flag>? {
+        val sign = if (up) 1.0 else -1.0
+        val placed = mutableListOf<Flag>()
+        val gap = height * 0.3
+        val columns = mutableListOf<MutableList<Flag>>()
+        for (flag in flags.sortedByDescending { it.point.x }) {
+            val column = columns.lastOrNull()
+            if (column == null || column.first().point.x - flag.point.x >= gap) columns.add(mutableListOf(flag))
+            else column.add(flag)
+        }
+        for (f in columns.flatMap { column -> column.sortedByDescending { sign * it.point.y } }) {
+            val last = placed.lastOrNull()
+            val crowded = last?.takeIf { f.point.x > it.knee.x - gap }
+            val x = crowded?.let { it.knee.x - height } ?: f.point.x
+            if (f.point.x - x > height + gap) return null
+            val edge = edgeOver(outline, x, x + f.width, up, f.point.y)
+            val distance = sign * edge + clear + if (up) 0.0 else textBelow
+            val y = sign * maxOf(distance, last?.let { sign * it.knee.y + step } ?: distance)
+            // 手前の控除中心を通る高さで半文字分離す。ずらし過ぎる場合は次の候補へ。
+            val kneeX = if (crowded != null && sign * (crowded.point.y - f.point.y) > 1e-9) {
+                val ratio = (y - f.point.y) / (crowded.point.y - f.point.y)
+                val target = f.point.x + (crowded.point.x - height / 2 - f.point.x) * ratio
+                val adjusted = minOf(x, target).coerceAtLeast(f.point.x - 2 * height)
+                if (f.point.x + (adjusted - f.point.x) / ratio > crowded.point.x - gap) return null
+                adjusted
+            } else x
+            if (kneeX < x && sign * edgeOver(outline, kneeX, x, up, f.point.y) + clear +
+                (if (up) 0.0 else textBelow) > sign * y) return null
+            val next = f.copy(knee = PointXY(kneeX, y))
+            if (placed.any { segmentsMeet(it.point, it.knee, next.point, next.knee) }) return null
+            placed += next
+        }
+        return placed.sortedBy { it.index }
+    }
+
     /** 全部の旗を群に分けて置く。後の群は、先に置いた旗の引出線と横線も横切る相手に数える。 */
     fun layout(
         points: List<PointXY>, widths: List<Double>, outline: List<List<PointXY>>, labels: List<List<PointXY>>,
         limits: Limits, clear: Double, step: Double, textBelow: Double = 0.0,
-        preferUp: (List<Int>) -> Boolean,
+        preferUp: (Int) -> Boolean,
     ): List<Flag> {
         val placed = mutableListOf<Flag>()
-        for (group in groups(points, widths)) {
+        val stacks = groups(points, widths).flatMap { it.groupBy(preferUp).values }
+        for (group in stacks) {
             val others = labels + placed.flatMap { listOf(listOf(it.point, it.knee), listOf(it.lineStart, it.lineEnd)) }
             val flags = choose(group.map { points[it] }, group.map { widths[it] }, outline, others, limits, clear, step,
-                preferUp(group), textBelow)
+                preferUp(group.first()), textBelow)
             placed += flags.map { it.copy(index = group[it.index]) }
         }
         return placed.sortedBy { it.index }

@@ -193,13 +193,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れ、各区間を置いた用紙の文字の向き (ADR 0011) で
         // 寸法を置き直す (ADR 0012)。向きを変えずに判定すると、回した区間で文字が重なる
-        val arrangeSeams: (Set<Int>, Map<Int, PointXY>) -> Unit = { seamNumbers, rights ->
+        val arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>) -> Unit = { seamNumbers, rights, fixed ->
             if (arrangeLabels) work.time(ExportWork.ARRANGE) {
                 val labels = EditList<CycleShape>()
                 shapesForLayout.forEach { labels.add(it) }
                 work.labelArrangeRuns++
                 work.labelArrangeShapes += labels.size()
-                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, viewRight = { rights[it] })
+                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, fixedFlags = fixed, viewRight = { rights[it] })
                 triangles.forEach { it.applyDimTextSize(textscale_) }
             }
         }
@@ -211,7 +211,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val routed = work.mark()
         val route = if (isRoute) {
             planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
-                shift, upperTitle.bottom, requestedDen, prepareLabels, arrangeSeams)
+                shift, upperTitle.bottom, requestedDen, arrangeSeams)
         } else null
         work.add(ExportWork.ROUTE, routed)
         lastRoute = route
@@ -510,8 +510,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         triangleShift: PointXY,
         upperTitleBottom: Double,
         requestedDen: Double?,
-        prepareLabels: (Double) -> Unit,
-        arrangeSeams: (Set<Int>, Map<Int, PointXY>) -> Unit,
+        arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>) -> Unit,
     ): RouteOutput {
         fun center(shape: CycleShape): PointXY {
             val vertices = shape.vertices()
@@ -596,7 +595,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         var paperUnits = 1.0
 
         data class BandScene(val ink: List<DrawPrim>, val marks: List<DrawPrim>)
-        fun buildBase(indices: IntRange, angle: Double, flags: MutableList<Deduction>): List<DrawPrim> =
+        fun buildBase(indices: IntRange, angle: Double): List<DrawPrim> =
             exportWork.time(ExportWork.SCENE) { buildList {
             routeSceneBuilds++
             exportWork.sceneBuilds++
@@ -614,6 +613,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     shape.sideA.mapTo(this) { it.place(angle, origin) }
                 }
             }
+        } }
+        fun deductionGeometry(indices: IntRange, angle: Double, flags: MutableList<Deduction>) = buildList {
             deductions.dedlist_.forEachIndexed { index, source ->
                 if (deductionOwners[index] !in indices) return@forEachIndexed
                 val deduction = source.clone()
@@ -631,7 +632,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     }
                 }
             }
-        } }
+        }
         fun crossedSeams(indices: IntRange) = indices.asSequence().flatMap { incident[it].asSequence() }
             .filter { (it.child in indices) != (it.parent in indices) }
 
@@ -733,19 +734,40 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             exportWork.signCalls++
             placeSigns(indices, angle, base, text, planning)
         }
-        fun buildScene(indices: IntRange, angle: Double): BandScene {
+        // 帯と縮尺が同じなら寸法や番号丸の再配置で旗を動かさない。
+        val fixedInk = mutableMapOf<RouteSimpleLayout.Band, List<DrawPrim>>()
+        fun deductionInk(indices: IntRange, angle: Double): List<DrawPrim> {
             val flags = mutableListOf<Deduction>()
-            val base = buildBase(indices, angle, flags)
-            val ink = if (flags.isEmpty()) base else base + exportWork.time(ExportWork.FLAGS) {
-                val road = indices.flatMap { vertices[it] }.map { it.rotate(origin, angle) }
-                fun outlines(items: List<DrawPrim>) = items.map(::routeOutline).filter { it.isNotEmpty() }
-                val occupied = outlines(base)
+            val geometry = deductionGeometry(indices, angle, flags)
+            if (flags.isEmpty()) return emptyList()
+            return geometry + exportWork.time(ExportWork.FLAGS) {
+                fun aligned(p: PointXY) = p.rotate(origin, angle)
+                val road = indices.flatMap { vertices[it] }.map(::aligned)
+                val occupied = buildList {
+                    geometry.mapTo(this, ::routeOutline)
+                    for (index in indices) {
+                        for (i in rectanglesByOwner[index].orEmpty()) add(traps_[i].vertices().map { aligned(it.plus(triangleShift)) })
+                        for (i in childrenByOwner[index].orEmpty()) add(children[i].vertices().map { aligned(it.plus(triangleShift)) })
+                    }
+                }
                 val width = (usable.right - usable.left - RouteLayoutPlanner.bandPaddingMm) / paperUnits
-                val seams = crossedSeams(indices).map { (it.edge.first.rotate(origin, angle)) to it.edge.second.rotate(origin, angle) }.toList()
+                val seams = crossedSeams(indices).map { aligned(it.edge.first) to aligned(it.edge.second) }.toList()
+                val exposed = buildList {
+                    for (index in indices) {
+                        val t = triangles[index]
+                        val v = vertices[index]
+                        for ((side, neighbor) in listOf(t.node.a, t.node.b, t.node.c).withIndex()) {
+                            if (neighbor == null) add(aligned(v[side]) to aligned(v[(side + 1) % 3]))
+                        }
+                    }
+                }
                 RouteDeductionFlags.place(flags, road, occupied, width, textscale_, RED, seams,
-                    labels = outlines(base.filter(::isRouteAnnotation)))
+                    labels = emptyList(), exposed = exposed)
             }
-            // 用紙の収まり判定と最終出力で、控除の引出線・横線・文字を同じ障害物として扱う。
+        }
+        fun buildScene(indices: IntRange, angle: Double): BandScene {
+            val fixed = fixedInk[RouteSimpleLayout.Band(indices, angle)] ?: deductionInk(indices, angle)
+            val ink = buildBase(indices, angle) + fixed
             return BandScene(ink, signs(indices, angle, ink, { "" }, planning = true))
         }
         // 割り付けは同じ帯・同じ角度の scene を何度も求める。図形 (shapeCache) を作り直すときは一緒に捨てる
@@ -761,7 +783,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         lastRouteVertices = vertices
         lastRouteMeasures = emptyList()
         fun prepareScale(den: Double) {
-            prepareLabels(den)
+            fixedInk.clear()
+            textscale_ = dimensionTextModelSize(den)
+            triangles.forEach { it.applyDimTextSize(textscale_) }
             seamSigns = RouteSeamSigns(conventions, den, WHITE)
             paperUnits = 1000 / den
             shapeCache.clear()
@@ -780,7 +804,29 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val r = -band.angle * kotlin.math.PI / 180.0
                 band.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
             }
-            arrangeSeams(seamNumbers, rights)
+            val fixed = mutableMapOf<Int, CollisionField>()
+            for (band in bands) {
+                val ink = fixedInk.getOrPut(band) { deductionInk(band.indices, band.angle) }
+                if (ink.isEmpty()) continue
+                val field = CollisionField()
+                // 判定はモデル座標。別の用紙の旗は障害物に含めない。
+                fun model(p: PointXY) = p.rotate(origin, -band.angle)
+                for (mark in ink) when (mark) {
+                    is DrawPrim.Line -> field.addEdge("flag", model(mark.p1), model(mark.p2))
+                    is DrawPrim.Circle -> field.addCircle("deduction", model(mark.center), mark.size.toDouble())
+                    is DrawPrim.Text -> {
+                        val c = routeOutline(mark)
+                        field.addBox("flag", LabelBox(model(c[0].calcMidPoint(c[2])),
+                            c[0].lengthTo(c[1]), c[1].lengthTo(c[2]), mark.angle - band.angle))
+                    }
+                    else -> error("Unsupported deduction primitive: $mark")
+                }
+                for (index in band.indices) {
+                    fixed[index + 1] = field
+                    for (i in childrenByOwner[index].orEmpty()) fixed[triangles.size + i + 1] = field
+                }
+            }
+            arrangeSeams(seamNumbers, rights, fixed)
             shapeCache.clear()
             sceneCache.clear()
         }
@@ -807,7 +853,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             },
             outline = { indices, angle -> scene(indices, angle).ink.flatMap(::routeOutline) },
         )
-        // SIMPLE: 縮尺 → 切れ目と向き → 用紙 → 帯ごとに 1 回だけ配置（境目サイン → 旗）、の一方通行 (RouteSimpleLayout)
+        // SIMPLE: 縮尺 → 切れ目と向き → 用紙 → 帯ごとに 1 回だけ配置（控除旗 → 寸法・番号丸 → 境目サイン）、の一方通行 (RouteSimpleLayout)
         val prebuilt = HashMap<RouteSimpleLayout.Band, BandScene>()
         fun simpleRoute(): RouteLayoutPlanner.Result {
             val textMm = (dimensionTextPaperMm ?: conventions.dimensionTextMm)

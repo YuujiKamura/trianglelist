@@ -17,6 +17,20 @@ import kotlin.test.assertTrue
  */
 class DimensionPlacerTest {
 
+    @Test fun fixedFlagOnlyDisplacesTheLabelInItsBand() {
+        val field = CollisionField()
+        field.addEdge("flag", PointXY(0.0, -2.0), PointXY(0.0, 2.0))
+        val options = listOf(0.0, 2.0).map { x ->
+            LabelPlacer.Candidate(LabelBox(PointXY(x, 0.0), 1.0, 1.0), emptyList(), x)
+        }
+        val items = listOf(LabelPlacer.Item("dim", options, 0, fixedFlags = field),
+            LabelPlacer.Item("other", options, 0))
+        for (item in items) {
+            val choice = LabelPlacer.solve(listOf(item), LabelPlacer.Obstacles(), 1.0)
+            assertEquals(if (item.fixedFlags == null) 0 else 1, choice.single())
+        }
+    }
+
     @Test
     fun doubleSectionFlagsShareTheOuterEndButKeepInnerDimensions() {
         val right = PointXY(1.0, 0.0)
