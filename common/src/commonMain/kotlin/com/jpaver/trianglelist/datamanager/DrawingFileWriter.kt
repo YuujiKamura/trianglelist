@@ -711,7 +711,7 @@ open class DrawingFileWriter {
      * 外枠 (C-TTL-OUTR) とタイトル枠 (C-TTL-FRAM) を別レイヤで
      * 書けるように分離した共通実装。
      */
-    protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true) {
+    protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true, scaleDen: Int? = null) {
         // 2026-08-13 発見のバグ修正 (writeTopTitle と同根): ここも常に scale=1 で resolve する。
         val frameTextSize = TextSizePolicy.resolve(TextRole.BottomTitleFrame)
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
@@ -719,7 +719,7 @@ open class DrawingFileWriter {
         // rx = 表題欄右辺 = 外枠右辺と共用 (outerMarginCm に追従)。by = 表題欄下辺 = 外枠下辺と共用。
         val rx = paperWcm - outerMarginCm
         val by = outerMarginCm
-        val st = printscale_*100f
+        val st = scaleDen ?: (printscale_ * 100f).toInt()
 
         // 表題欄の左辺 = 紙を「中央で谷折り→右側フラップが紙幅の 1/4 になるよう蛇腹折り」した時の
         // 折り線 (2026-08-12 user 確定)。foldX は outerMarginCm に依存しない紙面固定値、rx は外枠右端
@@ -809,7 +809,7 @@ open class DrawingFileWriter {
         addContentCell(zumeninfo.zumentitle, (by + 4.5f) * scale)
         addContentCell(rosenname_,           (by + 3.5f) * scale)
         prims.add(DrawPrim.Text(nengappi,             com.example.trilib.PointXY(strx, (by + 2.5f) * scale), w, fitted(nengappi, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
-        prims.add(DrawPrim.Text("1/${st.toInt()} ($paperName)", com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted("1/${st.toInt()} ($paperName)", scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
+        prims.add(DrawPrim.Text("1/$st ($paperName)", com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted("1/$st ($paperName)", scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
         prims.add(DrawPrim.Text(zumennum_,            com.example.trilib.PointXY(numContentX, by + 1.5f, scale), w, fitted(zumennum_, numContentBoxWidth) * scale, 1, 2, 0.0, 1f))
         addContentCell(gyousyaname_,         (by + 0.5f) * scale)
 

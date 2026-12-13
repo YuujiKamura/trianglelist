@@ -258,6 +258,30 @@ class DimensionPlacerTest {
     }
 
     @Test
+    fun triangleEdgeContactIsCheckedAgainstAllThreeSides() {
+        val t = load(around321).getBy(1)
+        val radius = 0.625 * 0.85
+        val centers = listOf(
+            PointXY((t.point[0].x + t.pointAB.x) / 2, (t.point[0].y + t.pointAB.y) / 2),
+            PointXY((t.pointAB.x + t.pointBC.x) / 2, (t.pointAB.y + t.pointBC.y) / 2),
+            PointXY((t.pointBC.x + t.point[0].x) / 2, (t.pointBC.y + t.point[0].y) / 2),
+        )
+        fun clearance(p: PointXY) = t.edges().minOf { e ->
+            val a = e.left; val b = e.right
+            val dx = b.x - a.x; val dy = b.y - a.y
+            val u = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+            kotlin.math.hypot(a.x + u * dx - p.x, a.y + u * dy - p.y)
+        } - radius
+        for (center in centers) {
+            t.pointnumber = PointXY(t.pointcenter.x + (center.x - t.pointcenter.x) * 0.8,
+                t.pointcenter.y + (center.y - t.pointcenter.y) * 0.8)
+            assertTrue(t.containsPoint(t.pointnumber) && clearance(t.pointnumber) < 0)
+            LabelArrange.run(edit(TriangleList().also { it.add(t, true) }), 0.625f, enabled = true)
+            assertTrue(clearance(t.pointnumber) >= -radius * 0.02)
+        }
+    }
+
+    @Test
     fun 中の番号丸が辺に掛かるなら入る所へ寄せる() {
         // 置いた所では辺に掛かるが、内接円の中心なら収まる (D 路線 318 は紙で 0.47 mm 掛かっていた、2026-12-12 Codex 検査)
         val ts = 0.625f

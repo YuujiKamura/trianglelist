@@ -327,11 +327,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 )
             }
 
+            val overview = route?.overview?.takeIf { sheetIndex == 0 }
             if (paperSigns != null) {
                 unitscale_ = 1f
                 dxfEntity.setUnitScale(1f)
                 dxfEntity.setActiveLayer("0")
                 dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = allSheetHandles)
+                if (overview != null) drawScene(overview.ink)
                 repeat(sheet.bands.size) { drawScene(paperSigns.next().paperSigns) }
             }
 
@@ -360,7 +362,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             activeLayer = "C-TTL-FRAM"
             dxfEntity.setActiveLayer(activeLayer)
             dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
-            writeTitleBlockOnly(scale = 1f, includeCredit = false)
+            writeTitleBlockOnly(scale = 1f, includeCredit = false, scaleDen = overview?.denominator)
             allSheetHandles.addAll(titleHandles)
 
             titleGroups.add(
@@ -482,12 +484,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         fun map(transform: (DrawPrim) -> DrawPrim) = copy(geometry = geometry.map(transform), annotations = annotations.map(transform))
     }
 
+    internal data class Overview(val denominator: Int, val ink: List<DrawPrim>)
+
     internal data class RouteOutput(
         val plan: PaperLayoutPlanner.PaperLayoutPlan,
         val runs: List<RouteRun>,
         val clips: List<List<PointXY>>,
         val layerHandles: Map<String, String>,
         val frozenLayers: List<List<String>>,
+        val overview: Overview?,
     )
 
     private fun routeLayer(run: Int) = "C-ROUTE-ANNOT-${run + 1}"
@@ -906,12 +911,21 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         lastRouteUsable = usable
         val clips = mutableListOf<List<PointXY>>()
         val runs = mutableListOf<RouteRun>()
-        val runSheets = route.plan.sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }
+        // 割付図は用紙空間だけで描き、詳細のビューポート番号と画層の対応を保つ。
+        val overview = if (route.plan.sheets.size > 1) {
+            routeOverview(vertices, triangles.map { it.mynumber }, route, usable)
+        } else null
+        val sheets = if (overview == null) route.plan.sheets else {
+            val total = route.plan.sheets.size + 1
+            listOf(PaperLayoutPlanner.SheetPlan("Layout1", 1, total, emptyList())) +
+                route.plan.sheets.mapIndexed { i, page -> page.copy(layoutName = "Layout${i + 2}", sheetNumber = i + 2, totalSheets = total) }
+        }
+        val runSheets = sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }
         val runOf = IntArray(triangles.size).also { owner ->
             route.placements.forEachIndexed { run, placement -> placement.indices.forEach { owner[it] = run } }
         }
         var nextRun = 0
-        val plan = route.plan.copy(sheets = route.plan.sheets.map { sheet ->
+        val plan = route.plan.copy(sheets = sheets.map { sheet ->
             sheet.copy(bands = sheet.bands.map { band ->
                 val run = nextRun++
                 val placement = route.placements[run]
@@ -951,13 +965,65 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             })
         })
-        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList())
+        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview)
         val handles = (runs.indices.map(::routeLayer) + calculationLayer).associateWith { handleGen.new() }
         val frozenLayers = runs.indices.map { own ->
             // Annotation ownership is independent of clip shape or the viewer's clip tolerance.
             handles.filterKeys { it != routeLayer(own) }.values.toList()
         }
-        return RouteOutput(plan, runs, clips, handles, frozenLayers)
+        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview)
+    }
+
+    private fun routeOverview(
+        vertices: List<List<PointXY>>, numbers: List<Int>, route: RouteLayoutPlanner.Result,
+        area: PaperLayoutPlanner.PaperRect,
+    ): Overview {
+        val pages = route.plan.sheets
+        val angle = RouteSimpleLayout.bandAngle(vertices, vertices.indices)
+        val bounds = RouteSimpleLayout.rotateBounds(vertices.flatten(), angle)
+        val width = area.right - area.left - 8
+        val compact = pages.size * 48 > width
+        val columns = minOf(pages.size, (width / (if (compact) 36 else 48)).toInt().coerceAtLeast(1))
+        val rows = (pages.size + columns - 1) / columns
+        val top = area.top - 15
+        val rowHeight = if (rows == 1) 13.0 else 9.0
+        val base = area.bottom + rows * rowHeight + 5
+        require(top > base) { "Route overview has no space for ${pages.size} pages" }
+        val required = maxOf(bounds.width / width, bounds.height / (top - base)) * 1000
+        val den = maxOf(1, kotlin.math.ceil(required / 10).toInt()) * 10
+        val origin = PointXY(0.0, 0.0)
+        fun paperPoint(point: PointXY): PointXY {
+            val p = point.rotate(origin, angle)
+            return PointXY((area.left + area.right) / 2 + (p.x - (bounds.left + bounds.right) / 2) * 1000 / den,
+                (top + base) / 2 + (p.y - (bounds.top + bounds.bottom) / 2) * 1000 / den)
+        }
+        val ink = buildList {
+            add(DrawPrim.Text("割付図", PointXY((area.left + area.right) / 2, area.top - 6), WHITE, 5f, 1, 2))
+            var run = 0
+            for ((page, sheet) in pages.withIndex()) {
+                val first = route.placements[run].indices.first
+                run += sheet.bands.size
+                val last = route.placements[run - 1].indices.last
+                val color = if (page % 2 == 0) BLUE else RED
+                for (i in first..last) {
+                    val corners = vertices[i].map(::paperPoint)
+                    for (j in corners.indices) add(DrawPrim.Line(corners[j], corners[(j + 1) % corners.size], color))
+                }
+                val mid = vertices[(first + last) / 2].map(::paperPoint)
+                val anchor = PointXY(mid.map { it.x }.average(), mid.map { it.y }.average())
+                val x = area.left + 4 + width * ((page % columns) + 0.5) / columns
+                val y = area.bottom + rowHeight * (rows - 1 - page / columns)
+                if (rows > 1) {
+                    add(DrawPrim.Text("P.${page + 2}   ${numbers[first]}～${numbers[last]}", PointXY(x, y + 4), color, 3f, 1, 2))
+                    continue
+                }
+                add(DrawPrim.Line(anchor, PointXY(x, y + 13), color))
+                add(DrawPrim.Text("P.${page + 2}", PointXY(x, y + 9), color, 4f, 1, 2))
+                val prefix = if (compact) "" else "三角形 "
+                add(DrawPrim.Text("$prefix${numbers[first]}～${numbers[last]}", PointXY(x, y + 3), WHITE, 3f, 1, 2))
+            }
+        }
+        return Overview(den, ink)
     }
 
     private fun DrawPrim.fromPaperAlignment(twist: Double): DrawPrim {

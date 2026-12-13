@@ -92,8 +92,17 @@ class RouteSimpleExportTest {
             val name = "case$i"
             if (keep) File(outDir, "$name-simple.dxf").writeText(simple.dxf, ms932)
 
-            // 1 枚に 1 帯、番号順に欠けも重複もなく並ぶ
-            assertTrue(plan.sheets.all { it.bands.size == 1 }, name)
+            val details = if (plan.sheets.size > 1) {
+                assertTrue(plan.sheets.first().bands.isEmpty(), name)
+                plan.sheets.drop(1)
+            } else plan.sheets
+            for (sheet in details) {
+                assertTrue(sheet.bands.isNotEmpty(), name)
+                for ((a, b) in sheet.bands.zipWithNext()) {
+                    assertTrue(a.paperCenterY - a.paperHeight / 2 >= b.paperCenterY + b.paperHeight / 2 +
+                        conventions.bandGapMm - 1e-6, name)
+                }
+            }
             assertEquals(writer.lastRouteVertices.indices.toList(), writer.lastRoutePlacements.flatMap { it.toList() }, name)
             assertEquals(bands.size, writer.lastRoutePlacements.size, name)
             // 帯 (配置と境目サインを含む実際の外形) が用紙の空きに収まる

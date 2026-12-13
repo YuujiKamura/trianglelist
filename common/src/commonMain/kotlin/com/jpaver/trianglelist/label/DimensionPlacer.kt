@@ -294,12 +294,15 @@ object DimensionPlacer {
         }
         val pc = t.pointcenter
         val d = pc.lengthTo(pn)
+        val currentClearance = ownClearance(t, pn, radius)
         val current = candidate(pn, keepTip, 0.0)
         // 中にある丸は、収まる中の位置だけから選ぶ
-        if (t.containsPoint(pn)) return listOf(current) + insideOptions(t, radius).map { p ->
+        if (t.containsPoint(pn)) return if (currentClearance >= -radius * 0.02) listOf(current) else listOf(current) + insideOptions(t, radius).map { p ->
             (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.5)
         }
-        if (d <= radius * 2) return listOf(current)
+        if (d <= radius * 2) return listOf(current) + insideOptions(t, radius).map { p ->
+            (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.5)
+        }
         val base = kotlin.math.atan2(pn.y - pc.y, pn.x - pc.x)
         val places = CIRCLE_TURNS.flatMap { turn -> CIRCLE_REACH.map { turn to it } }.mapNotNull { (turn, reach) ->
             val a = base + turn * kotlin.math.PI / 180

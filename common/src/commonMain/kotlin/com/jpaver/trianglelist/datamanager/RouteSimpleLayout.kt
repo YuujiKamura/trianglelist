@@ -8,7 +8,7 @@ import kotlin.math.atan2
  * 路線の割り付け「簡易」(DrawingConventions.routePacking = SIMPLE)。
  *
  * 大きい方から小さい方へ一方通行で決める: 縮尺 (routeScale) → 切れ目と向き (routeCuts) → 用紙 (routeSheets)。
- * どの段も頂点と前の段の値だけを受け取り、後ろの段 (寸法・番号丸・旗の配置) の結果を待たない。
+ * 用紙への段組みは配置済みの外形を使い、縮尺・切れ目・注記を決め直さない。
  * 配置の張り出しは、頂点の外形に足す余白 inkMarginMm で見込む。
  */
 internal object RouteSimpleLayout {
@@ -119,8 +119,22 @@ internal object RouteSimpleLayout {
         return listOf(range.first until middle, middle..range.last).map { Band(it, bandAngle(vertices, it)) }
     }
 
-    /** 段3: 1 枚に 1 帯、番号順。 */
-    fun <T> routeSheets(bands: List<T>): List<List<T>> = bands.map { listOf(it) }
+    /** 注記と余白込みの高さで、連続する帯を上から順に詰める。 */
+    fun <T> routeSheets(bands: List<T>, available: Double, gap: Double, height: (T) -> Double): List<List<T>> {
+        val sheets = mutableListOf<MutableList<T>>()
+        var used = 0.0
+        for (band in bands) {
+            val h = height(band)
+            if (sheets.isEmpty() || used + gap + h > available) {
+                sheets.add(mutableListOf(band))
+                used = h
+            } else {
+                sheets.last().add(band)
+                used += gap + h
+            }
+        }
+        return sheets
+    }
 
     /** 帯を配置まで済ませて測った外形 (モデルの m、帯の向きで回した座標)。bounds は図形と注記、ink は境目サインも含む。 */
     data class Measured(val band: Band, val bounds: PaperBox, val ink: PaperBox)
@@ -136,7 +150,8 @@ internal object RouteSimpleLayout {
         val availableWidth = usable.right - usable.left
         data class Placed(val band: PaperLayoutPlanner.ViewportBand, val placement: RouteLayoutPlanner.Placement)
         // 切り身方式のために、モデル空間で帯を左から順に離して置く (RouteLayoutPlanner.plan の place と同じ式)
-        val placed = measured.fold(emptyList<Placed>() to 0.0) { (done, modelLeft), m ->
+        var modelLeft = 0.0
+        val placed = measured.map { m ->
             val ink = m.ink
             val width = ink.width * 1000 / den + pad
             val height = ink.height * 1000 / den + pad
@@ -147,13 +162,21 @@ internal object RouteSimpleLayout {
                 paper.width / 2.0 + shiftX.coerceIn(-maxShift, maxShift), (usable.top + usable.bottom) / 2,
                 width, height, modelLeft * 1000 + width * den / 2, ink.height * 500, height * den, 0.0,
             )
-            val next = modelLeft + (width + conventions.detachedBandGapMm) * den / 1000
-            done + Placed(band, RouteLayoutPlanner.Placement(m.band.indices, m.band.angle, offset)) to next
-        }.first
-        val sheets = routeSheets(placed)
-        val plan = PaperLayoutPlanner.PaperLayoutPlan(den, sheets.mapIndexed { index, rows ->
-            PaperLayoutPlanner.SheetPlan("Layout${index + 1}", index + 1, sheets.size, rows.map { it.band })
-        })
-        return RouteLayoutPlanner.Result(plan, placed.map { it.placement })
+            modelLeft += (width + conventions.detachedBandGapMm) * den / 1000
+            Placed(band, RouteLayoutPlanner.Placement(m.band.indices, m.band.angle, offset))
+        }
+        val gap = conventions.bandGapMm
+        val pages = routeSheets(placed, usable.top - usable.bottom, gap) { it.band.paperHeight }
+        val sheets = pages.mapIndexed { index, rows ->
+            val height = rows.sumOf { it.band.paperHeight } + gap * (rows.size - 1)
+            var top = (usable.top + usable.bottom + height) / 2
+            val bands = rows.map { row ->
+                val center = top - row.band.paperHeight / 2
+                top -= row.band.paperHeight + gap
+                row.band.copy(paperCenterY = center)
+            }
+            PaperLayoutPlanner.SheetPlan("Layout${index + 1}", index + 1, pages.size, bands)
+        }
+        return RouteLayoutPlanner.Result(PaperLayoutPlanner.PaperLayoutPlan(den, sheets), placed.map { it.placement })
     }
 }

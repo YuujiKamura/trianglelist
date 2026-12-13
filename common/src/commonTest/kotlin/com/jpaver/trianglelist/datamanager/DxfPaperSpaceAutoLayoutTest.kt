@@ -53,7 +53,7 @@ class DxfPaperSpaceAutoLayoutTest {
     @Test
     fun aSplitRouteSignsOnlyTheFirstAndLastBandsAsRouteEndpoints() {
         val output = StringBuilder()
-        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 64)).apply { writer = output }
+        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 96)).apply { writer = output }
         dxf.save()
         val bands = dxf.lastLayoutPlan!!.sheets.sumOf { it.bands.size }
         assertTrue(bands > 1)
@@ -63,12 +63,26 @@ class DxfPaperSpaceAutoLayoutTest {
         assertTrue(signs.all { it[67] == "1" })
         val blocks = entities.filter { it[0] == "BLOCK_RECORD" }.associate { it.getValue(2) to it.getValue(5) }
         val pages = dxf.lastLayoutPlan!!.sheets.size
-        for (page in 1..pages) {
-            val owner = blocks.getValue(if (page == 1) "*Paper_Space" else "*Paper_Space${page - 2}")
+        assertTrue(pages >= 3)
+        assertTrue(dxf.lastLayoutPlan!!.sheets.first().bands.isEmpty())
+        val index = entities.filter { it[0] == "TEXT" && it[330] == blocks["*Paper_Space"] }
+        assertTrue(index.any { it[1] == "割付図" })
+        var nextBand = 0
+        for (page in 2..pages) {
+            val rows = dxf.lastLayoutPlan!!.sheets[page - 1].bands.size
+            val start = dxf.lastRoutePlacements[nextBand].first + 1
+            nextBand += rows
+            val end = dxf.lastRoutePlacements[nextBand - 1].last + 1
+            assertTrue(index.any { it[1] == "三角形 $start～$end" })
+            assertTrue(index.any { it[1] == "P.$page" })
+            val owner = blocks.getValue("*Paper_Space${page - 2}")
             val expected = listOf(
-                if (page == 1) "始点" else "${page - 1}/${pages}からの続き",
+                if (page == 2) "始点" else "${page - 1}/${pages}からの続き",
                 if (page == pages) "終点" else "${page + 1}/${pages}へ続く",
             )
+            for (label in listOf("上段からの続き", "下段へ続く")) {
+                assertEquals(rows - 1, entities.count { it[0] == "TEXT" && it[1] == label && it[330] == owner })
+            }
             for (label in expected) {
                 val mark = entities.single { it[0] == "TEXT" && it[1] == label }
                 assertEquals("1", mark[67], label)

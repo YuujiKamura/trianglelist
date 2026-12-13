@@ -123,10 +123,39 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
     )
 
     @Test
+    @Config(qualifiers = "ja-rJP")
     fun 画面を止めず完成後だけ通知または開く() = exercise(false)
 
     @Test
     fun 書き出し失敗を知らせて開かない() = exercise(true)
+
+    private fun checkTitles(activity: MainActivity, text: String) {
+        val byOwner = mutableMapOf<String, MutableList<String>>()
+        var record = mutableMapOf<Int, String>()
+        for ((code, value) in text.lineSequence().chunked(2).filter { it.size == 2 }) {
+            val key = code.trim().toInt()
+            if (key == 0) {
+                if (record[0] == "TEXT" && record[67] == "1") {
+                    byOwner.getOrPut(record.getValue(330)) { mutableListOf() }.add(record.getValue(1))
+                }
+                record = mutableMapOf()
+            }
+            record[key] = value.trim()
+        }
+        val required = listOf("試験工事", "試験路線", "試験施工者") +
+            listOf(R.string.tenkai_title, R.string.tenkai_koujimei, R.string.tenkai_zumenmei,
+                R.string.tenkai_rosenmei, R.string.tenkai_syukusyaku, R.string.tenkai_zuban,
+                R.string.tenkai_sekousya, R.string.tenkai_sakuseibi).map { activity.getString(it).trim() }
+        assertTrue(byOwner.size > 1)
+        for (page in 1..byOwner.size) {
+            assertTrue(byOwner.values.count { "$page/${byOwner.size}" in it } == 1)
+        }
+        assertTrue(byOwner.values.count { "割付図" in it } == 1)
+        for ((owner, labels) in byOwner) {
+            for (title in required) assertTrue("Missing $title on $owner", title in labels)
+            assertTrue("Missing scale on $owner", labels.any { it.startsWith("1/") && "(" in it })
+        }
+    }
 
     private fun exercise(failure: Boolean) {
         val csv = File(context.cacheDir, "route.csv")
@@ -140,7 +169,12 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                 1, 3.0, 4.0, 3.5, -1, -1
                 TextSizeMm, 500.0
             """.trimIndent(), charset("windows-31j"))
-        } else csv.writeBytes(File("src/test/resources/route-case2.csv").readBytes())
+        } else {
+            val charset = charset("windows-31j")
+            val source = File("src/test/resources/route-case2.csv").readLines(charset)
+            val names = listOf("koujiname, 試験工事", "rosenname, 試験路線", "gyousyaname, 試験施工者")
+            csv.writeText((names + source.drop(3)).joinToString("\n"), charset)
+        }
         grantPermissions()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -183,7 +217,12 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                     assertTrue(files.map { it.extension.uppercase() } == format.split("+"))
                     files.forEach { file ->
                         val end = if (file.extension == "sfc") "END-ISO-10303-21;" else "EOF"
-                        assertTrue(file.readText(charset("windows-31j")).trimEnd().endsWith(end))
+                        val text = file.readText(charset("windows-31j"))
+                        assertTrue(text.trimEnd().endsWith(end))
+                        if (file.extension == "dxf") {
+                            if (mime == null) file.copyTo(File("build/title-preview.dxf"), overwrite = true)
+                            checkTitles(activity, text)
+                        }
                     }
                 }
             }
