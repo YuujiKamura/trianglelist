@@ -595,7 +595,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         lateinit var seamSigns: RouteSeamSigns
         var paperUnits = 1.0
 
-        data class BandScene(val base: List<DrawPrim>, val ink: List<DrawPrim>, val marks: List<DrawPrim>)
+        data class BandScene(val ink: List<DrawPrim>, val marks: List<DrawPrim>)
         fun buildBase(indices: IntRange, angle: Double, flags: MutableList<Deduction>): List<DrawPrim> =
             exportWork.time(ExportWork.SCENE) { buildList {
             routeSceneBuilds++
@@ -730,10 +730,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         fun buildScene(indices: IntRange, angle: Double): BandScene {
             val flags = mutableListOf<Deduction>()
             val base = buildBase(indices, angle, flags)
-            // 最終出力でも同じ base からサインを作る。旗を足してサイン位置が変わるのを防ぐ。
-            val marks = signs(indices, angle, base, { "" }, planning = true)
-            if (flags.isEmpty()) return BandScene(base, base, marks)
-            val placed = exportWork.time(ExportWork.FLAGS) {
+            val ink = if (flags.isEmpty()) base else base + exportWork.time(ExportWork.FLAGS) {
                 val road = indices.flatMap { vertices[it] }.map { it.rotate(origin, angle) }
                 fun outlines(items: List<DrawPrim>) = items.map(::routeOutline).filter { it.isNotEmpty() }
                 val occupied = outlines(base)
@@ -742,7 +739,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 RouteDeductionFlags.place(flags, road, occupied, width, textscale_, RED, seams,
                     labels = outlines(base.filter(::isRouteAnnotation)))
             }
-            return BandScene(base, base + placed, marks)
+            // 用紙の収まり判定と最終出力で、控除の引出線・横線・文字を同じ障害物として扱う。
+            return BandScene(ink, signs(indices, angle, ink, { "" }, planning = true))
         }
         // 割り付けは同じ帯・同じ角度の scene を何度も求める。図形 (shapeCache) を作り直すときは一緒に捨てる
         val sceneCache = LinkedHashMap<Triple<Int, Int, Double>, BandScene>()
@@ -868,7 +866,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val drawing = prebuilt[RouteSimpleLayout.Band(placement.indices, placement.angle)]
                     ?: scene(placement.indices, placement.angle)
                 val (annotations, geometry) = drawing.ink.partition(::isRouteAnnotation)
-                val seamPrimitives = signs(placement.indices, placement.angle, drawing.base, { seam ->
+                val seamPrimitives = signs(placement.indices, placement.angle, drawing.ink, { seam ->
                     val target = if (runOf[seam.child] == run) runOf[seam.parent] else runOf[seam.child]
                     seamSigns.text(target > run, sheet.sheetNumber, runSheets[target], runSheets.last())
                 })
