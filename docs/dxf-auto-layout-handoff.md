@@ -2,6 +2,8 @@
 
 ## 現在地
 
+2026-12-13 inv/quality で始終点と境目のサインを用紙空間へ移した。DxfPaperSpaceAutoLayoutTest は JUnit 単独で26件合格。全件テストは大規模な PACKED 出力中に中止。次は小規模な合成路線で確認する。AICAD 目視は未実施。
+
 2026-12-13 inv/quality で FlagExportTest のみ実行し成功。SIMPLE 5例24枚の再出力一致。331適用で旗60本、旗間の引出線交差3組、寸法8組、丸5組、辺120組、サイン10組。CAD実描画と候補採用分岐は未確認。次は PlacementStats の旗列と引出線交差の回帰テストを追加する。
 
 2026-12-13 inv/quality で R7 を調査。PlacementStatsRouteTest と QualityProbeTest のみ実行し成功。割付前の5例で寸法負95件、丸負86件、番号線交差1組。周囲固定で反対側中央に収まる旗17件、浮かせ0件。最終紙面と同時成立は未確認。次は集計の外列（v=3は内側）を照合し、反転候補と丸の再配置を検証する。

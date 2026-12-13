@@ -26,12 +26,13 @@ class DxfPaperSpaceAutoLayoutTest {
         val entities = records(output).map { it.toMap() }
         val signs = entities.filter { it[0] == "TEXT" && it[1] in setOf("始点", "終点") }
         assertEquals(listOf("始点", "終点"), signs.map { it[1] })
-        val lines = entities.filter { it[0] == "LINE" && it[67] != "1" }
+        val lines = entities.filter { it[0] == "LINE" && it[67] == "1" }
         for (sign in signs) {
+            assertEquals("1", sign[67])
             val x = sign.getValue(11).toDouble()
             val y = sign.getValue(21).toDouble()
-            assertEquals(3.5, sign.getValue(40).toDouble() / plan.scaleDen, 0.0001)
-            val halfHeight = (3.5 / 2 + 1.5) * plan.scaleDen
+            assertEquals(3.5, sign.getValue(40).toDouble(), 0.0001)
+            val halfHeight = (3.5 / 2 + 1.5)
             val frameEdges = lines.filter { line ->
                 val x1 = line.getValue(10).toDouble()
                 val x2 = line.getValue(11).toDouble()
@@ -42,9 +43,9 @@ class DxfPaperSpaceAutoLayoutTest {
             }
             assertEquals(2, frameEdges.size, sign[1])
             for (edge in frameEdges) {
-                assertTrue(abs(edge.getValue(10).toDouble() - band.viewCenterX) <= band.paperWidth * plan.scaleDen / 2)
-                assertTrue(abs(edge.getValue(11).toDouble() - band.viewCenterX) <= band.paperWidth * plan.scaleDen / 2)
-                assertTrue(abs(edge.getValue(20).toDouble() - band.viewCenterY) <= band.paperHeight * plan.scaleDen / 2)
+                assertTrue(abs(edge.getValue(10).toDouble() - band.paperCenterX) <= band.paperWidth / 2)
+                assertTrue(abs(edge.getValue(11).toDouble() - band.paperCenterX) <= band.paperWidth / 2)
+                assertTrue(abs(edge.getValue(20).toDouble() - band.paperCenterY) <= band.paperHeight / 2)
             }
         }
     }
@@ -58,8 +59,22 @@ class DxfPaperSpaceAutoLayoutTest {
         assertTrue(bands > 1)
         val entities = records(output).map { it.toMap() }
         val signs = entities.filter { it[0] == "TEXT" && it[1] in setOf("始点", "終点") }
-        assertEquals(listOf("始点", "終点"), signs.map { it[1] })
-        assertEquals(listOf("C-ROUTE-ANNOT-1", "C-ROUTE-ANNOT-$bands"), signs.map { it[8] })
+        assertEquals(listOf("始点", "終点"), signs.map { it.getValue(1) }.sorted())
+        assertTrue(signs.all { it[67] == "1" })
+        val blocks = entities.filter { it[0] == "BLOCK_RECORD" }.associate { it.getValue(2) to it.getValue(5) }
+        val pages = dxf.lastLayoutPlan!!.sheets.size
+        for (page in 1..pages) {
+            val owner = blocks.getValue(if (page == 1) "*Paper_Space" else "*Paper_Space${page - 2}")
+            val expected = listOf(
+                if (page == 1) "始点" else "${page - 1}/${pages}からの続き",
+                if (page == pages) "終点" else "${page + 1}/${pages}へ続く",
+            )
+            for (label in expected) {
+                val mark = entities.single { it[0] == "TEXT" && it[1] == label }
+                assertEquals("1", mark[67], label)
+                assertEquals(owner, mark[330], label)
+            }
+        }
     }
 
     @Test
@@ -307,7 +322,7 @@ class DxfPaperSpaceAutoLayoutTest {
         assertTrue(Regex("""40\n *750\.0+\n1\n\d+\.\d+\n""").containsMatchIn(output))
         assertTrue("次の段へ" in output || "次の用紙 " in output)
         val texts = records(output).map { it.toMap() }.filter { it[0] == "TEXT" }.map { it[1] }
-        assertEquals(listOf("路線の起点", "路線の終端"), texts.filter { it in setOf("路線の起点", "路線の終端") })
+        assertEquals(setOf("路線の起点", "路線の終端"), texts.filterNotNull().filter { it in setOf("路線の起点", "路線の終端") }.toSet())
     }
 
     @Test
@@ -334,7 +349,7 @@ class DxfPaperSpaceAutoLayoutTest {
         dxf.save()
         val (start, end) = records(output).map { it.toMap() }
             .filter { it[0] == "TEXT" && it[1] in setOf("始点", "終点") }
-        assertTrue(abs(start.getValue(11).toDouble() - end.getValue(11).toDouble()) > 150_000)
+        assertTrue(abs(start.getValue(11).toDouble() - end.getValue(11).toDouble()) > 300.0)
         assertEquals(500.0, dxf.lastLayoutPlan!!.scaleDen)
         assertEquals(1.25, dxf.textscale_.toDouble(), 0.0001)
     }

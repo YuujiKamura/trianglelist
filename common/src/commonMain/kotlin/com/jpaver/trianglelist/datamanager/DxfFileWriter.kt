@@ -275,6 +275,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         val clips = route?.clips.orEmpty().iterator()
         var clipsWritten = false
+        val paperSigns = route?.runs?.iterator()
         val frozen = route?.frozenLayers.orEmpty().iterator()
         for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
             val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
@@ -324,6 +325,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         frozenLayers = if (frozen.hasNext()) frozen.next() else emptyList(),
                     )
                 )
+            }
+
+            if (paperSigns != null) {
+                unitscale_ = 1f
+                dxfEntity.setUnitScale(1f)
+                dxfEntity.setActiveLayer("0")
+                dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = allSheetHandles)
+                repeat(sheet.bands.size) { drawScene(paperSigns.next().paperSigns) }
             }
 
             // Draw order 2: 外枠 + 上部タイトル + クレジット (C-TTL-OUTR, cm -> mm = ×10)
@@ -469,8 +478,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         work.add(ExportWork.WRITE, written)
     }
 
-    internal data class RouteRun(val geometry: List<DrawPrim>, val annotations: List<DrawPrim>) {
-        fun map(transform: (DrawPrim) -> DrawPrim) = RouteRun(geometry.map(transform), annotations.map(transform))
+    internal data class RouteRun(val geometry: List<DrawPrim>, val annotations: List<DrawPrim>, val paperSigns: List<DrawPrim>) {
+        fun map(transform: (DrawPrim) -> DrawPrim) = copy(geometry = geometry.map(transform), annotations = annotations.map(transform))
     }
 
     internal data class RouteOutput(
@@ -863,20 +872,28 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     val target = if (runOf[seam.child] == run) runOf[seam.parent] else runOf[seam.child]
                     seamSigns.text(target > run, sheet.sheetNumber, runSheets[target], runSheets.last())
                 })
-                val aligned = RouteRun(geometry, annotations + seamPrimitives)
+                // Signs are already aligned with the band, including for twisted viewports.
+                val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
+                    .minus(placement.offset)
+                val scale = 1000 / route.plan.scaleDen
+                fun toPaper(point: PointXY) = PointXY(
+                    band.paperCenterX + (point.x - centered.x) * scale,
+                    band.paperCenterY + (point.y - centered.y) * scale,
+                )
+                val paperSigns = seamPrimitives.map { mark ->
+                    when (mark) {
+                        is DrawPrim.Line -> mark.copy(p1 = toPaper(mark.p1), p2 = toPaper(mark.p2))
+                        is DrawPrim.Text -> mark.copy(pos = toPaper(mark.pos), size = (mark.size * scale).toFloat())
+                        else -> error("Unsupported route sign primitive: $mark")
+                    }
+                }
+                val aligned = RouteRun(geometry, annotations, paperSigns)
                 if (routeLayoutMode == RouteLayoutMode.FILLET) {
                     runs += aligned.map { it.place(0.0, placement.offset) }
                     band
                 } else {
                     runs += aligned.map { it.fromPaperAlignment(placement.angle) }
-                    val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
-                        .minus(placement.offset)
                     val center = centered.rotate(origin, -placement.angle).scale(1000.0)
-                    val scale = 1000 / route.plan.scaleDen
-                    fun toPaper(point: PointXY) = PointXY(
-                        band.paperCenterX + (point.x - centered.x) * scale,
-                        band.paperCenterY + (point.y - centered.y) * scale,
-                    )
                     val outlines = (drawing.ink + seamPrimitives).map(::routeOutline).filter { it.isNotEmpty() }
                         .map { it.map(::toPaper) }
                     clips += routeClipPolygon(outlines)
