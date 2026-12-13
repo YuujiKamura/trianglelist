@@ -600,9 +600,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             exportWork.time(ExportWork.SCENE) { buildList {
             routeSceneBuilds++
             exportWork.sceneBuilds++
+            // 二重断面で同じ引出線の両側に寸法が載るとき、線は帯ごとに一度だけ出す。
+            val leaders = mutableSetOf<List<Double>>()
             for (index in indices) {
                 val shape = shapeAt(angle, index)
-                shape.body.mapTo(this) { it.place(angle, origin) }
+                for (prim in shape.body) {
+                    if (prim is DrawPrim.Line && prim.annotation && prim.color == WHITE &&
+                        !leaders.add(listOf(prim.p1.x, prim.p1.y, prim.p2.x, prim.p2.y))) continue
+                    add(prim.place(angle, origin))
+                }
                 // The parent sits in another band: write the shared side here too.
                 if (conventions.repeatSeamDimension && parentIndex[index]?.let { it !in indices } == true) {
                     shape.sideA.mapTo(this) { it.place(angle, origin) }

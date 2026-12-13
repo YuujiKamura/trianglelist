@@ -309,8 +309,32 @@ class Triangle : CycleShape, Cloneable<Triangle> {
         val h = when (side) { 0 -> dim.horizontal.a; 1 -> dim.horizontal.b; else -> dim.horizontal.c }
         val lift = when (side) { 0 -> dimLift.a; 1 -> dimLift.b; else -> dimLift.c } * LIFT_STEP * dh
         val slide = when (side) { 0 -> dimSlide.a; 1 -> dimSlide.b; else -> dimSlide.c } * SLIDE_STEP * dh
+        // 二重断面の短い A 辺をそのまま延長すると、親辺の途中に旗が載る。
+        // 旗だけ共通の外端から出し、辺上の寸法と手動配置は元の基準を保つ。
+        if (side == 0 && h in 3..4 && viewRight != null && !dim.flag[0].isMovedByUser) {
+            doubleSectionSpan()?.let { span ->
+                return com.jpaver.trianglelist.label.DimensionLayout.layout(span.start, span.end, v, h, s, dh, 0.0,
+                    forward = forward, viewRight = viewRight)
+            }
+        }
         return com.jpaver.trianglelist.label.DimensionLayout.layout(from, to, v, h, s, dh, 0.0,
             forward = forward, viewRight = viewRight, lift = lift, slide = slide)
+    }
+
+    internal class SectionSpan(val side: Int, val start: com.example.trilib.PointXY, val end: com.example.trilib.PointXY)
+
+    /** 親の接続辺を子の A 辺と同じ向きに並べる。フロートと通常の共有辺は対象外。 */
+    internal fun doubleSectionSpan(): SectionSpan? {
+        val parent = nodeA ?: return null
+        val side = when (connectionSide) {
+            3, 4, 7 -> 1
+            5, 6, 8 -> 2
+            1, 2 -> if (connectionType_ == 1) connectionSide else return null
+            else -> return null
+        }
+        val a = if (side == 1) parent.pointAB else parent.pointBC
+        val b = if (side == 1) parent.pointBC else parent.point[0]
+        return if (a.lengthTo(b) > pointAB.lengthTo(point[0])) SectionSpan(side, a, b) else null
     }
 
     override fun emitDimensionSpecs(scale: Float, sokutenListVector: Int): List<DimensionSpec> {

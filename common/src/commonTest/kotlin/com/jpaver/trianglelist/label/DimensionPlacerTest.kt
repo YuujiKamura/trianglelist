@@ -17,6 +17,27 @@ import kotlin.test.assertTrue
  */
 class DimensionPlacerTest {
 
+    @Test
+    fun doubleSectionFlagsShareTheOuterEndButKeepInnerDimensions() {
+        val right = PointXY(1.0, 0.0)
+        for ((side, code) in listOf(1 to 4, 2 to 6)) {
+            val parent = Triangle(8f, 8f, 8f)
+            val child = Triangle(parent, code, 4f, 3f, 4f)
+            TriangleList().setDimsUnconnectedSideToOuter(child)
+            TriangleList().setDimsUnconnectedSideToOuter(parent)
+            val inner = child.dimensionPlacement(0, right)
+            assertTrue(inner.dimpoint.lengthTo(child.pointAB.calcMidPoint(child.point[0])) < 1e-5)
+            if (side == 1) parent.dim.horizontal.b = 3 else parent.dim.horizontal.c = 3
+            child.dim.horizontal.a = 4
+            val outer = parent.dimensionPlacement(side, right)
+            val flag = child.dimensionPlacement(0, right)
+            assertTrue(flag.dimpoint.lengthTo(outer.dimpoint) < 1e-5)
+            assertTrue(flag.verticalDxf != outer.verticalDxf)
+            child.dim.flag[0].isMovedByUser = true
+            assertTrue(child.dimensionPlacement(0, right).dimpoint.lengthTo(flag.dimpoint) > 1e-5)
+        }
+    }
+
     private fun route(widths: List<Float>, step: Float, startDeg: Float): TriangleList {
         val list = TriangleList()
         val w0 = widths[0]

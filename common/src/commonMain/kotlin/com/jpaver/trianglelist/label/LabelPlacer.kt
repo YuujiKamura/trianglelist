@@ -33,6 +33,7 @@ object LabelPlacer {
         val candidates: List<Candidate>,
         val initial: Int,
         val ownSegments: List<Pair<PointXY, PointXY>> = emptyList(),
+        val pairedLeaderId: String? = null,
     )
 
     /** 動かない障害物。 */
@@ -58,6 +59,7 @@ object LabelPlacer {
         val perHit: Double = 100.0,
         /** 文字高に対して、この比より浅い重なりは数えない (辺に寄り添う配置を咎めない)。 */
         val touchRatio: Double = 0.02,
+        val splitLeaders: Double = 4.0,
     )
 
     /** 線分 p-p2 と q-q2 が内側で交わるか。端点どうしが触れるだけの交わりは数えない (引出線は図形の頂点から出るため)。 */
@@ -393,6 +395,10 @@ object LabelPlacer {
             val a = items[i].candidates[ci]
             val b = items[j].candidates[cj]
             var sum = 0.0
+            // 両方が旗のときだけ同じ端を優先する。線の記録順は文字の正置で反転し得る。
+            if (a.leaders.size == 1 && b.leaders.size == 1 &&
+                (items[i].pairedLeaderId == items[j].id || items[j].pairedLeaderId == items[i].id) &&
+                !same(a.leaders.single(), b.leaders.single())) sum += w.splitLeaders
             for (x in a.boxes) for (y in b.boxes) sum += overlap(x.penetrationDepth(y), w.labelOverlap, 1e-9)
             for (s in a.leaders) {
                 for (y in b.boxes) if (leaderNear(y, s.first, s.second)) sum += w.leaderThroughLabel + w.perHit

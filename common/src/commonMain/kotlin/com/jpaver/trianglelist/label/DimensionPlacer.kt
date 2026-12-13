@@ -116,6 +116,7 @@ object DimensionPlacer {
                 val current = Option(horizontal(shape, side), lift(shape, side), slide(shape, side))
                 val manual = shape.dim.flag.getOrNull(side)?.isMovedByUser == true
                 val options = if (manual) manualOptions(current.code) else OPTIONS
+                val span = if (side == 0 && !manual && viewRight(num) != null) shape.doubleSectionSpan() else null
                 val candidates = options.map { o ->
                     setHorizontal(shape, side, o.code)
                     setLift(shape, side, o.lift)
@@ -124,17 +125,25 @@ object DimensionPlacer {
                     val s = shape.dimensionSpec(side, viewRight(num))
                     val base = when (o.code) { 0 -> preferences.center; 1, 2 -> preferences.slide; else -> preferences.flag } +
                         kotlin.math.abs(o.slide) * preferences.slidePerStep
+                    // 親辺の反対端まで出すと、短い A 辺の所属が読み取りにくい。
+                    val distant = span != null && when (o.code) {
+                        DimensionLayout.OUTERRIGHT -> span.end.lengthTo(shape.point[0]) > h
+                        DimensionLayout.OUTERLEFT -> span.start.lengthTo(shape.pointAB) > h
+                        else -> false
+                    }
                     LabelPlacer.Candidate(
                         boxOf(s.text, h, s.place.verticalDxf, s.angle, s.place.dimpoint),
                         if (o.code > 2) listOf(s.place.pointA to s.place.pointB) else emptyList(),
-                        base + o.lift * preferences.liftPerStep + if (manual && o.code == current.code) preferences.keepManual else 0.0,
+                        base + (if (distant) preferences.slide else 0.0) + o.lift * preferences.liftPerStep + if (manual && o.code == current.code) preferences.keepManual else 0.0,
                     )
                 }
                 setHorizontal(shape, side, current.code)
                 setLift(shape, side, current.lift)
                 setSlide(shape, side, current.slide)
                 val edge = shape.edges()[side]
-                items += LabelPlacer.Item("dim:$num:$side", candidates, options.indexOf(current).coerceAtLeast(0), listOf(edge.left to edge.right))
+                val paired = span?.let { "dim:${shape.parentnumber}:${it.side}" }
+                items += LabelPlacer.Item("dim:$num:$side", candidates, options.indexOf(current).coerceAtLeast(0),
+                    listOf(edge.left to edge.right), pairedLeaderId = paired)
                 optionsOf += options
                 keys += Triple(shape, num, side)
             }
