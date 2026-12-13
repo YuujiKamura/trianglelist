@@ -935,6 +935,32 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32", useLegacyLayoutHandles = true)
     }
 
+    /**
+     * 配置の集計 (PlacementStatsRouteTest) 用: save() と同じ入力で、割り付け SIMPLE の縮尺 (RouteSimpleLayout.routeScale)
+     * とその縮尺のモデルの寸法文字高だけを出す。書き出しも配置もしない。路線でなければ null。
+     * 縮尺は外形の大きさだけで決まるので、save() の中心合わせ (平行移動) は省く。
+     */
+    internal fun simpleRouteScale(): Pair<Double, Float>? {
+        val triangles = trilist_.clone().numbered(startTriNumber_).trilist
+        val vertices = triangles.map { it.vertices() }
+        if (!RouteLayoutPlanner.isRoute(vertices.flatten(), conventions)) return null
+        val upperTitleBottom = buildTopTitlePrims().flatMap { prim ->
+            when (prim) {
+                is DrawPrim.Text -> textOutlineMm(prim, 10.0)
+                is DrawPrim.Line -> listOf(prim.p1.scale(10.0), prim.p2.scale(10.0))
+                else -> emptyList()
+            }
+        }.minOf { it.y } - 2
+        val textMm = (dimensionTextPaperMm ?: conventions.dimensionTextMm)
+            .coerceAtLeast(conventions.minimumDimensionTextMm).toDouble()
+        val usable = RouteLayoutPlanner.usableArea(paper, outerMarginCm * 10.0, upperTitleBottom, conventions)
+        val half = RouteLayoutPlanner.bandPaddingMm / 2
+        val area = PaperLayoutPlanner.PaperRect(usable.left + half, usable.right - half, usable.bottom + half, usable.top - half)
+        val requestedDen = customPrintScale?.let { (it.paper / it.model).toDouble() }
+        val den = RouteSimpleLayout.routeScale(vertices, area, conventions, conventions.routeInkMarginMm(textMm), requestedDen)
+        return den to dimensionTextModelSize(den)
+    }
+
     private fun dimensionTextModelSize(denominator: Double): Float {
         val paperMm = dimensionTextPaperMm ?: conventions.dimensionTextMm
         require(paperMm.isFinite()) { "DXF dimension text height must be finite" }
