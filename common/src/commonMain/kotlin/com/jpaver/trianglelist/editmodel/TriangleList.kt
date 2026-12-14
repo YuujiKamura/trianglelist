@@ -344,7 +344,11 @@ open class TriangleList : EditList<Triangle> {
         // 衝突を避けた配置はここでは決めない。画面用の文字サイズ (px) で決めると
         // 同じ図面が画面と DXF で違う配置になるため ── 配置の正は
         // arrangeLabelsForDrawing (図面の文字サイズ) 側に一本化した (2026-08-27)
-        if(isArrangePointNumbers) arrangePointNumbers()
+        // 番号の自動寄せも寸法の自動配置設定に従わせる。画面へリストを接続するたびに
+        // 無条件で走らせると、設定 OFF でも細い三角形の番号位置が変わってしまう。
+        if (isArrangePointNumbers && com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
+            arrangePointNumbers()
+        }
 
         return this
     }
