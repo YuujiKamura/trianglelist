@@ -2,6 +2,30 @@
 
 ## 現在地
 
+### 2026-12-14 B/C辺タップ後の影三角形
+
+`Triangle.clone()` が接続方向の計算に必要な内角 `angleAB/angleCA/angleBC` を複製していなかった。リリースで影三角形生成を `parent.clone()` 経由に変えたため、B/Cタップ後の影の底辺が選択辺からずれる。クローンに内角と回転復元値を保持させ、画面イベントでB/C辺をダブルタップし、描画後の影底辺一致と親の外側への展開を検査する `EdgeJourneyTest` を追加。`:app:testDevDebugUnitTest --tests "com.jpaver.trianglelist.EdgeJourneyTest"` は2件成功。実機は未確認。次は実機でB/C両方の影表示と辺選択・追加を確認する。
+
+### 2026-12-14 実データ配置のスナップショット運用
+
+ユーザー指定CSVは元を変更せず `app/build/field-analysis/` 以下へ複製。自動配置ON/OFFのDXFを同じ現行コードで生成し、ポリシー数値・コミットと対象ファイルハッシュ・DXF内ラベルの移動前後座標・折れ部比較画像をローカル記録に固定した。24三角形、A3 1/200 1枚。現行ONではOFF基準から寸法値31件と番号丸14個が移動するが、折れ部の重なりは残る。比較用にDesktop `autoLayoutDxf --arrange=off` を追加し、DXF生成と `:desktop:compileKotlin` が成功。コミット `c7626bec`。詳細と実データパスはローカル作業フォルダの README/JSON/TSV に限定。配置改善と実務CAD確認は未実施。次は現行画像の問題箇所を実務CADで照合し、配置理由と辺番号を同定した上で、一候補ずつ変えて000との差・移動位置・重なり指標を保存する。
+
+### 2026-12-14 自動配置 ON/OFF と画面再接続
+
+`TriangleList.attachToTheView()` が画面へリストを接続するたびに `arrangePointNumbers()` を設定状態に関係なく実行していた。これにより OFF でも細い三角形の番号位置が自動補正され、チェック状態と画面の動きが一致しない。番号の自動寄せを配置設定 ON のときだけ行うよう変更し、`LabelArrangePolicyTest` を追加。`:common:desktopTest --tests "com.jpaver.trianglelist.label.LabelArrangePolicyTest"` 成功、コミット `e775c2cc`。実機操作は未確認。次はチェック ON/OFF それぞれで図面再接続、回転、ズーム、図形編集を行い、OFF で番号が意図せず動かないことと ON の配置を確認する。
+
+### 2026-12-15 中断セッションのコミット整理
+
+Codexの中断後、`LabelArrangePolicyTest` が `Float` の許容誤差型不一致でコンパイルできないことを確認し、テストの値を `Double` に合わせて修正。対象テスト成功。`:desktop:compileKotlin` と `git diff --check` も成功し、コミット時のlintも通過。実機確認は未実施。次は自動配置ON/OFFの画面操作と、配置スナップショットの実務CAD目視を行う。
+
+### 2026-12-14 起動 ANR・旧データ復元の再発防止メモ
+
+ユーザー提供の ANR スタックは、起動時ではなく `MyView.onFling → MainActivity.fabReplace/finalizeReplace → MyView.setTriangleList → TriangleList.arrangeLabelsForDrawing → LabelArrange.run → DimensionTextEscape.solve` の同期処理中。`DimensionTextEscape.solve$refreshShape` が `LinkedHashMap` のイテレーターを進めている最中に停止しており、可変 map の走査中更新または過大な探索量が候補だが、スタックだけでは確定できない。スタックにある `DimensionTextEscape` は現行配置本体の `DimensionPlacer` より前の実装なので、報告版と現行版の対応を Play Console の版別 ANR で照合する。
+
+7.78 (1369) で同期的なラベル配置を復元時に避け、編集確定時の二重配置を削減。画面上の自動探索は25個までに制限。短路線は分割処理を早期終了。旧 CSV の復元失敗・空図形・通常三角形行の欠落を検出した場合、原本を `recovery-UUID.csv` に退避して新規図面を開始し、退避できない場合は原本への自動保存を抑止する。CI の Android テストと本番公開ワークフローは成功。実機更新起動、大きい図面の操作性能、旧版 CSV の保持・復元は未検証。退避 CSV のユーザー向け回収手段も未確認。
+
+再開時は、(1) Play Console で報告 ANR の versionCode と全スタックを確認、(2) 原本を複製した旧版 CSV で更新復元・破損時の退避・再起動を検証、(3) 実機で通常図面と大きい図面の初回表示・フリック置換時間を測定、(4) map を走査しながら変更する箇所がないか `DimensionTextEscape` 系譜を確認する。確認できた原因に限定して修正し、旧データを無言で破棄しないこと。
+
 7.78 追加対応。旧版の内部 CSV の復元で例外、図形なし、通常の三角形行の欠落を検出したら原本を内部 recovery-UUID.csv に退避して新規作成。退避失敗時は内部保存を抑止。3b9337a3 で lint 成功。旧版の不整合データによる実機再現は未確認。次は退避ファイルの取り出しと旧版移行を確認。
 
 2026-12-14 7.78 (1369)。提供された ANR は onFling → finalizeReplace → DimensionTextEscape。1368 の配置本体は DimensionPlacer に変更済み。復元時の衝突探索と編集確定時の二重配置を抑止、画面の自動探索は暫定25個まで。番号用外形を配置中に共有。短路線の早期終了と案内カードの既読化は先行 Gradle 実行成功。複数枚の初回案内は DXF 閲覧のページ選択時に限定。起動不能の再現と実機性能は未確認。次は更新起動と大きな図面の編集を確認し、Play の版別 ANR と照合。
