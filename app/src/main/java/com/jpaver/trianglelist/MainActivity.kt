@@ -456,15 +456,11 @@ class MainActivity : AppCompatActivity(),
         labelPreview.offer()
     }
 
-    /**
-     * 初回起動または三角形1個の初期状態で、未接続のユーザーに視覚的アフォーダンス
-     * （B/C辺のパルス発光 ＋ 一言トースト）を提供する。
-     */
+    /** 初回状態では、操作通知を重ねず、辺のパルス表示で接続先を示す。 */
     private fun checkInitialAffordance() {
         val hasAddedFirst = prefSetting.getBoolean("has_added_first_triangle", false)
         if (trianglelist.size() == 1 && !hasAddedFirst) {
             myview.startEdgePulse()
-            showToast(getString(R.string.guide_initial_hint))
         } else {
             myview.stopEdgePulse()
         }
@@ -1911,11 +1907,11 @@ class MainActivity : AppCompatActivity(),
                 addTriangleBy( inputLineAdd )
                 if (wasInitial) {
                     myview.stopEdgePulse()
-                    showToast(getString(R.string.guide_first_success))
+                    showToast(getString(R.string.triangle_added))
                     prefSetting.edit { putBoolean("has_added_first_triangle", true) }
                     labelPreview.offer()
                 } else {
-                    showToast("Add Triangle")
+                    showToast(getString(R.string.triangle_added))
                 }
             }
         }
@@ -2214,8 +2210,6 @@ class MainActivity : AppCompatActivity(),
             val targetLetter = numToLetterMap[sideindex] ?: ""
             if (isDoubleTap()) {
                 showToast("Edit - length $targetLetter")
-            } else {
-                showToast(getString(R.string.guide_connect_hint, targetLetter))
             }
             myview.trianglelist.isDoubleTap = true
 
