@@ -786,8 +786,7 @@ class MainActivity : AppCompatActivity(),
                 return true
             }
             R.id.action_auto_arrange -> {
-                // OFF にしても既に確定した配置は巻き戻さない (自動が触るのは今から決める分だけ)。
-                // user が手で動かした配置は ON/OFF に関わらず不可侵
+                // OFF にすると自動配置だけ既定位置へ戻す。user が手で動かした配置は不可侵。
                 val next = !com.jpaver.trianglelist.label.LabelArrangePolicy.enabled
                 com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = next
                 item.isChecked = next
@@ -1833,12 +1832,6 @@ class MainActivity : AppCompatActivity(),
             current_deduction.rotateShape( current_deduction.point, (-degrees).toDouble() )
             myview.setDeductionList(myDeductionList, viewscale)
             myview.invalidate()
-        }
-    }
-
-    fun onGestureEnd() {
-        if(!deductionMode) {
-            myview.setTriangleList(trianglelist, viewscale, moveCenter = false, isArrange = true)
         }
     }
 

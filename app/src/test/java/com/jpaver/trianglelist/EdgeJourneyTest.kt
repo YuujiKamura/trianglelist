@@ -174,7 +174,6 @@ class EdgeJourneyTest {
                 val selection = view.trianglelist.run { lastTapNumber to lastTapSide }
                 assertEquals(2 to 1, selection)
                 view.onZoomChange(0.2f, view.width / 2f, view.height / 2f)
-                activity.onGestureEnd()
                 shadowOf(Looper.getMainLooper()).idle()
                 root.draw(Canvas(bitmap))
                 save(bitmap, "08b-zoom")

@@ -8,8 +8,8 @@ package com.jpaver.trianglelist.label
  * よってはむしろ重なる向きへ出すことがある (user 指摘)。気に入らない時に切れる口を
  * 持たせておく。
  *
- * OFF にすると **既定配置のまま**になるだけで、既に確定した配置が巻き戻ることはない
- * (自動が触るのは「今から決める分」だけ)。user が手で動かした配置は ON/OFF に関わらず不可侵。
+ * OFF にすると、自動配置が動かした値を既定へ戻す。user が手で動かした配置は
+ * ON/OFF に関わらず不可侵。
  *
  * アプリ側の設定 (SharedPreferences) からここに反映する。プロセス全体で 1 つの設定なので
  * 状態はここに置く ── 呼び出し側 (画面 / 3 つの書き出し経路) が個別に判定を持つと、
@@ -82,8 +82,8 @@ object LabelArrange {
         viewRight: (Int) -> com.example.trilib.PointXY? = { null },
     ) {
         if (textSize <= 0f) return
-        if (!enabled) return
         LabelArrangeReset.reset(list)
+        if (!enabled) return
         val number = com.jpaver.trianglelist.datamanager.ExportWork.timeActive(
             com.jpaver.trianglelist.datamanager.ExportWork.NUMBER_ESCAPE) { NumberCircleEscape.solve(list, textSize) }
         NumberCircleEscape.apply(list, number)

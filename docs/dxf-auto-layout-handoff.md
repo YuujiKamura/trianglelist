@@ -2,9 +2,49 @@
 
 ## 現在地
 
+### 2026-12-15 自動配置 OFF の画面シナリオ
+
+「寸法の自動配置」をONにして配置が変わった後、OFFで既定へ戻る操作を `LabelArrangeToggleScenarioTest` に追加。RobolectricでMainActivityのメニュー操作を通し、画面上の配置と元モデルの状態を別々に確認する。モデルテストではOFF後の自動配置リセットと、手動で置いた番号・寸法位置の保持を検査する。修正前はOFF後も元モデルに自動配置が残ることを再現し、修正後は `LabelArrangeReset` をOFF経路でも通すよう変更。`:common:desktopTest`、`:app:testDevDebugUnitTest`、`:app:lintDevDebug`、`:app:bundleFreeRelease`、`:app:bundleFullRelease`、`:app:preCommitChecks` が成功。free/full の署名付きAABをビルド済み。versionCodeを1370、versionNameを7.79へ更新したが、Play Consoleへのアップロードは未実施。実機では未確認。次は実機で細い図面のON/OFFと手動位置の保持を確認する。
+
+### 2026-12-15 実機で影・設定・回転を確認
+
+Samsung SC-53E の起動中アプリで、B辺・C辺をダブルタップしたときに選択辺の外側へ影三角形が表示されることを確認。自動配置設定をOFFにするとメニューのチェックが消え、SharedPreferences が `false` になり、ONへ戻すとチェックと値が `true` に復帰した。設定はONのまま。図面を左回転・右回転し、辺寸法と番号の再描画後、元の向きへ戻ることを画面で確認した。アプリプロセスは継続し、確認時点の直近ログに `AndroidRuntime` エラーなし。画像は `app/build/device-verification/` 以下。
+
+回転・設定確認中に図面の追加・編集・保存はしていない。キーボードを閉じた直後に図形が一度見えなくなったが、後続キャプチャで復帰し、再現性は未確認。確認した画面は辺長5.0の新規図面で、細い三角形でのOFF時の番号位置、ピンチズーム、実編集は未確認。端末は7.78 (1369) だが、インストール済みAPKが現在のコミットを含むかは特定できていない。次は使い捨て図面で細い三角形のOFF/ONを確認し、ピンチズームと編集後の表示を実機で確認する。マイドライブの元データは使用していない。
+
+### 2026-12-15 消防署前CSVで番号配置の再接続を観察
+
+SC-53E、7.78 (1369) で消防署前CSVの24図形を表示。自動配置は最後にON（SharedPreferences `true`）へ戻し、図形を表示した状態で終了。再起動後の画面では番号丸22/23が重なっていた。左回転後は別の向きで20/21と22/23の重なりを確認し、右回転で元の向きへ戻すと、番号丸の位置も回転前と同じに見えたため、回転による累積移動は観測できていない。左回転直後0.8秒のキャプチャはキャンバスが空だったが、2.5秒後の静止画では図形が表示されており、一時的な空白か描画タイミングかは未確定。直近500行のLogcatに TriangleList / MyView / LabelArrange / AndroidRuntime の該当行なし。
+
+自動配置メニューの複数回切替は、メニューが残った状態でのタップを含み、比較結果として無効。設定ONの復元は確認済み。ソースでは `MainActivity.onOptionsItemSelected(action_auto_arrange)` から `MyView.setTriangleList()` が呼ばれ、通常の再接続では寸法配置と `TriangleList.attachToTheView()` の番号配置が再実行され得る一方、復元経路は `restoreLabels=true` で寸法配置を省く。再接続時の再配置は候補経路だが、実機ログとインストールAPKのコミット照合がないため原因とは断定しない。調査用コード変更・修正・テストは未実施。次は実機APKの由来を確認し、同じピンチまたは再接続操作の前後で座標を記録する。CSV・画像・ハッシュなどの実データ証跡はローカル記録に置く。
+
+ユーザーが06:27:58頃にピンチ回転。直後の画面では図面全体が大きく縮小し、中央付近の小さな表示へ移動している。ログに `ScaleGestureDetector` があり操作は認識された。InputDispatcher は同じ MainActivity の MotionEvent 処理に約2.1〜4.2秒を記録しており、操作応答の遅れも観測された。番号丸個別の移動と画面全体のズームは、この1枚だけでは分離できない。直後画像は `app/build/device-verification/fire-station-user-pinch-062804.png`。次は同じ画面倍率に戻して番号丸の位置を比較し、操作中の短いキャプチャまたは座標ログでちらつきと全体移動を切り分ける。
+
+遅延のソース上の有力候補: 2本指の各 `MotionEvent` で `MyView.onTouchEvent()` がスケール検出と回転検出の両方を処理する。回転差分ごとに `fabRotate(..., isGesture=true)` が全リストを回転し、`setTriangleList()` で複製・画面接続する。ジェスチャー中は全ラベル衝突配置を飛ばすが、各三角形のスケール・寸法経路更新は残る。指を離すと `onGestureEnd()` が通常の `setTriangleList()` を呼び、同期的な番号丸・寸法の衝突配置を実行する。700msデバウンスのCSV自動保存も後段に予約される。したがって「移動ごとの全図形再接続」と「終了時の全体ラベル配置」が遅延の有力候補だが、今回のInputDispatcherログだけでは各処理の時間内訳は分からず、APKと現行ソースの一致も未確認。次は各段階の所要時間を分けて計測する。
+
+Git履歴では、ピンチ中の配置処理を省く対策自体は7.65 (1354, 2026-08-27) にあり、その時点で性能問題が認識されていた。衝突回避を含むモデル層の自動配置は commit `5bd19ae9` で追加され、7.71 (1360, 2026-08-28) のリリースコミット `6686f056` に含まれる。したがって自動配置ON時の配置負荷は、少なくとも7.71から存在する。7.73 (1362, 2026-10-01) では自動配置の初期値をOFFに変更。現行7.78 (1369, 2026-12-14) は同期配置を25図形以下に制限したが、今回の消防署前CSVは24図形で上限内、現在の端末設定もONなので全体配置経路に入る。これは履歴と現行コードからの特定であり、実機に入ったAPKのコミット確認や版別実測は未了。
+
+### 2026-12-15 ピンチ回転の一時計測
+
+SC-53Eで消防署前CSV（24図形）を使った1回のピンチ回転を、Debug限定の一時計測コードで観測。最長処理はジェスチャー終了時の同期ラベル配置 `labels.arrange` 3,160,724 µs（約3.16秒）。同じ操作のInputDispatcher遅延は約3,183 ms、`touch.event` 最大3,173,826 µsでほぼ一致した。一方、自動保存は16,835 µs（約17 ms）、モデル回転は合計33,759 µs、画面接続は79,342 µs、描画は103,174 µs。今回の遅延は同期ラベル配置がほぼ全てを占めたと判断できるが、測定は1回のみで他の図形数・操作への一般化は未確認。修正はまだ行っていない。
+
+一時計測コードは撤去し、`GesturePerfProbe` の参照がないことを確認。`:app:assembleDevDebug` 成功後、既存アプリデータを保持して端末へ `adb install -r` で通常DevDebugを再導入し、MainActivityが前面に復帰することを確認。測定ログは `app/build/device-verification/gesture-profile-20261215-0645.log`、画面証跡は同ディレクトリの `gesture-profiled-pinch-064548.png`。生ログ・実データの識別情報はローカル記録に限定する。次は計測を外した状態での番号ちらつき再現と、配置呼び出しを画面操作から切り離す設計を検討する。
+
+### 2026-12-15 ピンチ終了時の同期再配置を停止
+
+計測で約3.16秒を占めた `onGestureEnd()` からの `setTriangleList(..., isArrange=true)` を削除。ピンチ中の回転イベントは既に `isArrange=false` で画面リストを更新しラベルも変換済みなので、指を離した後に全体再配置・再接続を重ねない。ピンチ終了時は状態解除と既存の自動保存要求だけを行い、回転後の既存ラベル位置を保持する。ズーム終了時も同じく不要な再配置をしない。
+
+2本指開始後のリリースで表示中の三角形リストと番号位置が変わらないことを検証する `GestureLabelLayoutTest` を追加。変更前はテスト失敗、変更後は成功。`EdgeJourneyTest`、`LabelPreviewTest`、`MainActivityLaunchRobolectricTest` と合わせて `:app:testDevDebugUnitTest` 対象4クラスが成功。`:app:assembleDevDebug` 成功、既存データを保持してSC-53Eへ再インストールしMainActivity前面復帰を確認。再インストール後、ユーザーが同じ実機でピンチ回転を再試行し「止まらず、番号位置も安定」と報告。手動ピンチ全体の実時間は定量していない。番号のちらつきと操作遅延はこの再試行では再現せず、他図形数・他端末での確認は未実施。
+
+### 2026-12-15 ピンチ終了時間の実機計測テスト
+
+SC-53Eで、24個の合成三角形に対する2本指開始・リリースを20回繰り返し、ACTION_UP処理のp50/p95/最大時間を記録する `GestureReleasePerfTest` を追加。計測結果はp50 0.0068 ms、p95 0.0169 ms、最大0.0376 ms。p95が1秒以上なら失敗する広い回帰閾値を設定。これは合成図面でのイベント処理時間であり、ユーザー操作全体や実CSVの配置性能の代替計測ではない。実際のUI応答は別途ユーザーが「止まらず、番号位置も安定」と確認。
+
+テストは `perf` product flavor（別applicationId `.perf`）だけに置き、`perfRelease` は生成しない。通常DevDebugの自動テストタスクは維持。実機実行は `:app:connectedPerfDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.jpaver.trianglelist.GestureReleasePerfTest`。通常アプリの private CSV は計測前後で同じSHA-256を保持した。初回に誤って `connectedDevDebugAndroidTest` を実行した際は、Gradleが通常アプリを端末から削除して内部データも消失。ユーザー確認後、ローカルの元CSV複製からアプリ内図面を復元した。元CSVは変更していない。詳細はローカル記録を参照。
+
 ### 2026-12-14 B/C辺タップ後の影三角形
 
-`Triangle.clone()` が接続方向の計算に必要な内角 `angleAB/angleCA/angleBC` を複製していなかった。リリースで影三角形生成を `parent.clone()` 経由に変えたため、B/Cタップ後の影の底辺が選択辺からずれる。クローンに内角と回転復元値を保持させ、画面イベントでB/C辺をダブルタップし、描画後の影底辺一致と親の外側への展開を検査する `EdgeJourneyTest` を追加。`:app:testDevDebugUnitTest --tests "com.jpaver.trianglelist.EdgeJourneyTest"` は2件成功。実機は未確認。次は実機でB/C両方の影表示と辺選択・追加を確認する。
+`Triangle.clone()` が接続方向の計算に必要な内角 `angleAB/angleCA/angleBC` を複製していなかった。リリースで影三角形生成を `parent.clone()` 経由に変えたため、B/Cタップ後の影の底辺が選択辺からずれる。クローンに内角と回転復元値を保持させ、画面イベントでB/C辺をダブルタップし、描画後の影底辺一致と親の外側への展開を検査する `EdgeJourneyTest` を追加。`:app:testDevDebugUnitTest --tests "com.jpaver.trianglelist.EdgeJourneyTest"` は2件成功。実機でのB/C影表示は2026-12-15の追記を参照。実機で追加操作後の親・子の位置関係は未確認。
 
 ### 2026-12-14 実データ配置のスナップショット運用
 
@@ -12,7 +52,7 @@
 
 ### 2026-12-14 自動配置 ON/OFF と画面再接続
 
-`TriangleList.attachToTheView()` が画面へリストを接続するたびに `arrangePointNumbers()` を設定状態に関係なく実行していた。これにより OFF でも細い三角形の番号位置が自動補正され、チェック状態と画面の動きが一致しない。番号の自動寄せを配置設定 ON のときだけ行うよう変更し、`LabelArrangePolicyTest` を追加。`:common:desktopTest --tests "com.jpaver.trianglelist.label.LabelArrangePolicyTest"` 成功、コミット `e775c2cc`。実機操作は未確認。次はチェック ON/OFF それぞれで図面再接続、回転、ズーム、図形編集を行い、OFF で番号が意図せず動かないことと ON の配置を確認する。
+`TriangleList.attachToTheView()` が画面へリストを接続するたびに `arrangePointNumbers()` を設定状態に関係なく実行していた。これにより OFF でも細い三角形の番号位置が自動補正され、チェック状態と画面の動きが一致しない。番号の自動寄せを配置設定 ON のときだけ行うよう変更し、`LabelArrangePolicyTest` を追加。`:common:desktopTest --tests "com.jpaver.trianglelist.label.LabelArrangePolicyTest"` 成功、コミット `e775c2cc`。実機での設定切り替えと回転は2026-12-15の追記を参照。細い三角形でのOFF/ON、ズーム、実編集は未確認。
 
 ### 2026-12-15 中断セッションのコミット整理
 

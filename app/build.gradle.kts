@@ -27,8 +27,8 @@ android {
         applicationId = "com.jpaver.myapplication"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1369
-        versionName = "7.78"
+        versionCode = 1370
+        versionName = "7.79"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true
     }
@@ -70,6 +70,11 @@ android {
             applicationId = "com.paver.myapplication"
             targetSdk = 36
         }
+        create("perf") {
+            dimension = "mode"
+            applicationIdSuffix = ".perf"
+            targetSdk = 36
+        }
     }
 
     compileOptions {
@@ -104,6 +109,14 @@ android {
                 // Roborazzi 推奨: スクリーンショットの描画精度を上げる
                 it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
             }
+        }
+    }
+}
+
+androidComponents {
+    beforeVariants { variant ->
+        if (variant.buildType == "release" && variant.productFlavors.any { it.second == "perf" }) {
+            variant.enable = false
         }
     }
 }

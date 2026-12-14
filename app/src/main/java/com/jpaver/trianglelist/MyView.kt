@@ -354,9 +354,6 @@ class MyView(context: Context, attrs: AttributeSet?) :
         }
 
         if( event.action == ACTION_UP ) {
-            if (isScaleBegin && !previewActive) {
-                (context as? MainActivity)?.onGestureEnd()
-            }
             isScaleBegin = false
             isViewScaling = false
             isViewScrolling = false

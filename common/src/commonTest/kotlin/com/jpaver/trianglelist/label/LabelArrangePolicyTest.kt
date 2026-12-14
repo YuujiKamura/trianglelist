@@ -9,12 +9,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * 自動配置の ON/OFF (2026-08-27 user「寸法自動配置は、設定でトグルしてオフに出来たほうが良い」)。
  *
- * 自動が完全でない以上、気に入らない時に切れる口が要る。切ったら**既定配置のまま**に
- * なるだけで、既に確定した配置が巻き戻るわけではない (user が手で直した配置も当然そのまま)。
+ * 自動が完全でない以上、気に入らない時に切れる口が要る。OFF にしたら自動で動かした配置を
+ * 既定へ戻し、user が手で直した配置はそのまま残す。
  */
 class LabelArrangePolicyTest {
 
@@ -28,8 +29,12 @@ class LabelArrangePolicyTest {
     private fun chain(): TriangleList = CsvCodec.build(
         CsvCodec.parse(
             buildString {
-                append("1,4.0,3.0,3.5,-1,-1").append(NL)
-                for (i in 2..8) append("$i,3.0,2.8,3.2,${i - 1},${if (i % 2 == 0) 1 else 2}").append(NL)
+                val diagonal = kotlin.math.hypot(1.0, 3.0).toFloat()
+                append("1,1.0,3.0,$diagonal,-1,-1").append(NL)
+                for (i in 2..30) {
+                    if (i % 2 == 0) append("$i,$diagonal,1.0,3.0,${i - 1},2").append(NL)
+                    else append("$i,1.0,3.0,$diagonal,${i - 1},1").append(NL)
+                }
             },
         ),
     )
@@ -78,15 +83,39 @@ class LabelArrangePolicyTest {
     }
 
     @Test
-    fun `OFF は既に確定した配置を巻き戻さない`() {
+    fun `OFF は自動配置を既定へ戻す`() {
         val list = chain()
         LabelArrangePolicy.enabled = true
-        list.arrangeLabelsForDrawing()
-        val arranged = placement(list)
+        list.arrangeLabelsForDrawing(3.5f)
+        val standard = list.clone().also(LabelArrangeReset::reset)
+        assertNotEquals(placement(standard), placement(list), "ON なのに自動配置されていない")
 
         LabelArrangePolicy.enabled = false
-        list.arrangeLabelsForDrawing()
+        list.arrangeLabelsForDrawing(3.5f)
 
-        assertEquals(arranged, placement(list), "OFF にしたら配置が巻き戻った")
+        assertEquals(placement(standard), placement(list), "OFF にしたのに自動配置が残っている")
+    }
+
+    @Test
+    fun `OFF は手動で置いた番号と寸法位置を変えない`() {
+        val list = chain()
+        val triangle = list.get(2)
+        triangle.pointnumber = PointXY(1.0, 1.5)
+        triangle.pointNumber.flag.isMovedByUser = true
+        triangle.dimHorizontal.b = 3
+        triangle.dim.flag[1].isMovedByUser = true
+        val manualPoint = triangle.pointnumber.clone()
+
+        LabelArrangePolicy.enabled = true
+        list.arrangeLabelsForDrawing(3.5f)
+        val standard = list.clone().also(LabelArrangeReset::reset)
+        LabelArrangePolicy.enabled = false
+        list.arrangeLabelsForDrawing(3.5f)
+
+        assertEquals(placement(standard), placement(list), "OFF 後に自動配置が残っている")
+        assertEquals(manualPoint, triangle.pointnumber)
+        assertEquals(3, triangle.dimHorizontal.b)
+        assertTrue(triangle.pointNumber.flag.isMovedByUser)
+        assertTrue(triangle.dim.flag[1].isMovedByUser)
     }
 }

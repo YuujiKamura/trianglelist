@@ -386,9 +386,12 @@ open class TriangleList : EditList<Triangle> {
     fun arrangeLabelsForDrawing() {
         // policy 判定を **getPrintTextScale より先**に置く。getPrintScale は測定のために
         // リストを一度 scale して戻す (= calcPoints が走り、user 未固定の番号位置が
-        // 既定へ戻る) 副作用があるため、引数位置で評価すると OFF でも配置が動く
-        // (2026-08-27 LabelArrangePolicyTest が検出)
-        if (!com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) return
+        // 既定へ戻る) 副作用があるため、引数位置で評価すると OFF でも配置が動く。
+        // OFF は文字サイズ計測をせず、自動で動かした配置だけを既定へ戻す。
+        if (!com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
+            com.jpaver.trianglelist.label.LabelArrangeReset.reset(this)
+            return
+        }
         arrangeLabelsForDrawing(getPrintTextScale(1f, "dxf"))
     }
 
@@ -402,8 +405,11 @@ open class TriangleList : EditList<Triangle> {
      * 接触判定と旗揚げの具合が違って見える、の原因。判定は必ず「実際に書くサイズ」で行う。
      */
     fun arrangeLabelsForDrawing(ts: Float) {
-        // 設定で切られていたら既定配置のまま (LabelArrangePolicy 参照)
-        if (!com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) return
+        // OFF では自動配置を解除して既定位置へ戻し、手動配置は LabelArrangeReset が保護する。
+        if (!com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
+            com.jpaver.trianglelist.label.LabelArrangeReset.reset(this)
+            return
+        }
         arrangeLabelsWithoutCollision(ts)
     }
 
