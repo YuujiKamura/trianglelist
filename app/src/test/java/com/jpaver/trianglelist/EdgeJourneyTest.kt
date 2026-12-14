@@ -26,6 +26,64 @@ import java.io.File
 @Config(qualifiers = RobolectricDeviceQualifiers.Pixel5)
 class EdgeJourneyTest {
     @Test
+    fun shadowPreviewUsesTheTappedBCBaseAfterRealDoubleTap() {
+        for (side in 1..2) {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val view = activity.findViewById<MyView>(R.id.my_view)
+                    val parent = view.trianglelist.get(1)
+                    parent.setDimPoint()
+                    val tapPoint = if (side == 1) parent.dimpoint.b else parent.dimpoint.c
+
+                    fun tapModelPoint(p: com.example.trilib.PointXY) {
+                        val x = (view.baseInView.x + (p.x - view.centerInModel.x) * view.zoomSize).toFloat()
+                        val y = (view.baseInView.y - (p.y - view.centerInModel.y) * view.zoomSize).toFloat()
+                        val now = SystemClock.uptimeMillis()
+                        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                            val event = MotionEvent.obtain(now, now, action, x, y, 0)
+                            try {
+                                assertTrue(view.dispatchTouchEvent(event))
+                            } finally {
+                                event.recycle()
+                            }
+                        }
+                    }
+
+                    // Actual canvas taps: the first selects B/C, the second requests its shadow.
+                    tapModelPoint(tapPoint)
+                    tapModelPoint(tapPoint)
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertEquals(1, view.trianglelist.lastTapNumber)
+                    assertEquals(side, view.trianglelist.lastTapSide)
+                    assertTrue(view.trianglelist.isDoubleTap)
+
+                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                    view.draw(Canvas(bitmap)) // drawShadowTriangle constructs shadowTri_ here
+                    val shadow = view.shadowTri_
+                    val edge = when (side) {
+                        1 -> parent.pointAB to parent.pointBC
+                        else -> parent.pointBC to parent.pointCA
+                    }
+                    fun distance(a: com.example.trilib.PointXY, b: com.example.trilib.PointXY) = a.lengthTo(b)
+                    val forwardError = distance(shadow.point[0], edge.first) + distance(shadow.pointAB, edge.second)
+                    val reverseError = distance(shadow.point[0], edge.second) + distance(shadow.pointAB, edge.first)
+                    assertTrue(
+                        "Shadow base must coincide with tapped side $side; errors=$forwardError/$reverseError",
+                        minOf(forwardError, reverseError) < 0.01,
+                    )
+
+                    val parentOpposite = if (side == 1) parent.pointCA else parent.pointAB
+                    fun cross(a: com.example.trilib.PointXY, b: com.example.trilib.PointXY, p: com.example.trilib.PointXY) =
+                        (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+                    val parentSide = cross(edge.first, edge.second, parentOpposite)
+                    val shadowSide = cross(edge.first, edge.second, shadow.pointBC)
+                    assertTrue("Shadow must extend outside the parent across side $side", parentSide * shadowSide < 0.0)
+                }
+            }
+        }
+    }
+
+    @Test
     fun selectAddAndEdit() {
         val output = File("build/reports/edge-journey").apply { mkdirs() }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

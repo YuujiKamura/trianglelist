@@ -51,6 +51,14 @@ class Triangle : CycleShape, Cloneable<Triangle> {
             b.length = length.copyOf(length.size)
             b.lengthNotSized = lengthNotSized.copyOf(lengthNotSized.size)
             b.angle = angle
+            b.angleInLocal_ = angleInLocal_
+            b.restoredAngleInLocal_ = restoredAngleInLocal_
+            // Constructors for a child on side B/C use the parent's internal angles to
+            // continue from the tapped edge. These are derived in calcPoints(), but a
+            // clone keeps its already-built points and must copy the derived angles too.
+            b.angleCA = angleCA
+            b.angleAB = angleAB
+            b.angleBC = angleBC
             b.name = name
             b.mynumber = mynumber
             b.connectionSide = connectionSide
