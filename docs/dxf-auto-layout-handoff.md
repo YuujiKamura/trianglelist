@@ -4,7 +4,7 @@
 
 ### 2026-12-15 自動配置 OFF の画面シナリオ
 
-「寸法の自動配置」をONにして配置が変わった後、OFFで既定へ戻る操作を `LabelArrangeToggleScenarioTest` に追加。RobolectricでMainActivityのメニュー操作を通し、画面上の配置と元モデルの状態を別々に確認する。モデルテストではOFF後の自動配置リセットと、手動で置いた番号・寸法位置の保持を検査する。修正前はOFF後も元モデルに自動配置が残ることを再現し、修正後は `LabelArrangeReset` をOFF経路でも通すよう変更。`:common:desktopTest`、`:app:testDevDebugUnitTest`、`:app:lintDevDebug`、`:app:bundleFreeRelease`、`:app:bundleFullRelease`、`:app:preCommitChecks` が成功。free/full の署名付きAABをビルド済み。versionCodeを1370、versionNameを7.79へ更新したが、Play Consoleへのアップロードは未実施。実機では未確認。次は実機で細い図面のON/OFFと手動位置の保持を確認する。
+「寸法の自動配置」をONにして配置が変わった後、OFFで既定へ戻る操作を `LabelArrangeToggleScenarioTest` に追加。RobolectricでMainActivityのメニュー操作を通し、画面上の配置と元モデルの状態を別々に確認する。モデルテストではOFF後の自動配置リセットと、手動で置いた番号・寸法位置の保持を検査する。修正前はOFF後も元モデルに自動配置が残ることを再現し、修正後は `LabelArrangeReset` をOFF経路でも通すよう変更。`:common:desktopTest`、`:app:testDevDebugUnitTest`、`:app:lintDevDebug`、`:app:bundleFreeRelease`、`:app:bundleFullRelease`、`:app:preCommitChecks` が成功。versionCode 1370 / versionName 7.79 をfree/full両方のproductionトラックへPlay Console公開ワークフロー `49415273423` でアップロード成功（同ワークフローのテストも成功）。Google Play上の審査・ユーザーへの反映は別途未確認。実機でのON/OFF動作は未確認。次は実機で細い図面のON/OFFと手動位置の保持を確認する。
 
 ### 2026-12-15 実機で影・設定・回転を確認
 
