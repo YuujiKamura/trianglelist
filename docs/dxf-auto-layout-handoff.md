@@ -18,6 +18,8 @@
 
 Codexの中断後、`LabelArrangePolicyTest` が `Float` の許容誤差型不一致でコンパイルできないことを確認し、テストの値を `Double` に合わせて修正。対象テスト成功。`:desktop:compileKotlin` と `git diff --check` も成功し、コミット時のlintも通過。実機確認は未実施。次は自動配置ON/OFFの画面操作と、配置スナップショットの実務CAD目視を行う。
 
+ローカル専用 `web/` と `web-js` のWASM・ビルド・同期アイコン出力を `.gitignore` に追加（`26a5496f`）。生成物はコミットせず、ローカルに保持する。
+
 ### 2026-12-14 起動 ANR・旧データ復元の再発防止メモ
 
 ユーザー提供の ANR スタックは、起動時ではなく `MyView.onFling → MainActivity.fabReplace/finalizeReplace → MyView.setTriangleList → TriangleList.arrangeLabelsForDrawing → LabelArrange.run → DimensionTextEscape.solve` の同期処理中。`DimensionTextEscape.solve$refreshShape` が `LinkedHashMap` のイテレーターを進めている最中に停止しており、可変 map の走査中更新または過大な探索量が候補だが、スタックだけでは確定できない。スタックにある `DimensionTextEscape` は現行配置本体の `DimensionPlacer` より前の実装なので、報告版と現行版の対応を Play Console の版別 ANR で照合する。
