@@ -99,6 +99,7 @@ class MainActivity : AppCompatActivity(),
     /** 寸法の自動配置 ON/OFF を覚える設定キー。既定 true。 */
     private val PREF_AUTO_ARRANGE = "auto_arrange_labels"
     private val PREF_DXF_TEXT_SIZE_MM = "dxf_dimension_text_size_mm"
+    private val PREF_DXF_LAYOUT_SEEN = "dxf_multi_sheet_seen"
 
     private lateinit var bindingMain: ActivityMainBinding
 
@@ -1882,7 +1883,8 @@ class MainActivity : AppCompatActivity(),
     }
 
     fun finalizeReplace(){
-        myview.setTriangleList(trianglelist, viewscale)
+        // 三角形モードでは setListAndResetView が配置する。
+        if (deductionMode) myview.setTriangleList(trianglelist, viewscale)
         setListAndResetView( { whenTriDed( {myview.resetView(myview.toLastTapTriangle())}, {myview.invalidate()} ) } )
         setTitles()
 
@@ -2690,7 +2692,10 @@ class MainActivity : AppCompatActivity(),
                 else {
                     val labels = pages.indices.map { "${it + 1} / ${pages.size}" } + getString(R.string.dxf_full_model)
                     androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                        .setTitle(R.string.dxf_preview_page)
+                        .setTitle(if (pages.size > 1 && !prefSetting.getBoolean(PREF_DXF_LAYOUT_SEEN, false)) {
+                            prefSetting.edit { putBoolean(PREF_DXF_LAYOUT_SEEN, true) }
+                            getString(R.string.dxf_auto_layout_notice, pages.size)
+                        } else getString(R.string.dxf_preview_page))
                         .setItems(labels.toTypedArray()) { _, index -> open(pages.getOrElse(index) { PRIVATE_FILENAME_DXF }) }
                         .show()
                 }
@@ -3284,7 +3289,7 @@ class MainActivity : AppCompatActivity(),
      */
     private fun bindListsToView(){
         myview.setDeductionList(myDeductionList, viewscale)
-        myview.setTriangleList(trianglelist, viewscale)
+        myview.setTriangleList(trianglelist, viewscale, restoreLabels = true)
         myview.resetViewToLastTapTriangle()
 
         Log.d( "FileLoader", "my_view.setTriangleList: " + myview.trianglelist.size() )

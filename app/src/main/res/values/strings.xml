@@ -8,6 +8,7 @@
     <string name="action_save_sfc" translatable="false">SFC出力</string>
     <string name="action_save_pdf">PDF出力</string>
     <string name="action_send_mail">メールを送信</string>
+    <string name="dxf_auto_layout_notice">%1$d枚に自動割付しました。表示するページを選択</string>
     <string name="action_usage" translatable="false">取扱説明書</string>
     <string name="action_rate_app">アプリを評価する</string>
     <string name="action_contact">お問い合わせ</string>

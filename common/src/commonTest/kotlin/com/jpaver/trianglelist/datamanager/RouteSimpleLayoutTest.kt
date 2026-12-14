@@ -172,6 +172,19 @@ class RouteSimpleLayoutTest {
     // ---- 段2 切れ目 ----
 
     @Test
+    fun routeThatFitsOnOneSheetReturnsAsOneBand() {
+        val vertices = route(Kind.STRAIGHT, 6, 1.0)
+        val den = RouteSimpleLayout.routeScale(vertices, area, conventions, 0.0)
+
+        val bands = RouteSimpleLayout.routeCuts(vertices, den, area, 0.0)
+
+        assertEquals(1, bands.size)
+        assertEquals(vertices.indices, bands.single().indices)
+        assertTrue(RouteSimpleLayout.fits(
+            bandBox(vertices, bands.single(), 0.0, den), area))
+    }
+
+    @Test
     fun routeCutsCoverEveryTriangleOnceInOrderAndEveryBandFitsAndIsAsLongAsPossible() {
         for (c in cases) {
             val vertices = route(c.kind, c.count, c.width)

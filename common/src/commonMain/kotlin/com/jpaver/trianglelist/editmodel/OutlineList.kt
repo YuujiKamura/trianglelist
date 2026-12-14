@@ -18,7 +18,7 @@ class OutlineList(var trianglelist: TriangleList) {
             return _target1
         }
 
-        traceForward(0, 0, trilist[0])
+        if (pointlist.isEmpty()) traceForward(0, 0, trilist[0])
 
         val targetOne = find(_target1)
         val targetTwo = find(_target2)
@@ -30,27 +30,8 @@ class OutlineList(var trianglelist: TriangleList) {
 
         val angle1 = calcAngle(targetOne)
         val angle2 = calcAngle(targetTwo)
-        println("outlinelist.compare: angles computed - angle1=$angle1, angle2=$angle2")
-
-        // リストの各要素をループして内容を表示
-        pointlist.forEachIndexed() { i, point ->
-            val b = (trilist[outlineIndex[i]-1]).nodeB
-            val bnumber = b?.mynumber ?: 0
-            val c = (trilist[outlineIndex[i]-1]).nodeC
-            val cnumber = c?.mynumber ?: 0
-            println("Point $i: ${outlineStr_[i]} x = ${point.x}, y = ${point.y} NodeB:${bnumber}:${b.hashCode()} NodeC:${cnumber}:${c.hashCode()}")
-        }
-
-        //同一の角度の時もカバー
-        return if (angle1 <= angle2) {
-            println("outlinelist.compare: angle2 is greater or equal, returning targetTwo\n")
-            targetTwo
-        } else {
-            println("outlinelist.compare: angle1 is greater, returning targetOne\n")
-            targetOne
-        }
+        return if (angle1 <= angle2) targetTwo else targetOne
     }
-
 
     fun calcAngle(target: com.example.trilib.PointXY): Double {
         val result = find(target) ?: return 0.0
@@ -64,9 +45,6 @@ class OutlineList(var trianglelist: TriangleList) {
 
         val prevPoint = pointlist[prevIndex]
         val nextPoint = pointlist[nextIndex]
-
-        // ここでポイントを出力
-        println("prevPoint:$prevIndex${prevPoint.format()}, target:$index${target.format()}, nextPoint:$nextIndex${nextPoint.format()}")
 
         // prevPoint、result（現在のポイント）、nextPointを使って角度を計算
         // 360単位の角度を得る

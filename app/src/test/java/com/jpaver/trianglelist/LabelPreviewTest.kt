@@ -29,6 +29,31 @@ class LabelPreviewTest {
         }
     }
 
+    @Test fun ignoredOfferIsNotShownAgain() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val model = drawing().apply { add(Triangle(6f, 5f, 4f), true) }
+                val prefs = activity.getSharedPreferences("label-preview-offer-test", 0)
+                prefs.edit().clear().commit()
+                val preview = LabelPreview(
+                    activity,
+                    activity.findViewById(R.id.my_view),
+                    prefs,
+                    { model },
+                ) { _, _ -> }
+
+                preview.offer()
+                assertTrue(preview.isShowing)
+                preview.dismiss()
+                assertFalse(preview.isShowing)
+
+                preview.offer()
+                assertFalse(preview.isShowing)
+                prefs.edit().clear().apply()
+            }
+        }
+    }
+
     @Test fun manualChoicesArePreservedUnlessReleasedAndUndoRestoresThem() {
         val original = drawing()
         val copy = original.clone()

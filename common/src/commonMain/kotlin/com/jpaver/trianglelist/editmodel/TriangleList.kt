@@ -316,9 +316,10 @@ open class TriangleList : EditList<Triangle> {
     //結構重い処理、リストが数百とかになると自動で走らせるのはかなりつらい。どうするか
     fun arrangePointNumbers() {
         resetAllNode()
+        val outline = OutlineList(this)
         forEach { triangle ->
             triangle.pointNumber.resetAutoFlag()
-            triangle.pointnumber = triangle.pointNumber.autoAlign(triangle, OutlineList(this))
+            triangle.pointnumber = triangle.pointNumber.autoAlign(triangle, outline)
         }
     }
 

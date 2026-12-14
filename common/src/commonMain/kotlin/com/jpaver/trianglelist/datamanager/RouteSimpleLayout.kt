@@ -103,6 +103,8 @@ internal object RouteSimpleLayout {
         if (vertices.isEmpty()) return emptyList()
         fun bandOf(range: IntRange) = Band(range, bandAngle(vertices, range))
         fun fitting(band: Band) = fits(bandBox(vertices, band.indices, band.angle, inkMarginMm, den), area)
+        val wholeRoute = bandOf(vertices.indices)
+        if (fitting(wholeRoute)) return listOf(wholeRoute)
         val last = (1..vertices.lastIndex).fold(Cutting(emptyList(), bandOf(0..0))) { cutting, index ->
             val longer = bandOf(cutting.current.indices.first..index)
             if (fitting(longer)) cutting.copy(current = longer)

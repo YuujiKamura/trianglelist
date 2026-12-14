@@ -71,6 +71,7 @@ internal class LabelPreview(
 
     private val seen = "label_preview_seen_v1"
     val active get() = original != null
+    val isShowing get() = card.root.parent != null
 
     init {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(card.root) { _, insets ->
@@ -99,6 +100,8 @@ internal class LabelPreview(
 
     fun offer() {
         if (card.root.parent != null || active || model().size() < 2 || prefs.getBoolean(seen, false)) return
+        // Ignore / leaving the app counts as having seen the offer; do not interrupt every launch.
+        prefs.edit().putBoolean(seen, true).apply()
         show()
     }
 

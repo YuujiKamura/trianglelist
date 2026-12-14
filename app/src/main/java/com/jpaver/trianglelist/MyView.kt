@@ -494,15 +494,16 @@ class MyView(context: Context, attrs: AttributeSet?) :
     }
 
     //ボタンが押された時の結果としt呼ばれるほかに、回転操作(fabRotate)でも毎秒以下の間隔で呼ばれる
-    fun setTriangleList(editlist: EditList<*>, setscale: Float, moveCenter: Boolean = true, isArrange: Boolean = true){
+    private val MAX_LIVE_LAYOUT_TRIANGLES = 25
+
+    fun setTriangleList(editlist: EditList<*>, setscale: Float, moveCenter: Boolean = true, isArrange: Boolean = true, restoreLabels: Boolean = false){
         //if( myTriangleList.size() > 0 ) trilistStored_ = myTriangleList.clone()
         (editlist as TriangleList)
         myScale = setscale    // 描画倍率は外から指定する
-        // 配置 (番号の退避 / 寸法の旗揚げ) は**元モデル側で図面の文字サイズ**で確定させる。
-        // 画面用のコピーに画面サイズで別途掛けると、同じ図面が画面と DXF で違う配置になる
-        // (2026-08-27 user「アプリと図面が食い違うのはバグ」)。ここが唯一の確定点なので、
-        // 画面も書き出しも同じ結果を読む。ピンチ操作中は isArrange=false で飛ばす
-        if (isArrange) editlist.arrangeLabelsForDrawing(drawingTextScale())
+        // 復元時は保存した配置を使い、大きな図面の衝突探索は非同期プレビューに任せる。
+        if (isArrange && !restoreLabels && editlist.size() <= MAX_LIVE_LAYOUT_TRIANGLES) {
+            editlist.arrangeLabelsForDrawing(drawingTextScale())
+        }
         trianglelist = editlist.clone()
         trianglelist.attachToTheView(
             PointXY(

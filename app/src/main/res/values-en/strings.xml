@@ -7,6 +7,7 @@
     <string name="action_save_dxf">Export DXF</string>
     <string name="action_save_pdf">Export PDF</string>
     <string name="action_send_mail">Send Mail</string>
+    <string name="dxf_auto_layout_notice">Auto-layout created %1$d sheets. Choose a page</string>
 
     <string name="tenkai_title">Area Triangles</string>
     <string name="tenkai_koujimei">Cons name</string>
