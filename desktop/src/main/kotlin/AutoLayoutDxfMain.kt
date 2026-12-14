@@ -5,26 +5,32 @@ import java.io.File
 import java.nio.charset.Charset
 
 fun main(args: Array<String>) {
-    require(args.size in 2..4) {
-        "Usage: autoLayoutDxf <in.csv> <out.dxf> [--textmm=<mm>] [--layout=viewport|fillet]"
+    require(args.size in 2..5) {
+        "Usage: autoLayoutDxf <in.csv> <out.dxf> [--textmm=<mm>] [--layout=viewport|fillet] [--arrange=off]"
     }
     val options = args.drop(2)
     val textOptions = options.filter { it.startsWith("--textmm=") }
     val layoutOptions = options.filter { it.startsWith("--layout=") }
-    require(textOptions.size <= 1 && layoutOptions.size <= 1 &&
-        textOptions.size + layoutOptions.size == options.size) { "Invalid or repeated option" }
+    val arrangeOptions = options.filter { it.startsWith("--arrange=") }
+    require(textOptions.size <= 1 && layoutOptions.size <= 1 && arrangeOptions.size <= 1 &&
+        textOptions.size + layoutOptions.size + arrangeOptions.size == options.size) { "Invalid or repeated option" }
     val paperMm = textOptions.singleOrNull()?.let { option ->
         requireNotNull(option.substringAfter('=').toFloatOrNull()?.takeIf { it.isFinite() }) {
             "Expected a finite --textmm value"
         }
     }
     val mode = parseRouteLayoutMode(layoutOptions.singleOrNull())
+    val arrange = when (arrangeOptions.singleOrNull()) {
+        null -> null
+        "--arrange=off" -> false
+        else -> error("Expected --arrange=off")
+    }
     val input = File(args[0])
     val output = File(args[1])
     require(input.canonicalFile != output.canonicalFile) { "Input and output must be different files" }
     val ms932 = Charset.forName("MS932")
     val dxf = WebDrawingExport.buildDxfText(
-        input.readText(ms932), "", false, paperMm, null,
+        input.readText(ms932), "", false, paperMm, arrange,
         paperSpaceAutoLayout = true, routeLayoutMode = mode,
     )
     output.writeText(dxf, ms932)
