@@ -7,6 +7,7 @@ import com.jpaver.trianglelist.datamanager.saveTo
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
+import com.jpaver.trianglelist.scale.TextSizePolicy
 import com.jpaver.trianglelist.viewmodel.TitleParamStr
 import java.io.OutputStream
 
@@ -18,7 +19,10 @@ internal class DrawingFormat<W : DrawingFileWriter>(
     companion object {
         val DXF = DrawingFormat("DXF", { drawing ->
             DxfFileWriter(drawing.triangles).apply {
-                dimensionTextPaperMm = drawing.textSizeMm
+                // 個別指定がない場合は編集画面の「寸法 mm」を引き継ぐ。
+                dimensionTextPaperMm = drawing.textSizeMm ?: TextSizePolicy.modelSizeToPaperMm(
+                    drawing.textScale, printscale_ * 100f
+                )
                 drawingLength = drawing.triangles.measureMostLongLine()
                 dedlist_ = drawing.deductions
                 isDebug = drawing.debug

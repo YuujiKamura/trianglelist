@@ -752,7 +752,8 @@ class MyView(context: Context, attrs: AttributeSet?) :
         //番号選択されてるときは以下略。
         if( lastTapSide != 3) {
             val shadowlength = parent.getForceLength( lastTapSide ) * 0.75f
-            shadowTri_ = Triangle( parent, trilist.lastTapSide, shadowlength, shadowlength )
+            // Triangle のコンストラクタは親にも接続を書き込む。候補は実際の隣接関係に含めない。
+            shadowTri_ = Triangle(parent.clone(), lastTapSide, shadowlength, shadowlength)
 
             shadowTri_.setScale( trilist.scale)
             canvas.drawPath( makeTriangleFillPath( shadowTri_ ), paintGray )
@@ -1083,56 +1084,36 @@ class MyView(context: Context, attrs: AttributeSet?) :
         textscale: Float,
         experience: Float
     ): PointXY { // 追跡されたcanvasの移動ベクトルを返す
-        this.paintBlue.textSize = textscale
-        this.paintBlue.strokeWidth = 0.05f
+        val triangles = trianglelist.clone()
+        val printScale = triangles.getPrintScale(myScale)
+        val factor = 1.19f * writer.kaizoudo_ * (2f / experience / printScale)
+        // 画面の寸法の内外・旗揚げ・番号位置を固定し、印刷用コピーだけを拡縮する。
+        triangles.forEach { it.dim.enableAutoHorizontal = false }
+        triangles.attachToTheView(PointXY(0f, 0f), factor, paintTex.textSize,
+            isArrangeDims = false, isArrangePointNumbers = false)
+        val deductions = myDeductionList.clone()
+        deductions.scale(PointXY(0f, 0f), factor)
+        deductions.setScale(myScale * factor)
 
-        isPrintPDF_ = true
-
-        val printScale = trianglelist.getPrintScale(myScale)
-
-        // テキストスペーサー
-        textSpacer_ = adjustTextSpacer(printScale)
-
-        // 用紙の単位にリストの大きさを合わせる
-        val scaleFactor = 1.19f * writer.kaizoudo_ *(2.0f/experience/printScale)// - (myScale/100)
-        myScale *= scaleFactor
-
-        trianglelist.attachToTheView(PointXY(0f, 0f), scaleFactor, paintTex.textSize )
-
-        myDeductionList.scale(PointXY(0f, 0f), scaleFactor)
-        myDeductionList.setScale( myScale )
-
-        // 分割描画処理（使ってない）
-        // canvasの動きが複雑になるためデバッグ用に追跡する
-        val printPoint = PointXY(0f, 0f)
-        drawSeparatedPDF(false, printPoint, canvas, paintTex )
-
-        // リストの中心座標にキャンバスを動かす、Xはマイナス、Yはプラス
-        canvas.translate((-trianglelist.center.x).toFloat(), trianglelist.center.y.toFloat())
-
-        drawEntities(canvas, paintTri, paintTex, paintRed, lightColors_, trianglelist, myDeductionList )
-
-        canvas.translate(trianglelist.center.x.toFloat(), (-trianglelist.center.y).toFloat())
-
-        teardownDrawPdf(scaleFactor)
-
-        return printPoint
-    }
-
-    fun teardownDrawPdf(scaleFactor:Float){
-        //scaleを戻す
-        myScale /= scaleFactor
-
-        // pointNumberの旗揚げがリセットされる
-        trianglelist.attachToTheView(PointXY(0f, 0f), 1 / scaleFactor, paintTexS.textSize )
-
-        myDeductionList.scale(PointXY(0f, 0f), 1 / scaleFactor)
-        myDeductionList.setScale(myScale)
-
-        isPrintPDF_ = false
-        this.paintBlue.textSize = textSize
-        this.paintBlue.strokeWidth = 2f
-        textSpacer_ = 5f
+        val previousBlue = paintBlue
+        val previousSpacer = textSpacer_
+        val saved = canvas.save()
+        try {
+            paintBlue = Paint(previousBlue).apply {
+                textSize = textscale
+                strokeWidth = 0.05f
+            }
+            isPrintPDF_ = true
+            textSpacer_ = adjustTextSpacer(printScale)
+            canvas.translate(-triangles.center.x.toFloat(), triangles.center.y.toFloat())
+            drawEntities(canvas, paintTri, paintTex, paintRed, lightColors_, triangles, deductions)
+        } finally {
+            canvas.restoreToCount(saved)
+            isPrintPDF_ = false
+            paintBlue = previousBlue
+            textSpacer_ = previousSpacer
+        }
+        return PointXY(0f, 0f)
     }
 
     fun drawSeparatedPDF(useit:Boolean = false, printPoint: PointXY, canvas: Canvas, paintTex: Paint ): PointXY {

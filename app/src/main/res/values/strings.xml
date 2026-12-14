@@ -119,7 +119,9 @@
     <string name="change_deduction_mode" translatable="false">Change Edit Mode</string>
     <string name="delete_a_shape_tap_twice" translatable="false">Delete Last, when Tap Twice</string>
     <string name="trilist_number_reverse" translatable="false">List Reverse (Dedmode Only)</string>
-    <string name="view_dxf" translatable="false">View DXF (need JW cad viewer)</string>
+    <string name="view_dxf">DXF プレビュー（用紙寸法）</string>
+    <string name="dxf_preview_page">DXF プレビュー（用紙寸法）</string>
+    <string name="dxf_full_model">実寸 DXF を開く（全ページ）</string>
     <string name="share_files" translatable="false" >Share Files</string>
     <string name="rosenname_hint" translatable="false">input rosenname</string>
     <string name="editor_number" translatable="false">　</string>

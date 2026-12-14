@@ -20,18 +20,43 @@ class AndroidDxfSaveTest {
         }
     }
 
-    private fun saveLikeAndroid(csv: String, viewscale: Float): String {
+    private fun saveLikeAndroid(csv: String, viewscale: Float, preview: ((Int, String) -> Unit)? = null): String {
         val doc = CsvCodec.parse(csv)
         val trilist = CsvCodec.build(doc)
         val out = StringBuilder()
         val writer = DxfFileWriter(trilist.clone())
         writer.writer = out
+        writer.previewSheet = preview
         writer.drawingLength = trilist.measureMostLongLine()
         writer.dedlist_ = CsvCodec.buildDeductions(doc, viewscale).clone()
         writer.setNames("", "", "", "1")
         writer.setStartNumber(1)
         writer.save()
         return out.toString()
+    }
+
+    @Test
+    fun previewUsesPaperMillimetresWithoutChangingExport() {
+        for (count in listOf(1, 40)) {
+            val csv = routeCsv(count)
+            val pages = mutableListOf<String>()
+            val original = saveLikeAndroid(csv, 1f)
+            val exported = saveLikeAndroid(csv, 1f) { index, page ->
+                assertTrue(index == pages.size + 1)
+                pages.add(page)
+            }
+            assertTrue(original == exported, "Preview changed the model DXF")
+            assertTrue(pages.size == 1)
+            for (page in pages) {
+                val drawing = com.jpaver.trianglelist.dxf.DxfParser().parse(page)
+                assertTrue(drawing.lines.size > 16)
+                assertTrue(drawing.lines.all { it.x1 in 0.0..420.0 && it.y1 in 0.0..297.0 })
+                if (count == 1) {
+                    assertTrue(drawing.circles.size == 1)
+                    assertTrue(drawing.texts.any { it.text.trim() == "3.5" && it.height == 2.5 })
+                }
+            }
+        }
     }
 
     @Test

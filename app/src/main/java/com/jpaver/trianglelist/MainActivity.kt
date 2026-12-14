@@ -2301,6 +2301,8 @@ class MainActivity : AppCompatActivity(),
         ), 1.0, -1.0) }
 
     fun shadowTapMode(zoomsize: Float): Boolean {
+        val list = myview.trianglelist
+        if (!list.isDoubleTap || list.lastTapNumber < 1 || list.lastTapSide !in 1..2) return false
         val RANGE = 0.8f / zoomsize
         val shadowTapside = getShadowTap(getPressedInModel(), RANGE)
 
@@ -2318,9 +2320,64 @@ class MainActivity : AppCompatActivity(),
         return false // 何もアクションが起こらなかった場合はfalseを返す
     }
 
+    private var previousTapMissed = false
+
+    // 寸法・番号の既存判定を優先し、外れたときだけ画面上で最も近い辺を探す。
+    private fun nearestEdge(p: PointXY): Pair<Int, Int>? {
+        val list = myview.trianglelist
+        val radius = 10.0 * resources.displayMetrics.density / myview.zoomSize
+        var best = radius * radius
+        var result: Pair<Int, Int>? = null
+        fun consider(number: Int, side: Int, a: PointXY, b: PointXY) {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val length2 = dx * dx + dy * dy
+            if (length2 == 0.0) return
+            val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / length2).coerceIn(0.0, 1.0)
+            val x = p.x - a.x - t * dx
+            val y = p.y - a.y - t * dy
+            val distance2 = x * x + y * y
+            if (distance2 < best) {
+                best = distance2
+                result = number to side
+            }
+        }
+        for (number in 1..list.size()) {
+            val tri = list.get(number)
+            consider(number, 0, tri.pointCA, tri.pointAB)
+            consider(number, 1, tri.pointAB, tri.pointBC)
+            consider(number, 2, tri.pointBC, tri.pointCA)
+        }
+        return result
+    }
+
     fun getTriTapNumber(zoomsize: Float):Int {
         val TAPRANGE= myview.textSize / zoomsize * 0.02f
-        return myview.trianglelist.getTapNumber( getPressedInModel(), TAPRANGE )
+        val list = myview.trianglelist
+        val previousNumber = list.lastTapNumber
+        val previousSide = list.lastTapSide
+        val point = getPressedInModel()
+        val hit = list.getTapNumber(point, TAPRANGE)
+        if (hit == 0 || list.lastTapSide < 0) {
+            nearestEdge(point)?.let { (number, side) ->
+                list.lastTapNumber = number
+                list.lastTapSide = side
+            }
+        }
+        if (list.lastTapNumber > 0 && list.lastTapSide >= 0) {
+            list.isDoubleTap = !previousTapMissed && previousNumber == list.lastTapNumber &&
+                previousSide == list.lastTapSide
+            previousTapMissed = false
+            return list.lastTapNumber
+        }
+
+        // 空振りでは編集対象が変わらない。ズーム終了時のモデル再読込まで
+        // 画面だけ選択が消えるのを防ぎ、タップ処理自体はここで打ち切る。
+        list.lastTapNumber = previousNumber
+        list.lastTapSide = previousSide
+        list.isDoubleTap = false
+        previousTapMissed = true
+        return 0
     }
 
     fun targetInTriMode(zoomsize: Float){
@@ -2612,8 +2669,31 @@ class MainActivity : AppCompatActivity(),
 
     private fun viewDxf() {
         chooseDxfTextSize { mm ->
-            withDrawingsReady(listOf(PRIVATE_FILENAME_DXF), mm) {
-                LocalFileViewer(this).viewPrepared(PRIVATE_FILENAME_DXF, ::getAppLocalFile, "application/dxf")
+            lifecycleScope.launch {
+                val pages = mutableListOf<String>()
+                val preview = DrawingFormat("DXF", { drawing ->
+                    DrawingFormat.DXF.createWriter(drawing).apply {
+                        previewSheet = { number, content ->
+                            val name = "preview-paper-mm-$number.dxf"
+                            openFileOutput(name, MODE_PRIVATE).bufferedWriter(charset("windows-31j")).use {
+                                it.write(content)
+                            }
+                            pages.add(name)
+                        }
+                    }
+                }, DrawingFormat.DXF.write)
+                if (!exportDrawing(preview, mm, { openFileOutput(PRIVATE_FILENAME_DXF, MODE_PRIVATE) }, {})) return@launch
+                fun open(name: String) {
+                    LocalFileViewer(this@MainActivity).viewPrepared(name, ::getAppLocalFile, "application/dxf")
+                }
+                if (pages.size == 1) open(pages.single())
+                else {
+                    val labels = pages.indices.map { "${it + 1} / ${pages.size}" } + getString(R.string.dxf_full_model)
+                    androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle(R.string.dxf_preview_page)
+                        .setItems(labels.toTypedArray()) { _, index -> open(pages.getOrElse(index) { PRIVATE_FILENAME_DXF }) }
+                        .show()
+                }
             }
         }
     }

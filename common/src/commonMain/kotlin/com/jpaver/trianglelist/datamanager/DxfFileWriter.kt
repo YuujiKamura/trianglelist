@@ -73,6 +73,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
      * に分割する。false の場合は従来のモデル空間枠出力を維持する。
      */
     var paperSpaceAutoLayout: Boolean = true
+
+    /** モデル空間のみ表示する閲覧アプリ用。保存用 DXF と別に用紙 mm の各ページを返す。 */
+    var previewSheet: ((Int, String) -> Unit)? = null
     var routeLayoutMode = conventions.layoutMode
 
     // save() で確定した縮尺。writeEntities のペーパー空間 VIEWPORT が同じ値を使う
@@ -277,6 +280,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         var clipsWritten = false
         val paperSigns = route?.runs?.iterator()
         val frozen = route?.frozenLayers.orEmpty().iterator()
+        val previewRuns = route?.runs.orEmpty().iterator()
         for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
             val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
             val layoutHandle = if (sheetIndex == 0) "35" else handleGen.new()
@@ -364,6 +368,55 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
             writeTitleBlockOnly(scale = 1f, includeCredit = false, scaleDen = overview?.denominator)
             allSheetHandles.addAll(titleHandles)
+
+            previewSheet?.let { send ->
+                val sheetEntity = dxfEntity
+                val handles = HandleGen(100)
+                val preview = StringBuilder()
+                val unit = PrintScale(1f, 1f)
+                DxfHeader(handles).header(preview, paper, unit)
+                TablesBuilder().writeMinimalTables(preview, listOf("0", "C-COL-COL1", "C-TTL-FRAM"))
+                preview.append("0\nSECTION\n2\nENTITIES\n")
+                writer = preview
+                dxfEntity = DxfEntity(handles, 1f, preciseModelTextHeight = true)
+                try {
+                    if (overview != null) drawScene(overview.ink)
+                    for (band in sheet.bands) {
+                        val run = if (route != null) previewRuns.next() else null
+                        val factor = 1000.0 * band.paperHeight / band.viewHeight
+                        val center = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
+                        val rotated = center.rotate(PointXY(0.0, 0.0), band.twistAngleDeg)
+                        val offset = PointXY(band.paperCenterX / factor - rotated.x,
+                            band.paperCenterY / factor - rotated.y)
+                        dxfEntity.setUnitScale(factor.toFloat())
+                        if (run != null) {
+                            drawScene((run.geometry + run.annotations).map { it.place(band.twistAngleDeg, offset) })
+                            dxfEntity.setUnitScale(1f)
+                            drawScene(run.paperSigns)
+                        } else {
+                            // 単一図の寸法は保存時に確定した配置をそのまま転写する。
+                            val ink = triangles.flatMap { buildTriangleHatchPrims(it) } +
+                                triangles.flatMap { buildTrianglePrims(it) } +
+                                traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, trilistNumbered.size() + i + 1) }
+                            drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
+                            val deductions = myDXFDedList.clone()
+                            deductions.move(offset)
+                            for (i in 1..deductions.size()) writeDeduction(deductions.get(i))
+                        }
+                    }
+                    dxfEntity.setUnitScale(10f)
+                    dxfEntity.setActiveLayer("C-TTL-FRAM")
+                    writeOuterFrame(1f)
+                    writeTopTitle(scale = 1f, textsize = textscale_)
+                    writeTitleBlockOnly(scale = 1f, includeCredit = true, scaleDen = overview?.denominator)
+                    preview.append("0\nENDSEC\n")
+                    ObjectsBuilder(handles).writeCompleteObjects(preview, paper, unit, useLegacyLayoutHandles = true)
+                    send(sheet.sheetNumber, preview.toString())
+                } finally {
+                    writer = sheetBuf
+                    dxfEntity = sheetEntity
+                }
+            }
 
             titleGroups.add(
                 ObjectsBuilder.TitleGroupSpec(

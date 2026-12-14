@@ -195,6 +195,22 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                 fun toasted() = org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == saved
                 var chooser: Intent? = null
                 waitFor(180_000) {
+                    if (route == "閲覧" && !failure && chooser == null) {
+                        val dialog = ShadowDialog.getLatestDialog() as? AlertDialog
+                        val list = dialog?.takeIf { it.isShowing }?.listView
+                        if (list != null && list.count > 1) {
+                            val count = list.count - 1
+                            for (page in 1..count) {
+                                val file = File(activity.filesDir, "preview-paper-mm-$page.dxf")
+                                val content = file.readText(charset("windows-31j"))
+                                assertTrue(content.trimEnd().endsWith("EOF"))
+                                assertTrue(content.contains("\n$page/$count\n"))
+                                assertTrue(content.contains("\nLINE\n"))
+                                assertTrue(!content.contains("\nVIEWPORT\n"))
+                            }
+                            list.performItemClick(null, count - 1, (count - 1).toLong())
+                        }
+                    }
                     if (chooser == null) chooser = nextScreen(shadow)?.intent
                     chooser != null || toasted() || message()?.startsWith(expected) == true
                 }
