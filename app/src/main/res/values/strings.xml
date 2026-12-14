@@ -1,4 +1,6 @@
 <resources>
+    <string name="restore_recovered">前回の図面を読み込めなかったため、元データを退避し、新規図面を開きました。</string>
+    <string name="restore_protected">前回の図面を保護するため自動保存を停止しました。CSV保存をご利用ください。</string>
     <string name="app_name">Triangle List</string>
     <string name="action_settings">設定</string>
     <string name="action_new">新規作成</string>

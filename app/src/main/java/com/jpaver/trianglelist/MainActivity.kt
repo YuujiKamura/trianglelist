@@ -1423,7 +1423,7 @@ class MainActivity : AppCompatActivity(),
         // 復元の可否が決まる前に書くと、空のモデルで既存ファイルを潰しうる。
         // isViewAttached は onAttachedToWindow の末尾で立つため、起動直後の
         // 正当な保存 (読み込み直後の基準確定・createNew の永続化) まで弾いてしまう。
-        if (!session.isRestored) return false
+        if (!session.isRestored || session.protectOriginalCsv) return false
         return try {
             val text = bakeCsvText()
             if (text == session.lastSavedCsv) {
@@ -3169,6 +3169,7 @@ class MainActivity : AppCompatActivity(),
     private var lastSavedCsvName: String = ""
 
     private fun saveCSVtoPrivate(filename: String = PrivateCSVFileName): Boolean {
+        if (filename == PrivateCSVFileName && session.protectOriginalCsv) return false
         Log.d("CSVWrite", "saveCSVtoPrivate: filename=$filename")
 
         // 「同じ名前で連続保存ならスキップ」する最適化がここにあったが、削除した (2026-08-27)。
@@ -3228,20 +3229,25 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun parseCSV(reader: BufferedReader): Boolean {
+    private fun parseCSV(reader: BufferedReader, restoring: Boolean = false): Boolean {
         val text = try { reader.readText() } catch (e: Exception) { return false }
 
         // BOM / 空白を吸収してから先頭チャンクで形式ガード
         val firstChunk = text.lineSequence().firstOrNull()
             ?.split(",")?.firstOrNull()?.trim()
         if (firstChunk != "koujiname") {
-            showToast("It's not supported file.")
+            if (!restoring) showToast("It's not supported file.")
             return false
         }
 
         val doc = CsvCodec.parse(text)
         // applyRecoverState=false: setEditLists 内で recoverState を呼ぶため二重にしない
         val trilist = CsvCodec.build(doc, applyRecoverState = false)
+        if (restoring) {
+            if (trilist.size() == 0) return false
+            if (doc.figureRows.none { it.chunks.firstOrNull() == "Rectangle" } &&
+                trilist.size() != doc.figureRows.size) return false
+        }
         val dedlist = CsvCodec.buildDeductions(doc, viewscale)
 
         this.currentDoc = doc
@@ -3253,6 +3259,10 @@ class MainActivity : AppCompatActivity(),
         Log.d("CSVParser", "parseCSV: figureRows=${doc.figureRows.size}")
 
         setEditLists(trilist, dedlist)
+        if (restoring) {
+            session.lastSavedCsv = text
+            return true
+        }
         // 読み込み直後に 1 回書いて基準 (lastSavedCsv) を確定させる。
         // これが無いと最初の requestAutosave で必ず「変わった」と判定される。
         isCSVsavedToPrivate = false
@@ -3331,21 +3341,32 @@ class MainActivity : AppCompatActivity(),
             return
         }
 
-        StringBuilder()
-        try {
-            val reader = openFileAsBufferedReader(PrivateCSVFileName)
-
-            val parseResult = reader?.let { parseCSV(it) }  // parseCSVの結果を一時変数に格納
-            if (parseResult == false) createNew()  // 結果がfalseの場合はcreateNewを呼び出す
-            CrashDiagnostics.checkInvariants(trianglelist)
-
-            // 結果をログに出力
-            if(myview.isDebug_)logFilePreview(PrivateCSVFileName, "resumeCSV")
-            //showToast("resumeCSV: success")
-
-        } catch (e: IOException) {
-            e.printStackTrace()
+        // 復元完了までは、自動保存で元の図面を上書きしない。
+        session.protectOriginalCsv = true
+        val restored = try {
+            file.bufferedReader(charset("windows-31j")).use { parseCSV(it, restoring = true) }
+        } catch (e: Exception) {
+            Log.e("CSVLoad", "Restore failed: ${e.javaClass.simpleName}")
+            false
+        } catch (_: StackOverflowError) {
+            Log.e("CSVLoad", "Restore exceeded drawing traversal depth")
+            false
         }
+        if (restored) {
+            session.protectOriginalCsv = false
+            return
+        }
+
+        val backup = File(filesDir, "recovery-${java.util.UUID.randomUUID()}.csv")
+        val moved = file.renameTo(backup)
+        session.protectOriginalCsv = !moved
+        session.lastSavedCsv = null
+        deductionMode = false
+        turnToBlankTrilistUndo()
+        createNew()
+        if (moved) flushAutosave()
+        Toast.makeText(this, if (moved) R.string.restore_recovered else R.string.restore_protected,
+            Toast.LENGTH_LONG).show()
     }
 
     //endregion

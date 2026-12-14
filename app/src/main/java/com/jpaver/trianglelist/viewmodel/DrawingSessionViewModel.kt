@@ -29,6 +29,7 @@ class DrawingSessionViewModel : ViewModel() {
      * 復元は走らない (= メモリ上のモデルがそのまま使われる)。
      */
     var isRestored: Boolean = false
+    var protectOriginalCsv = false
 
     /**
      * private CSV へ最後に書いた本文。自動保存の「内容が変わったか」判定の基準。
