@@ -33,7 +33,17 @@ desktop/bin
 # Reports
 reports/
 
-# Web (Vite) — 段階1 wasmJs シェル (wasm 成果物は sync-wasm が生成)
+# Local-only WebAssembly prototype; see settings.gradle.kts.
+/web/
+
+# Web (Vite) — wasmJs generated artifacts
+web-js/dist/
+web-js/wasm/
+web-js/public/*.wasm
+web-js/public/*.wasm.map
+web-js/public/icons/
+
+# Legacy Web (Vite) —段階1 wasmJs shell (local-only)
 web/node_modules/
 web/dist/
 web/wasm/
