@@ -12,6 +12,7 @@ import http.server
 import json
 import os
 import queue
+import socket
 import socketserver
 import subprocess
 import sys
@@ -46,6 +47,7 @@ HTML_PAGE = r"""<!doctype html>
   <button class="btn active" data-mode="external">外部 (External)</button>
   <button class="btn" data-mode="diff">重ね比較 (青=組込 / 赤=外部)</button>
   <button class="btn" id="fitBtn">全体表示</button>
+  <button class="btn" id="aicadBtn" title="AICAD (CP 9876) へ現在の図面を送る">AICAD同期</button>
   <span class="badge" id="stats">loading...</span>
   <span id="status">connecting...</span>
 </div>
@@ -67,9 +69,18 @@ document.querySelectorAll('[data-mode]').forEach(btn => {
     mode = btn.dataset.mode;
     document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
     draw();
+    if (mode === 'builtin' || mode === 'external') {
+      fetch('/api/aicad?target=' + mode, { method: 'POST' }).catch(() => {});
+    }
   };
 });
 document.getElementById('fitBtn').onclick = () => { fitView(); draw(); };
+document.getElementById('aicadBtn').onclick = async () => {
+  const t = mode === 'builtin' ? 'builtin' : 'external';
+  const r = await fetch('/api/aicad?target=' + t, { method: 'POST' });
+  const j = await r.json();
+  statusEl.textContent = j.ok ? `AICAD synced (${t})` : `AICAD: ${j.detail}`;
+};
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
@@ -301,6 +312,20 @@ def parse_dxf_for_canvas(dxf_path: Path) -> dict:
     }
 
 
+def sync_aicad_cp(dxf_path: Path, port: int = 9876) -> tuple[bool, str]:
+    try:
+        posix = dxf_path.resolve().as_posix()
+        with socket.create_connection(("127.0.0.1", port), timeout=1.5) as s:
+            s.settimeout(2.0)
+            s.sendall(f"open {posix}\n".encode("utf-8"))
+            resp1 = s.recv(1024).decode("utf-8", errors="replace").strip()
+            s.sendall(b"fit\n")
+            resp2 = s.recv(1024).decode("utf-8", errors="replace").strip()
+        return True, f"{resp1} / {resp2}"
+    except OSError as e:
+        return False, f"offline ({e})"
+
+
 def run_dxf(repo_root: Path, csv_path: Path, out_dxf: Path, solver_cmd: str | None):
     env = os.environ.copy()
     if solver_cmd:
@@ -366,6 +391,7 @@ class State:
                     "updatedAt": time.strftime("%H:%M:%S"),
                     "error": None,
                 }
+            sync_aicad_cp(self.external_dxf)
         except Exception as e:
             err = str(e)
             with self.lock:
@@ -378,6 +404,20 @@ def make_handler(state: State):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
+
+        def do_POST(self):
+            if self.path.startswith("/api/aicad"):
+                target = "builtin" if "target=builtin" in self.path else "external"
+                dxf_path = state.builtin_dxf if target == "builtin" else state.external_dxf
+                ok, detail = sync_aicad_cp(dxf_path)
+                body = json.dumps({"ok": ok, "target": target, "detail": detail}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_error(404)
 
         def do_GET(self):
             if self.path == "/" or self.path.startswith("/?"):
