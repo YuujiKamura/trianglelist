@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 class ExternalProcessSolver(
     private val command: String,
     private val workingDir: File? = null,
-    private val timeoutMs: Long = 15_000L,
+    private val timeoutMs: Long = 30_000L,
 ) : PlacementSolver {
 
     override fun solve(scene: PlacementScene): PlacementResult {
