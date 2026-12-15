@@ -5,6 +5,7 @@ import com.jpaver.trianglelist.dxf.DxfConstants
 import com.jpaver.trianglelist.editmodel.CycleShape
 import com.jpaver.trianglelist.editmodel.EditList
 import com.jpaver.trianglelist.label.LabelArrange
+import com.jpaver.trianglelist.label.PlacementSolver
 import com.jpaver.trianglelist.label.CollisionField
 import com.jpaver.trianglelist.label.LabelBox
 import com.jpaver.trianglelist.editmodel.Deduction
@@ -51,6 +52,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         set(value) { modelTextSize = value }
 
     internal var arrangeLabels: Boolean = true
+    internal var placementSolver: PlacementSolver? = null
     override var printscale_ = trilist_.getPrintScale(1f)
     // 注意: printscale_は縮尺分母の逆数 (0.5 = 1/50, 0.04 = 1/25など)
     // DXF はモデル空間 mm 単位なので cm→出力は ×1000 (基底/PDF/SFC の ×10 とは違う)。
@@ -190,7 +192,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 shapesForLayout.forEach { labels.add(it) }
                 work.labelArrangeRuns++
                 work.labelArrangeShapes += labels.size()
-                LabelArrange.run(labels, textscale_, enabled = true)
+                LabelArrange.run(labels, textscale_, enabled = true, solver = placementSolver)
             }
             triangles.forEach { it.applyDimTextSize(textscale_) }
         }
@@ -202,7 +204,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 shapesForLayout.forEach { labels.add(it) }
                 work.labelArrangeRuns++
                 work.labelArrangeShapes += labels.size()
-                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, fixedFlags = fixed, viewRight = { rights[it] })
+                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, fixedFlags = fixed, viewRight = { rights[it] }, solver = placementSolver)
                 triangles.forEach { it.applyDimTextSize(textscale_) }
             }
         }

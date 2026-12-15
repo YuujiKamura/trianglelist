@@ -95,12 +95,13 @@ private fun csvToDxfForViewer(
     dimTextPaperMm: Float? = null,
     escapeNumbers: Boolean = false,
     routeLayoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
+    placementSolver: com.jpaver.trianglelist.label.PlacementSolver? = null,
 ): String? = try {
     val ms932 = java.nio.charset.Charset.forName("MS932")
     val csvFile = File(csvPath).absoluteFile
     val dxf = com.jpaver.trianglelist.web.WebDrawingExport
         .buildDxfText(csvFile.readText(ms932), "", false, dimTextPaperMm, null,
-            paperSpaceAutoLayout = true, routeLayoutMode = routeLayoutMode)
+            paperSpaceAutoLayout = true, routeLayoutMode = routeLayoutMode, placementSolver = placementSolver)
     val outDir = File(System.getProperty("user.dir"), "build/viewer-dxf").apply { mkdirs() }
     val suffix = (if (routeLayoutMode == RouteLayoutMode.FILLET) "_fillet" else "") +
         (dimTextPaperMm?.let { "_" + it.toString().replace('.', 'p') + "mm" } ?: "") +
@@ -154,6 +155,7 @@ private fun androidx.compose.ui.window.FrameWindowScope.CADViewerApp(initialFile
     var mmMenuOpen by remember { mutableStateOf(false) }
     var currentSample by remember { mutableStateOf<File?>(null) }
     var arrangeOn by remember { mutableStateOf(false) }
+    var activeSolverCmd by remember { mutableStateOf<String?>(null) }
     var paperMm by remember { mutableStateOf(com.jpaver.trianglelist.scale.TextSizePolicy.DIMENSION_PAPER_MM) }
 
     // ビューステート管理
@@ -240,7 +242,8 @@ private fun androidx.compose.ui.window.FrameWindowScope.CADViewerApp(initialFile
      * view state は毎回リセットする ── 別図形を前の倍率で開くと枠外に飛ぶため。
      */
     fun openSample(csv: File, mm: Float, escape: Boolean) {
-        val dxfPath = csvToDxfForViewer(csv.absolutePath, mm, escape) ?: return
+        val solver = activeSolverCmd?.let { com.jpaver.trianglelist.label.ExternalProcessSolver(it) }
+        val dxfPath = csvToDxfForViewer(csv.absolutePath, mm, escape, placementSolver = solver) ?: return
         val dxf = File(dxfPath)
         loadCadFile(dxf)?.let { result ->
             parseResult = result
@@ -796,8 +799,42 @@ private fun androidx.compose.ui.window.FrameWindowScope.CADViewerApp(initialFile
                                     }
                                 }
                             }
+                            line.startsWith("solver ") -> {
+                                val sub = line.removePrefix("solver ").trim()
+                                when {
+                                    sub == "builtin" -> {
+                                        activeSolverCmd = null
+                                        out.write("ok solver=builtin\n".toByteArray(Charsets.UTF_8))
+                                    }
+                                    sub == "status" -> {
+                                        val mode = activeSolverCmd?.let { "external($it)" } ?: "builtin"
+                                        out.write("solver=$mode\n".toByteArray(Charsets.UTF_8))
+                                    }
+                                    sub.startsWith("cmd ") -> {
+                                        val cmd = sub.removePrefix("cmd ").trim()
+                                        if (cmd.isEmpty()) {
+                                            out.write("error: solver cmd requires a command\n".toByteArray(Charsets.UTF_8))
+                                        } else {
+                                            activeSolverCmd = cmd
+                                            out.write("ok solver=external cmd=$cmd\n".toByteArray(Charsets.UTF_8))
+                                        }
+                                    }
+                                    else -> out.write("error: solver usage (solver cmd <cmd>|solver builtin|solver status)\n".toByteArray(Charsets.UTF_8))
+                                }
+                            }
+                            line == "arrange" -> {
+                                val s = currentSample
+                                if (s == null) {
+                                    out.write("error: no current sample\n".toByteArray(Charsets.UTF_8))
+                                } else {
+                                    arrangeOn = true
+                                    openSample(s, paperMm, true)
+                                    val mode = activeSolverCmd?.let { "external" } ?: "builtin"
+                                    out.write("ok arranged sample=${s.nameWithoutExtension} solver=$mode\n".toByteArray(Charsets.UTF_8))
+                                }
+                            }
                             else -> {
-                                out.write("error: unknown command (open|samples|sample|zoom|pan|view|fit|state|overlaps|boxes|capture|renderbuffer|sendto)\n".toByteArray(Charsets.UTF_8))
+                                out.write("error: unknown command (open|samples|sample|zoom|pan|view|fit|state|overlaps|boxes|solver|arrange|capture|renderbuffer|sendto)\n".toByteArray(Charsets.UTF_8))
                             }
                         }
                     } catch (e: Exception) {

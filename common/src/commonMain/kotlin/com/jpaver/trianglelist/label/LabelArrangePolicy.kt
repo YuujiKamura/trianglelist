@@ -80,6 +80,7 @@ object LabelArrange {
         seamSideA: Set<Int> = emptySet(),
         fixedFlags: Map<Int, CollisionField> = emptyMap(),
         viewRight: (Int) -> com.example.trilib.PointXY? = { null },
+        solver: PlacementSolver? = null,
     ) {
         if (textSize <= 0f) return
         LabelArrangeReset.reset(list)
@@ -88,6 +89,6 @@ object LabelArrange {
             com.jpaver.trianglelist.datamanager.ExportWork.NUMBER_ESCAPE) { NumberCircleEscape.solve(list, textSize) }
         NumberCircleEscape.apply(list, number)
         // 寸法値は候補 × 費用の最小化で決める (ADR 0012)
-        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA, fixedFlags = fixedFlags, viewRight = viewRight))
+        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA, fixedFlags = fixedFlags, viewRight = viewRight, solver = solver))
     }
 }

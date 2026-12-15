@@ -155,6 +155,7 @@ object WebDrawingExport {
         paperSpaceAutoLayout: Boolean,
         routeLayoutMode: RouteLayoutMode? = null,
         conventions: DrawingConventions = DrawingConventions.STANDARD,
+        placementSolver: com.jpaver.trianglelist.label.PlacementSolver? = null,
     ): String {
         val header = parseHeader(csv)
         val doc = CsvCodec.parse(csv)
@@ -171,10 +172,11 @@ object WebDrawingExport {
             this.routeLayoutMode = routeLayoutMode ?: conventions.layoutMode
         }
         writer.dimensionTextPaperMm = dimTextPaperMm
+        writer.placementSolver = placementSolver
         writer.arrangeLabels = escapeNumbers == null ||
             (escapeNumbers && com.jpaver.trianglelist.label.LabelArrangePolicy.enabled)
         if (!paperSpaceAutoLayout && escapeNumbers == true) {
-            com.jpaver.trianglelist.label.LabelArrange.run(mixedDxf, writer.textscale_)
+            com.jpaver.trianglelist.label.LabelArrange.run(mixedDxf, writer.textscale_, solver = placementSolver)
         }
         writer.titleTri_ = TitleParamStr()
         writer.titleDed_ = TitleParamStr()

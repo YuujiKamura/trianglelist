@@ -75,6 +75,7 @@ object DimensionPlacer {
         viewRight: (Int) -> PointXY? = { null },
         seamSideA: Set<Int> = emptySet(),
         fixedFlags: Map<Int, CollisionField> = emptyMap(),
+        solver: PlacementSolver? = null,
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
         val h = textSize.toDouble()
@@ -159,7 +160,12 @@ object DimensionPlacer {
 
         val obstacles = LabelPlacer.Obstacles(segments, circles, boxes)
         building?.let { ExportWork.active?.add(ExportWork.DIM_CANDIDATES, it) }
-        val chosen = LabelPlacer.solve(items, obstacles, h, weights)
+        val chosen = if (solver != null) {
+            val scene = PlacementScene(textHeightMm = h, weights = weights, obstacles = obstacles, items = items)
+            solver.solve(scene).resolveChosenIndices(items)
+        } else {
+            LabelPlacer.solve(items, obstacles, h, weights)
+        }
         explain?.let { id ->
             val i = items.indexOfFirst { it.id == id }
             if (i >= 0) {
