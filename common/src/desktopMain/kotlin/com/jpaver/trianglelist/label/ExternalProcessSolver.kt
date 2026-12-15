@@ -16,7 +16,7 @@ class ExternalProcessSolver(
     override fun solve(scene: PlacementScene): PlacementResult {
         val isWindows = System.getProperty("os.name").lowercase().contains("windows")
         val pb = if (isWindows) {
-            ProcessBuilder("cmd", "/c", command)
+            ProcessBuilder("cmd", "/s", "/c", "\"$command\"")
         } else {
             ProcessBuilder("sh", "-c", command)
         }
