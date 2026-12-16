@@ -86,7 +86,7 @@ private class LiveModelState(
     var conventions: DrawingConventions = DrawingConventions.STANDARD
     var customScaleDen: Double? = null
     var dimTextPaperMm: Float? = null
-    var modelSpaceSheets: Boolean = true
+    var modelSpaceSheets: Boolean = false
     var arrangeLabels: Boolean = true
     var solverCmd: String? = null
     var lastElapsedMs: Long = 0
@@ -114,6 +114,8 @@ private class LiveModelState(
                 )
                 "arrange" -> arrangeLabels = v.toBoolean()
                 "solverCmd" -> solverCmd = if (v == "builtin" || v.isEmpty()) null else v
+                "bandGapMm" -> conventions = conventions.copy(bandGapMm = v.toDouble())
+                "inkMarginFactor" -> conventions = conventions.copy(routeInkMarginFactor = v.toDouble())
                 "aicadPort" -> aicadPort = v.toInt()
                 else -> error("Unknown policy key: $k")
             }
@@ -142,7 +144,7 @@ private class LiveModelState(
         outFile.parentFile?.mkdirs()
         outFile.writeText(dxf, ms932)
         lastElapsedMs = (System.nanoTime() - t0) / 1_000_000
-        lastAicadStatus = sendToAicad(outFile, aicadPort)
+        lastAicadStatus = sendToAicad(outFile, aicadPort, selectLayout = !modelSpaceSheets)
         return "OK elapsedMs=$lastElapsedMs out=${outFile.absolutePath} aicad=$lastAicadStatus"
     }
 
@@ -196,17 +198,25 @@ private fun handleCommand(cmd: String, state: LiveModelState): String {
     }
 }
 
-private fun sendToAicad(dxfFile: File, port: Int): String {
-    return try {
+private fun sendToAicad(dxfFile: File, port: Int, selectLayout: Boolean): String {
+    fun sendCmd(cmd: String): String {
         Socket("127.0.0.1", port).use { s ->
             s.soTimeout = 1500
-            val posix = dxfFile.absolutePath.replace('\\', '/')
-            s.getOutputStream().write("open $posix\n".toByteArray(Charsets.UTF_8))
+            s.getOutputStream().write("$cmd\n".toByteArray(Charsets.UTF_8))
             s.getOutputStream().flush()
             val buf = ByteArray(256)
             val n = s.getInputStream().read(buf)
-            if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim() else "sent"
+            return if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim() else "sent"
         }
+    }
+    return try {
+        val posix = dxfFile.absolutePath.replace('\\', '/')
+        val openRes = sendCmd("open $posix")
+        if (selectLayout && openRes == "ok") {
+            sendCmd("layout Layout1")
+            sendCmd("fit")
+        }
+        openRes
     } catch (t: Throwable) {
         "offline(${t.javaClass.simpleName})"
     }
