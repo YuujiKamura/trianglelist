@@ -15,7 +15,7 @@ fun interface PlacementSolver {
  * 外部ソルバーは座標変換や DXF 規約を知らずにこのスナップショットだけを見て選択を行う。
  */
 class PlacementScene(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 1,
     val textHeightMm: Double,
     val weights: LabelPlacer.Weights,
     val obstacles: LabelPlacer.Obstacles,
@@ -308,7 +308,7 @@ object CartridgeRegistry {
     fun findBuiltin(name: String): PlacementSolver? = builtins[name.lowercase()]
 }
 
-private class MiniJsonParser(private val src: String) {
+internal class MiniJsonParser(private val src: String) {
     private var pos = 0
 
     fun parseObject(): Map<String, Any?> {

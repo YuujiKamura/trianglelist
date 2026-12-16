@@ -114,6 +114,9 @@ private class LiveModelState(
                 )
                 "arrange" -> arrangeLabels = v.toBoolean()
                 "solverCmd" -> solverCmd = if (v == "builtin" || v.isEmpty()) null else v
+                "profile" -> com.jpaver.trianglelist.label.SolverProfilePolicy.active =
+                    if (v == "default" || v.isEmpty()) com.jpaver.trianglelist.label.SolverProfile()
+                    else com.jpaver.trianglelist.label.SolverProfile.fromJson(File(v).readText(Charsets.UTF_8))
                 "bandGapMm" -> conventions = conventions.copy(bandGapMm = v.toDouble())
                 "inkMarginFactor" -> conventions = conventions.copy(routeInkMarginFactor = v.toDouble())
                 "seamTextMm" -> conventions = conventions.copy(seamTextMm = v.toDouble())
@@ -171,6 +174,7 @@ private class LiveModelState(
             append("\"packing\":\"${conventions.routePacking}\",")
             append("\"arrange\":$arrangeLabels,")
             append("\"solverCmd\":\"${esc(solverCmd ?: "builtin")}\",")
+            append("\"profile\":\"${esc(com.jpaver.trianglelist.label.SolverProfilePolicy.active.name)}\",")
             append("\"lastElapsedMs\":$lastElapsedMs,")
             append("\"aicad\":\"${esc(lastAicadStatus)}\"")
             append("}")
@@ -199,6 +203,12 @@ private fun handleCommand(cmd: String, state: LiveModelState): String {
         }
         "clear_overrides" -> {
             state.overridesJson = ""
+            state.syncDxf(null)
+        }
+        "set_profile" -> {
+            com.jpaver.trianglelist.label.SolverProfilePolicy.active =
+                if (arg.isEmpty() || arg == "default") com.jpaver.trianglelist.label.SolverProfile()
+                else com.jpaver.trianglelist.label.SolverProfile.fromJson(arg)
             state.syncDxf(null)
         }
         "sync" -> state.syncDxf(arg.takeIf { it.isNotEmpty() })

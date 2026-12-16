@@ -373,16 +373,18 @@ object DimensionPlacer {
         }
     }
 
-    /** 自由辺（他と未接続の外周辺）の法線方向外側へ、寸法文字を避けて頂点寄りに短く出す候補。 */
+    /** 自由辺（他と未接続の外周辺）の法線方向・斜め外側へ、引出長上限付きで出す候補。 */
     private fun freeEdgeOutsideOptions(
         t: Triangle,
         radius: Double,
         makeCandidate: (PointXY, DoubleArray?, Double) -> Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate>,
     ): List<Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate>> {
+        val prof = SolverProfilePolicy.active
         val edges = t.edges()
         val freeFlags = listOf(t.parentnumber <= 0, t.node.b == null, t.node.c == null)
         val targetEdges = edges.indices.filter { freeFlags[it] }.ifEmpty { edges.indices.toList() }
         val pc = t.pointcenter
+        val minReach = prof.circleReaches.minOrNull() ?: 1.4
         val out = mutableListOf<Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate>>()
         for (idx in targetEdges) {
             val e = edges[idx]
@@ -396,12 +398,24 @@ object DimensionPlacer {
             if ((mid.x - pc.x) * nx + (mid.y - pc.y) * ny < 0) {
                 nx = -nx; ny = -ny
             }
-            for (u in listOf(0.25, 0.75, 0.5)) {
-                val base = PointXY(e.left.x + dx * u, e.left.y + dy * u)
-                for (reach in listOf(1.6, 2.3)) {
-                    val p = PointXY(base.x + nx * radius * reach, base.y + ny * radius * reach)
-                    val pref = 2.0 + (if (u == 0.5) 0.4 else 0.0) + (reach - 1.6)
-                    out += makeCandidate(p, null, pref)
+            for (angleDeg in prof.circleAnglesDeg) {
+                val rad = angleDeg * kotlin.math.PI / 180.0
+                val ca = kotlin.math.cos(rad)
+                val sa = kotlin.math.sin(rad)
+                val rx = nx * ca - ny * sa
+                val ry = nx * sa + ny * ca
+                val angPen = if (angleDeg == 0.0) 0.0 else prof.anglePenaltyDeg
+                for (u in listOf(0.2, 0.5, 0.8)) {
+                    val base = PointXY(e.left.x + dx * u, e.left.y + dy * u)
+                    for (reach in prof.circleReaches) {
+                        val p = PointXY(base.x + rx * radius * reach, base.y + ry * radius * reach)
+                        val leaderLen = kotlin.math.hypot(p.x - pc.x, p.y - pc.y)
+                        if (prof.maxLeaderRadiusRatio > 0.0 && leaderLen > radius * prof.maxLeaderRadiusRatio) continue
+                        val pref = 2.2 + angPen + (if (u == 0.5) 0.3 else 0.0) +
+                            (reach - minReach) * 1.0 +
+                            (leaderLen / radius.coerceAtLeast(1e-6)) * prof.leaderLengthWeight
+                        out += makeCandidate(p, null, pref)
+                    }
                 }
             }
         }

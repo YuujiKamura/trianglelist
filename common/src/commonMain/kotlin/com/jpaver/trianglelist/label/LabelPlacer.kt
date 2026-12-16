@@ -76,15 +76,42 @@ object LabelPlacer {
         return u > eps && u < 1 - eps && v > eps && v < 1 - eps
     }
 
-    fun solve(items: List<Item>, obstacles: Obstacles, textHeight: Double, weights: Weights = Weights(), maxPasses: Int = 60): List<Int> {
+    fun solve(
+        items: List<Item>,
+        obstacles: Obstacles,
+        textHeight: Double,
+        weights: Weights = Weights(),
+        maxPasses: Int = 60,
+        profile: SolverProfile = SolverProfilePolicy.active,
+    ): List<Int> {
         val work = ExportWork.active
-        val ctx = ExportWork.timeActive(ExportWork.PLACER_SETUP) { Context(items, obstacles, textHeight, weights) }
+        val ctx = ExportWork.timeActive(ExportWork.PLACER_SETUP) { Context(items, obstacles, textHeight, weights, profile) }
         work?.let { w ->
             w.placerItems += items.size
             w.placerCandidates += items.sumOf { it.candidates.size }
             w.placerNeighbors += ctx.neighbors.sumOf { it.size.toLong() }
         }
         val chosen = items.map { it.initial.coerceIn(0, it.candidates.lastIndex) }.toMutableList()
+        if (profile.twoStage) {
+            repeat(min(maxPasses, 6)) {
+                var changed = false
+                for (i in items.indices) {
+                    val isDim = !items[i].id.startsWith("circle:")
+                    val current = chosen[i]
+                    var best = current
+                    var bestCost = ctx.localCost(i, current, chosen)
+                    for (c in ctx.byOwnCost[i]) {
+                        if (ctx.ownCost(i, c) >= bestCost - 1e-9) break
+                        if (c == current) continue
+                        if (isDim && items[i].candidates[c].leaders.isNotEmpty()) continue
+                        val cost = ctx.localCost(i, c, chosen)
+                        if (cost < bestCost - 1e-9) { best = c; bestCost = cost }
+                    }
+                    if (best != current) { chosen[i] = best; changed = true }
+                }
+                if (!changed) return@repeat
+            }
+        }
         repeat(maxPasses) {
             work?.let { it.placerPasses++ }
             val sweep = work?.mark()
@@ -139,12 +166,27 @@ object LabelPlacer {
         return sum
     }
 
-    private class Context(val items: List<Item>, obstacles: Obstacles, val h: Double, val w: Weights) {
+    private class Context(val items: List<Item>, obstacles: Obstacles, val h: Double, val w: Weights, val profile: SolverProfile = SolverProfilePolicy.active) {
         private val touch = h * w.touchRatio
         private val grid = Grid(max(h * 4, 1e-9))
         private val segments = obstacles.segments
         private val circles = obstacles.circles
         private val boxes = obstacles.boxes
+        private val reservedFlagBoxes: List<LabelBox> = if (profile.reserveShortEdgePenalty <= 0.0) emptyList() else {
+            val out = ArrayList<LabelBox>()
+            for (item in items) {
+                if (item.id.startsWith("circle:")) continue
+                val seg = item.ownSegments.firstOrNull() ?: continue
+                val firstBox = item.candidates.firstOrNull()?.boxes?.firstOrNull() ?: continue
+                val edgeLen = kotlin.math.hypot(seg.second.x - seg.first.x, seg.second.y - seg.first.y)
+                if (edgeLen < firstBox.widthMm * profile.shortEdgeRatio) {
+                    for (cand in item.candidates) {
+                        if (cand.leaders.isNotEmpty()) out.addAll(cand.boxes)
+                    }
+                }
+            }
+            out
+        }
 
         init {
             segments.forEachIndexed { k, (a, b) -> grid.add(Grid.Ref(0, k), min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)) }
@@ -152,9 +194,25 @@ object LabelPlacer {
             boxes.forEachIndexed { k, b -> val r = b.boundingRadiusMm; grid.add(Grid.Ref(2, k), b.center.x - r, b.center.y - r, b.center.x + r, b.center.y + r) }
         }
 
+        private fun reservedFlagPenalty(item: Item, cand: Candidate): Double {
+            if (reservedFlagBoxes.isEmpty() || !item.id.startsWith("circle:")) return 0.0
+            for (b in cand.boxes) {
+                val br = b.boundingRadiusMm
+                for (rb in reservedFlagBoxes) {
+                    val rr = rb.boundingRadiusMm
+                    if (abs(b.center.x - rb.center.x) > br + rr || abs(b.center.y - rb.center.y) > br + rr) continue
+                    val d = b.penetrationDepth(rb)
+                    if (d != null && d > touch) return profile.reserveShortEdgePenalty
+                }
+            }
+            return 0.0
+        }
+
         /** 候補ごとの、動かない相手との費用 + 好み。最初に 1 回だけ数える。 */
         private val fixed: List<DoubleArray> = items.map { item ->
-            DoubleArray(item.candidates.size) { c -> fixedCost(item, item.candidates[c]) + item.candidates[c].preference }
+            DoubleArray(item.candidates.size) { c ->
+                fixedCost(item, item.candidates[c]) + item.candidates[c].preference + reservedFlagPenalty(item, item.candidates[c])
+            }
         }
 
         /** 候補のどれかが届きうる相手だけを近所として持つ。 */
