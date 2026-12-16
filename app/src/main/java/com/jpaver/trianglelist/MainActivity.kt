@@ -883,6 +883,7 @@ class MainActivity : AppCompatActivity(),
         val pageIndicator = dialogView.findViewById<TextView>(R.id.pass_page_indicator)
         val primaryAction = dialogView.findViewById<TextView>(R.id.btn_primary_action)
         val actionNote = dialogView.findViewById<TextView>(R.id.pass_action_note)
+        val fullEditionLink = dialogView.findViewById<View>(R.id.btn_full_edition_link)
         val recoveryLink = dialogView.findViewById<View>(R.id.btn_pass_recovery)
         previewLoading.visibility = View.GONE
 
@@ -984,6 +985,14 @@ class MainActivity : AppCompatActivity(),
             }
         }
 
+        fullEditionLink.setOnClickListener {
+            val pkg = "com.paver.myapplication"
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
+            } catch (_: android.content.ActivityNotFoundException) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+            }
+        }
         recoveryLink.setOnClickListener {
             showPassRecoveryDialog {
                 dialog.dismiss()

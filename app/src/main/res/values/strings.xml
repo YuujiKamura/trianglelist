@@ -163,6 +163,7 @@
     <string name="autolayout_pass_note_no_autorenew">30日間使い放題・自動更新なし（CAD手直し不要）</string>
     <string name="autolayout_pass_note_free">自動配置をOFFにしてこのまま出力します</string>
     <string name="autolayout_pass_granted">30日間パスが有効になりました（残り %1$d 日）</string>
+    <string name="autolayout_pass_full_link">買い切り「フル版」ならずっと無制限 →</string>
     <string name="autolayout_pass_recovery_link">購入済みの方：復元・パスコード入力</string>
     <string name="autolayout_pass_recovery_title">購入の復元・パスコード入力</string>
     <string name="autolayout_pass_recovery_message">同じ Google アカウントの購入は「購入を再確認」で自動復元されます。\n機種変更等で復元できない場合は、注文番号と下記「端末ID」をお知らせのうえ、発行されたパスコードをご入力ください。</string>

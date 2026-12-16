@@ -216,6 +216,21 @@
             android:textSize="11.5sp" />
 
         <TextView
+            android:id="@+id/btn_full_edition_link"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingTop="6dp"
+            android:paddingBottom="4dp"
+            android:text="@string/autolayout_pass_full_link"
+            android:textColor="#1A73E8"
+            android:textSize="12sp" />
+
+        <TextView
             android:id="@+id/btn_pass_recovery"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
