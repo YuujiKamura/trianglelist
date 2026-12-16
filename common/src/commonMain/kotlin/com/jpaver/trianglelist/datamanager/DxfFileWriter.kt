@@ -376,7 +376,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             writeTopTitle(scale = 1f, textsize = textscale_)
             writeTextHV(
                 zumeninfo.tCredit_,
-                com.example.trilib.PointXY(outerMarginCm, outerMarginCm + 0.15f, 1f),
+                com.example.trilib.PointXY(outerMarginCm + 0.2f, outerMarginCm + 0.15f, 1f),
                 WHITE,
                 creditTextSize.value,
                 0,
@@ -649,7 +649,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             writeTopTitle(scale = 1f, textsize = textscale_)
             writeTextHV(
                 zumeninfo.tCredit_,
-                com.example.trilib.PointXY(outerMarginCm, outerMarginCm + 0.15f, 1f),
+                com.example.trilib.PointXY(outerMarginCm + 0.2f, outerMarginCm + 0.15f, 1f),
                 WHITE,
                 creditTextSize,
                 0,
@@ -668,7 +668,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         dxfEntity.setModelOffsetMm(0.0, 0.0)
         zumennum_ = savedZumennum
-        printscale_ = savedPrintScale
+        printscale_ = (scaleDen / 100.0).toFloat()
         unitscale_ = 1000f
         dxfEntity.setUnitScale(1000f)
         activeLayer = "0"
@@ -676,11 +676,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         var numberedForCalc = trilistNumbered
         if (isReverse_) numberedForCalc = numberedForCalc.reverse()
-        calculationOffset = PointXY((plan.sheets.size * sheetStepMm) / 1000.0, 0.0)
+        calculationOffset = PointXY(((plan.sheets.size - 1).coerceAtLeast(0) * sheetStepMm) / 1000.0, 0.0)
         try {
             writeCalcSheet(1f, textscale_, numberedForCalc, myDXFDedList)
         } finally {
             calculationOffset = null
+            printscale_ = savedPrintScale
             dxfEntity.setActiveLayer("0")
         }
 
