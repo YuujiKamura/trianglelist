@@ -39,6 +39,8 @@ data class DrawingConventions(
     val routeEndText: String = "終点",
     // 路線の割り付けの詰め方。SIMPLE は前から足して用紙に収まらなくなった所で切る (既定、2026-12-13)。
     val routePacking: RoutePacking = RoutePacking.SIMPLE,
+    // true の場合は紙面1枚あたり切り身1枚のみを配置し、多段詰め・可変縮尺詰めを行わない。
+    val singleBandPerSheet: Boolean = false,
     // SIMPLE で三角形の頂点の外形に足す、寸法・番号丸・旗の張り出し (寸法文字の紙面の高さ × 係数)。
     val routeInkMarginFactor: Double = 8.0,
 ) {

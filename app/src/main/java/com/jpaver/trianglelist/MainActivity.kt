@@ -789,25 +789,28 @@ class MainActivity : AppCompatActivity(),
         val prev = com.jpaver.trianglelist.label.LabelArrangePolicy.enabled
         return try {
             com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = arrangeEnabled
-            var firstSheetDxf: String? = null
-            var sheetCount = 0
+            val sheetMap = sortedMapOf<Int, String>()
             val writer = snap.writer(DrawingFormat.DXF).apply {
                 previewSheet = { number, content ->
-                    sheetCount = maxOf(sheetCount, number)
-                    if (number == 1 && firstSheetDxf == null) {
-                        firstSheetDxf = content
-                    }
+                    sheetMap[number] = content
                 }
             }
             val buf = java.io.StringWriter()
             writer.writer = java.io.BufferedWriter(buf)
             writer.save()
-            val dxf = firstSheetDxf ?: return null
-            val total = maxOf(1, sheetCount)
-            val bandCount = writer.lastLayoutPlan?.sheets?.sumOf { it.bands.size } ?: 1
+            if (sheetMap.isEmpty()) return null
+            val sheets = writer.lastLayoutPlan?.sheets.orEmpty()
+            val bandCount = sheets.sumOf { it.bands.size }
+            val hasOverviewFirst = sheets.firstOrNull()?.bands?.isEmpty() == true && sheetMap.size > 1
+            val defaultIdx = if (hasOverviewFirst) 1 else 0
             val den = writer.lastLayoutPlan?.scaleDen?.toInt()
             val scaleStr = if (den != null && den > 0) "1:$den" else "自動"
-            DxfPreviewRenderer.renderFirstSheet(dxf, total, bandCount, scaleStr)
+            DxfPreviewRenderer.renderSheets(
+                sheetDxfs = sheetMap.values.toList(),
+                bandCount = bandCount,
+                scaleLabel = scaleStr,
+                defaultPageIndex = defaultIdx,
+            )
         } catch (_: Exception) {
             null
         } finally {
@@ -819,12 +822,12 @@ class MainActivity : AppCompatActivity(),
         val snapshotForFree = DrawingSnapshot(
             trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
             koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
-            filename, myview.drawingTextScale(), null, myview.isDebug_,
+            filename, myview.drawingTextScale(), null, myview.isDebug_, singleBandPerSheet = true,
         )
         val snapshotForPass = DrawingSnapshot(
             trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
             koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
-            filename, myview.drawingTextScale(), null, myview.isDebug_,
+            filename, myview.drawingTextScale(), null, myview.isDebug_, singleBandPerSheet = false,
         )
         lifecycleScope.launch {
             val (freeRes, passRes) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -864,11 +867,17 @@ class MainActivity : AppCompatActivity(),
         val previewImage = dialogView.findViewById<android.widget.ImageView>(R.id.pass_preview_image)
         val previewLoading = dialogView.findViewById<View>(R.id.pass_preview_loading)
         val previewMeta = dialogView.findViewById<TextView>(R.id.pass_preview_meta)
+        val pageNav = dialogView.findViewById<View>(R.id.pass_page_nav)
+        val btnPagePrev = dialogView.findViewById<TextView>(R.id.btn_page_prev)
+        val btnPageNext = dialogView.findViewById<TextView>(R.id.btn_page_next)
+        val pageIndicator = dialogView.findViewById<TextView>(R.id.pass_page_indicator)
         val primaryAction = dialogView.findViewById<TextView>(R.id.btn_primary_action)
         val actionNote = dialogView.findViewById<TextView>(R.id.pass_action_note)
         previewLoading.visibility = View.GONE
 
         var selectedPassMode = false
+        var freePageIndex = freePreview.defaultPageIndex
+        var passPageIndex = passPreview.defaultPageIndex
 
         fun renderTabState() {
             if (selectedPassMode) {
@@ -898,12 +907,42 @@ class MainActivity : AppCompatActivity(),
             }
 
             val current = if (selectedPassMode) passPreview else freePreview
-            previewImage.setImageBitmap(current.bitmap)
+            val pageIdx = (if (selectedPassMode) passPageIndex else freePageIndex)
+                .coerceIn(0, current.bitmaps.lastIndex.coerceAtLeast(0))
+            current.bitmaps.getOrNull(pageIdx)?.let { previewImage.setImageBitmap(it) }
             previewMeta.text = if (current.sheetCount > 1) {
-                "A3 全${current.sheetCount}枚 (1枚目) / ${current.scaleLabel}"
+                "A3 全${current.sheetCount}枚 / ${current.scaleLabel}"
             } else {
                 "A3 全1枚 / ${current.scaleLabel}"
             }
+            if (current.bitmaps.size > 1) {
+                pageNav.visibility = View.VISIBLE
+                val label = if (current.defaultPageIndex == 1 && pageIdx == 0) "割付図 (1/${current.bitmaps.size})"
+                else "${pageIdx + 1} / ${current.bitmaps.size} 枚目"
+                pageIndicator.text = label
+                btnPagePrev.alpha = if (pageIdx > 0) 1f else 0.3f
+                btnPageNext.alpha = if (pageIdx < current.bitmaps.lastIndex) 1f else 0.3f
+            } else {
+                pageNav.visibility = View.GONE
+            }
+        }
+
+        btnPagePrev.setOnClickListener {
+            if (selectedPassMode) {
+                if (passPageIndex > 0) passPageIndex--
+            } else {
+                if (freePageIndex > 0) freePageIndex--
+            }
+            renderTabState()
+        }
+        btnPageNext.setOnClickListener {
+            val maxIdx = (if (selectedPassMode) passPreview else freePreview).bitmaps.lastIndex
+            if (selectedPassMode) {
+                if (passPageIndex < maxIdx) passPageIndex++
+            } else {
+                if (freePageIndex < maxIdx) freePageIndex++
+            }
+            renderTabState()
         }
 
         renderTabState()
@@ -3110,6 +3149,7 @@ class MainActivity : AppCompatActivity(),
                     trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
                     koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
                     filename, myview.drawingTextScale(), textSizeMm, myview.isDebug_,
+                    singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
                 )
             },
             createWriter = { it.writer(format) },

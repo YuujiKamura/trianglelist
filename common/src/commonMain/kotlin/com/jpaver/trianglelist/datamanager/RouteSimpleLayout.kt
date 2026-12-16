@@ -156,7 +156,7 @@ internal object RouteSimpleLayout {
         usable: PaperLayoutPlanner.PaperRect,
         conventions: DrawingConventions,
     ): List<Measured> {
-        if (measured.size <= 1) return measured.map { it.copy(scaleDen = it.scaleDen ?: baseDen) }
+        if (conventions.singleBandPerSheet || measured.size <= 1) return measured.map { it.copy(scaleDen = it.scaleDen ?: baseDen) }
         val availW = usable.right - usable.left
         val availH = usable.top - usable.bottom
         val gap = conventions.bandGapMm
@@ -222,7 +222,11 @@ internal object RouteSimpleLayout {
             Placed(band, RouteLayoutPlanner.Placement(m.band.indices, m.band.angle, offset))
         }
         val gap = conventions.bandGapMm
-        val pages = routeSheets(placed, usable.top - usable.bottom, gap) { it.band.paperHeight }
+        val pages = if (conventions.singleBandPerSheet) {
+            placed.map { listOf(it) }
+        } else {
+            routeSheets(placed, usable.top - usable.bottom, gap) { it.band.paperHeight }
+        }
         val sheets = pages.mapIndexed { index, rows ->
             val height = rows.sumOf { it.band.paperHeight } + gap * (rows.size - 1)
             var top = (usable.top + usable.bottom + height) / 2

@@ -18,7 +18,12 @@ internal class DrawingFormat<W : DrawingFileWriter>(
 ) {
     companion object {
         val DXF = DrawingFormat("DXF", { drawing ->
-            DxfFileWriter(drawing.triangles).apply {
+            DxfFileWriter(
+                drawing.triangles,
+                conventions = com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD.copy(
+                    singleBandPerSheet = drawing.singleBandPerSheet
+                )
+            ).apply {
                 // 個別指定がない場合は編集画面の「寸法 mm」を引き継ぐ。
                 dimensionTextPaperMm = drawing.textSizeMm ?: TextSizePolicy.modelSizeToPaperMm(
                     drawing.textScale, printscale_ * 100f
@@ -68,6 +73,7 @@ internal class DrawingSnapshot(
     val textScale: Float,
     val textSizeMm: Float?,
     val debug: Boolean,
+    val singleBandPerSheet: Boolean = false,
 ) {
     val triangles = triangles.clone()
     val deductions = deductions.clone()

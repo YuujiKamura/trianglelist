@@ -15,20 +15,42 @@ import kotlin.math.min
 internal object DxfPreviewRenderer {
 
     data class PreviewResult(
-        val bitmap: Bitmap,
+        val bitmaps: List<Bitmap>,
         val sheetCount: Int,
         val bandCount: Int,
         val scaleLabel: String,
         val entitiesSignature: Int,
+        val defaultPageIndex: Int = 0,
     )
 
-    fun renderFirstSheet(
-        dxfText: String,
-        sheetCount: Int,
+    fun renderSheets(
+        sheetDxfs: List<String>,
         bandCount: Int,
         scaleLabel: String,
+        defaultPageIndex: Int = 0,
         targetWidthPx: Int = 1260,
     ): PreviewResult {
+        val bitmaps = ArrayList<Bitmap>(sheetDxfs.size)
+        var combinedSig = 17
+        for (dxf in sheetDxfs) {
+            val (bmp, sig) = renderSingleSheet(dxf, targetWidthPx)
+            bitmaps.add(bmp)
+            combinedSig = 31 * combinedSig + sig
+        }
+        return PreviewResult(
+            bitmaps = bitmaps,
+            sheetCount = sheetDxfs.size,
+            bandCount = bandCount,
+            scaleLabel = scaleLabel,
+            entitiesSignature = combinedSig,
+            defaultPageIndex = defaultPageIndex.coerceIn(0, max(0, bitmaps.size - 1)),
+        )
+    }
+
+    private fun renderSingleSheet(
+        dxfText: String,
+        targetWidthPx: Int = 1260,
+    ): Pair<Bitmap, Int> {
         val lines = dxfText.lineSequence().iterator()
         var paperW = 420f
         var paperH = 297f
@@ -269,6 +291,6 @@ internal object DxfPreviewRenderer {
         paint.strokeWidth = 2f
         canvas.drawRect(1f, 1f, widthPx - 1f, heightPx - 1f, paint)
 
-        return PreviewResult(bitmap, sheetCount, bandCount, scaleLabel, sigHash)
+        return bitmap to sigHash
     }
 }
