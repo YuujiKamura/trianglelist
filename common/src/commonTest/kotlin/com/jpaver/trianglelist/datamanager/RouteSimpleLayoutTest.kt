@@ -276,4 +276,46 @@ class RouteSimpleLayoutTest {
         val over = RouteSimpleLayout.routePlan(den, Paper.A3_LAND, area, conventions, listOf(wide))
         assertEquals(Paper.A3_LAND.width / 2.0, over.plan.sheets.single().bands.single().paperCenterX, eps)
     }
+
+    @Test
+    fun fitBandsToSheetsShrinksSpilledFragmentToStayOnSameSheet() {
+        val baseDen = 150.0
+        val availH = area.top - area.bottom
+        val pad = RouteLayoutPlanner.bandPaddingMm
+        // 1 本目は 1/150 で用紙高さの約 70% を占有、2 本目は 1/150 だと溢れるが 1/250 なら同じ用紙に入る
+        val h1Model = (availH * 0.70 - pad) * baseDen / 1000.0
+        val h2Model = (availH * 0.35 - pad) * baseDen / 1000.0
+        val measured = listOf(
+            RouteSimpleLayout.Measured(Band(0..4, 0.0), PaperBox(0.0, 20.0, 0.0, h1Model), PaperBox(0.0, 20.0, 0.0, h1Model)),
+            RouteSimpleLayout.Measured(Band(5..7, 0.0), PaperBox(0.0, 10.0, 0.0, h2Model), PaperBox(0.0, 10.0, 0.0, h2Model)),
+        )
+        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, baseDen, area, conventions)
+        assertEquals(baseDen, fitted[0].scaleDen)
+        assertTrue((fitted[1].scaleDen ?: 0.0) > baseDen, "spilled fragment should use coarser scale: ${fitted[1].scaleDen}")
+        assertTrue((fitted[1].scaleDen ?: 0.0) <= conventions.routeScaleLimit)
+
+        val result = RouteSimpleLayout.routePlan(baseDen, Paper.A3_LAND, area, conventions, fitted)
+        assertEquals(1, result.plan.sheets.size)
+        val (b1, b2) = result.plan.sheets.single().bands
+        assertEquals(b1.paperHeight * baseDen, b1.viewHeight, eps)
+        assertEquals(b2.paperHeight * fitted[1].scaleDen!!, b2.viewHeight, eps)
+    }
+
+    @Test
+    fun fitBandsToSheetsRespectsRouteScaleLimitWhenStillOverflowing() {
+        val baseDen = 150.0
+        val availH = area.top - area.bottom
+        val pad = RouteLayoutPlanner.bandPaddingMm
+        // 1 本目がほぼ満杯で、2 本目は上限 1/250 でも前ページに入らない
+        val h1Model = (availH * 0.90 - pad) * baseDen / 1000.0
+        val h2Model = (availH * 0.50 - pad) * baseDen / 1000.0
+        val measured = listOf(
+            RouteSimpleLayout.Measured(Band(0..4, 0.0), PaperBox(0.0, 20.0, 0.0, h1Model), PaperBox(0.0, 20.0, 0.0, h1Model)),
+            RouteSimpleLayout.Measured(Band(5..7, 0.0), PaperBox(0.0, 10.0, 0.0, h2Model), PaperBox(0.0, 10.0, 0.0, h2Model)),
+        )
+        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, baseDen, area, conventions)
+        assertEquals(listOf(baseDen, baseDen), fitted.map { it.scaleDen })
+        val result = RouteSimpleLayout.routePlan(baseDen, Paper.A3_LAND, area, conventions, fitted)
+        assertEquals(2, result.plan.sheets.size)
+    }
 }

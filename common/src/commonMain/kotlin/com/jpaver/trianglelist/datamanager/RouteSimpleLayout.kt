@@ -139,7 +139,62 @@ internal object RouteSimpleLayout {
     }
 
     /** 帯を配置まで済ませて測った外形 (モデルの m、帯の向きで回した座標)。bounds は図形と注記、ink は境目サインも含む。 */
-    data class Measured(val band: Band, val bounds: PaperBox, val ink: PaperBox)
+    data class Measured(val band: Band, val bounds: PaperBox, val ink: PaperBox, val scaleDen: Double? = null)
+
+    fun bandPaperSize(ink: PaperBox, den: Double): Pair<Double, Double> {
+        val pad = RouteLayoutPlanner.bandPaddingMm
+        return (ink.width * 1000 / den + pad) to (ink.height * 1000 / den + pad)
+    }
+
+    /**
+     * 切り身ごとの縮尺を可変にし、別ページへ溢れた小さな切り身 (きれっぱし) を
+     * 許容上限 (conventions.routeScaleLimit) の範囲で粗い縮尺へ下げて前ページに収める。
+     */
+    fun fitBandsToSheets(
+        measured: List<Measured>,
+        baseDen: Double,
+        usable: PaperLayoutPlanner.PaperRect,
+        conventions: DrawingConventions,
+    ): List<Measured> {
+        if (measured.size <= 1) return measured.map { it.copy(scaleDen = it.scaleDen ?: baseDen) }
+        val availW = usable.right - usable.left
+        val availH = usable.top - usable.bottom
+        val gap = conventions.bandGapMm
+        val maxDen = conventions.routeScaleLimit
+        val work = measured.map { it.copy(scaleDen = it.scaleDen ?: baseDen) }.toMutableList()
+
+        fun fitsOnSheet(usedH: Double, m: Measured, den: Double): Boolean {
+            val (w, h) = bandPaperSize(m.ink, den)
+            return w <= availW && (usedH + gap + h) <= availH
+        }
+
+        // 先頭からページ詰めし、次ページ先頭に溢れた帯があれば縮尺を上げて前ページに入るか試す
+        var sheetUsed = 0.0
+        for (i in work.indices) {
+            val m = work[i]
+            val curDen = m.scaleDen ?: baseDen
+            val (_, h) = bandPaperSize(m.ink, curDen)
+            if (i == 0) {
+                sheetUsed = h
+                continue
+            }
+            if (sheetUsed + gap + h <= availH) {
+                sheetUsed += gap + h
+                continue
+            }
+            // 溢れた帯 m を粗い縮尺にして前ページに入るか試す
+            val candidates = PaperLayoutPlanner.STANDARD_SCALES.filter { it > curDen && it <= maxDen }
+            val fittedDen = candidates.firstOrNull { cand -> fitsOnSheet(sheetUsed, m, cand) }
+            if (fittedDen != null) {
+                work[i] = m.copy(scaleDen = fittedDen)
+                val (_, newH) = bandPaperSize(m.ink, fittedDen)
+                sheetUsed += gap + newH
+            } else {
+                sheetUsed = h
+            }
+        }
+        return work
+    }
 
     fun routePlan(
         den: Double,
@@ -148,23 +203,22 @@ internal object RouteSimpleLayout {
         conventions: DrawingConventions,
         measured: List<Measured>,
     ): RouteLayoutPlanner.Result {
-        val pad = RouteLayoutPlanner.bandPaddingMm
         val availableWidth = usable.right - usable.left
         data class Placed(val band: PaperLayoutPlanner.ViewportBand, val placement: RouteLayoutPlanner.Placement)
         // 切り身方式のために、モデル空間で帯を左から順に離して置く (RouteLayoutPlanner.plan の place と同じ式)
         var modelLeft = 0.0
         val placed = measured.map { m ->
+            val bandDen = m.scaleDen ?: den
             val ink = m.ink
-            val width = ink.width * 1000 / den + pad
-            val height = ink.height * 1000 / den + pad
-            val offset = PointXY(modelLeft + 2 * den / 1000 - ink.left, -ink.bottom)
-            val shiftX = (ink.left + ink.right - m.bounds.left - m.bounds.right) * 500 / den
+            val (width, height) = bandPaperSize(ink, bandDen)
+            val offset = PointXY(modelLeft + 2 * bandDen / 1000 - ink.left, -ink.bottom)
+            val shiftX = (ink.left + ink.right - m.bounds.left - m.bounds.right) * 500 / bandDen
             val maxShift = ((availableWidth - width) / 2).coerceAtLeast(0.0)
             val band = PaperLayoutPlanner.ViewportBand(
                 paper.width / 2.0 + shiftX.coerceIn(-maxShift, maxShift), (usable.top + usable.bottom) / 2,
-                width, height, modelLeft * 1000 + width * den / 2, ink.height * 500, height * den, 0.0,
+                width, height, modelLeft * 1000 + width * bandDen / 2, ink.height * 500, height * bandDen, 0.0,
             )
-            modelLeft += (width + conventions.detachedBandGapMm) * den / 1000
+            modelLeft += (width + conventions.detachedBandGapMm) * bandDen / 1000
             Placed(band, RouteLayoutPlanner.Placement(m.band.indices, m.band.angle, offset))
         }
         val gap = conventions.bandGapMm

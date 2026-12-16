@@ -1109,8 +1109,28 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 return settle(bands.flatMap { if (it in over) RouteSimpleLayout.split(vertices, it) else listOf(it) },
                     measured - over.toSet())
             }
-            return RouteSimpleLayout.routePlan(den, paper, usable, conventions, settle(
-                RouteSimpleLayout.routeCuts(vertices, den, area, margin), emptyMap()))
+            val settled = settle(RouteSimpleLayout.routeCuts(vertices, den, area, margin), emptyMap())
+            val fitted = if (requestedDen == null) {
+                RouteSimpleLayout.fitBandsToSheets(settled, den, usable, conventions)
+            } else {
+                settled
+            }
+            // 縮尺が変わった帯だけ配置・サインをその帯の縮尺で作り直す (継ぎ目判定のため全帯を渡す)
+            val allBands = fitted.map { it.band }
+            val changedDens = fitted.mapNotNull { it.scaleDen?.takeIf { d -> d != den } }.distinct()
+            val remeasured = mutableMapOf<RouteSimpleLayout.Band, RouteSimpleLayout.Measured>()
+            for (bandDen in changedDens) {
+                prepareScale(bandDen)
+                arrangeFor(allBands)
+                for (m in fitted) {
+                    if (m.scaleDen == bandDen) {
+                        remeasured[m.band] = measure(m.band).copy(scaleDen = bandDen)
+                    }
+                }
+            }
+            if (changedDens.isNotEmpty()) prepareScale(den)
+            val adjusted = fitted.map { remeasured[it.band] ?: it }
+            return RouteSimpleLayout.routePlan(den, paper, usable, conventions, adjusted)
         }
         val route = if (conventions.routePacking == RoutePacking.PACKED) {
             packedRoute().also { result ->
@@ -1135,6 +1155,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             route.placements.forEachIndexed { run, placement -> placement.indices.forEach { owner[it] = run } }
         }
         var nextRun = 0
+        var activeSignDen = route.plan.scaleDen
+        seamSigns = RouteSeamSigns(conventions, activeSignDen, WHITE)
+        paperUnits = 1000.0 / activeSignDen
         val plan = route.plan.copy(sheets = sheets.map { sheet ->
             sheet.copy(bands = sheet.bands.map { band ->
                 val run = nextRun++
@@ -1142,6 +1165,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val drawing = prebuilt[RouteSimpleLayout.Band(placement.indices, placement.angle)]
                     ?: scene(placement.indices, placement.angle)
                 val (annotations, geometry) = drawing.ink.partition(::isRouteAnnotation)
+                val scale = if (band.viewHeight > 0.0) 1000.0 * band.paperHeight / band.viewHeight else 1000.0 / route.plan.scaleDen
+                val bandDen = 1000.0 / scale
+                if (kotlin.math.abs(bandDen - activeSignDen) > 1e-6) {
+                    activeSignDen = bandDen
+                    seamSigns = RouteSeamSigns(conventions, bandDen, WHITE)
+                    paperUnits = scale
+                }
                 val seamPrimitives = signs(placement.indices, placement.angle, drawing.ink, { seam ->
                     val target = if (runOf[seam.child] == run) runOf[seam.parent] else runOf[seam.child]
                     seamSigns.text(target > run, sheet.sheetNumber, runSheets[target], runSheets.last())
@@ -1149,7 +1179,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 // Signs are already aligned with the band, including for twisted viewports.
                 val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
                     .minus(placement.offset)
-                val scale = 1000 / route.plan.scaleDen
                 fun toPaper(point: PointXY) = PointXY(
                     band.paperCenterX + (point.x - centered.x) * scale,
                     band.paperCenterY + (point.y - centered.y) * scale,
@@ -1224,11 +1253,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val x = area.left + 4 + width * ((page % columns) + 0.5) / columns
                 val y = area.bottom + rowHeight * (rows - 1 - page / columns)
                 if (rows > 1) {
-                    add(DrawPrim.Text("P.${page + 2}   ${numbers[first]}～${numbers[last]}", PointXY(x, y + 4), color, 3f, 1, 2))
+                    add(DrawPrim.Text("Page ${page + 2}   ${numbers[first]}～${numbers[last]}", PointXY(x, y + 4), color, 3f, 1, 2))
                     continue
                 }
                 add(DrawPrim.Line(anchor, PointXY(x, y + 13), color))
-                add(DrawPrim.Text("P.${page + 2}", PointXY(x, y + 9), color, 4f, 1, 2))
+                add(DrawPrim.Text("Page ${page + 2}", PointXY(x, y + 9), color, 4f, 1, 2))
                 val prefix = if (compact) "" else "三角形 "
                 add(DrawPrim.Text("$prefix${numbers[first]}～${numbers[last]}", PointXY(x, y + 3), WHITE, 3f, 1, 2))
             }

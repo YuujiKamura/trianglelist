@@ -74,7 +74,7 @@ class DxfPaperSpaceAutoLayoutTest {
             nextBand += rows
             val end = dxf.lastRoutePlacements[nextBand - 1].last + 1
             assertTrue(index.any { it[1] == "三角形 $start～$end" })
-            assertTrue(index.any { it[1] == "P.$page" })
+            assertTrue(index.any { it[1] == "Page $page" })
             val owner = blocks.getValue("*Paper_Space${page - 2}")
             val expected = listOf(
                 if (page == 2) "始点" else "${page - 1}/${pages}からの続き",
