@@ -60,4 +60,35 @@ class AutoLayoutPassStoreTest {
         now -= 5L * AutoLayoutPassStore.DAY_MS
         assertFalse(store.hasActivePass())
     }
+
+    @Test
+    fun syncPlayPassRestoresPurchaseAndPreventsDuplicateNotify() {
+        val now = 1_000_000_000L
+        val store = AutoLayoutPassStore(prefs("pass_test_sync"), isFullEdition = false, nowMs = { now })
+        val expiry = now + 15L * AutoLayoutPassStore.DAY_MS
+        assertTrue(store.syncPlayPass(AutoLayoutPassStore.PRODUCT_30D, expiry, "tok_play_1"))
+        assertTrue(store.hasActivePass())
+        assertEquals(15, store.remainingDaysCeil())
+        // 同じトークン・同じ期限での再同期は変更なし (false)
+        assertFalse(store.syncPlayPass(AutoLayoutPassStore.PRODUCT_30D, expiry, "tok_play_1"))
+    }
+
+    @Test
+    fun recoveryCodeVerifiesDeviceIdAndPreventsReuse() {
+        val now = 1_797_400_000_000L // 2026-12-16付近
+        val store = AutoLayoutPassStore(prefs("pass_test_recovery"), isFullEdition = false, nowMs = { now })
+        val code = PassRecoveryCode.issue("A3F9-8B21", 30, "261231")
+
+        // 他端末IDでは拒否される
+        assertEquals(null, PassRecoveryCode.verify(code, "FFFF-0000", nowMs = now))
+
+        val verified = PassRecoveryCode.verify(code.lowercase(), "A3F9-8B21", nowMs = now)!!
+        assertEquals(30, verified.days)
+        assertTrue(store.grantRecoveryPass(verified.days, verified.normalized))
+        assertTrue(store.hasActivePass())
+        assertEquals(30, store.remainingDaysCeil())
+
+        // 同一コードの再利用は拒否される
+        assertFalse(store.grantRecoveryPass(verified.days, verified.normalized))
+    }
 }

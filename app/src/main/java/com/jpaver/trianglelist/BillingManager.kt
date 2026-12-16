@@ -3,6 +3,7 @@ package com.jpaver.trianglelist
 import android.app.Activity
 import android.content.Context
 import android.util.Log
+import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
 import com.android.billingclient.api.BillingFlowParams
@@ -16,14 +17,18 @@ import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 
 /**
- * Google Play Billing 経由でオートレイアウト期間パス (7日 / 30日) を購入・消費するマネージャ。
- * full フレーバーでは接続を行わない。
+ * Google Play Billing 経由でオートレイアウト期間パス (30日 / 7日) を購入・復元・期限後消費するマネージャ。
+ * - 有効期限内 (purchaseTime + 期間 > now): acknowledgePurchase のみ行い Play サーバーに保有状態を保持
+ *   (再インストール・機種変更時にも同一 Google アカウントなら自動復元可能)。
+ * - 有効期限切れ後: consumeAsync で消費し、再購入できる状態へ戻す。
+ * - full フレーバーでは接続を行わない。
  */
 class BillingManager(
     context: Context,
     private val passStore: AutoLayoutPassStore,
     private val onPassGranted: (productId: String) -> Unit = {},
     private val onPurchaseError: (message: String) -> Unit = {},
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : PurchasesUpdatedListener {
 
     private val appContext = context.applicationContext ?: context
@@ -100,10 +105,40 @@ class BillingManager(
         }
     }
 
+    fun restorePurchases(onComplete: (restored: Boolean) -> Unit = {}) {
+        val client = billingClient
+        if (client == null || !client.isReady) {
+            startConnection()
+            onComplete(false)
+            return
+        }
+        val params = QueryPurchasesParams.newBuilder()
+            .setProductType(BillingClient.ProductType.INAPP)
+            .build()
+        client.queryPurchasesAsync(params) { result, purchases ->
+            if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                onComplete(false)
+                return@queryPurchasesAsync
+            }
+            var anyActive = false
+            for (purchase in purchases) {
+                if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
+                    val productId = purchase.products.firstOrNull { AutoLayoutPassStore.durationMsFor(it) != null }
+                    val dur = productId?.let { AutoLayoutPassStore.durationMsFor(it) }
+                    if (dur != null && purchase.purchaseTime + dur > nowMs()) {
+                        anyActive = true
+                    }
+                }
+                handlePurchase(purchase, notify = true)
+            }
+            onComplete(anyActive)
+        }
+    }
+
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
         when (result.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
-                purchases?.forEach { handlePurchase(it) }
+                purchases?.forEach { handlePurchase(it, notify = true) }
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> Unit
             else -> onPurchaseError(result.debugMessage.ifBlank { "Billing error (${result.responseCode})" })
@@ -140,25 +175,46 @@ class BillingManager(
             .build()
         client.queryPurchasesAsync(params) { result, purchases ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                purchases.forEach { handlePurchase(it) }
+                purchases.forEach { handlePurchase(it, notify = false) }
             }
         }
     }
 
-    private fun handlePurchase(purchase: Purchase) {
+    private fun handlePurchase(purchase: Purchase, notify: Boolean) {
         if (purchase.purchaseState != Purchase.PurchaseState.PURCHASED) return
         val client = billingClient ?: return
         val productId = purchase.products.firstOrNull { AutoLayoutPassStore.durationMsFor(it) != null } ?: return
-        val consumeParams = ConsumeParams.newBuilder()
-            .setPurchaseToken(purchase.purchaseToken)
-            .build()
-        client.consumeAsync(consumeParams) { result, _ ->
-            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                if (passStore.grantPass(productId, purchase.purchaseToken)) {
-                    onPassGranted(productId)
-                }
+        val durationMs = AutoLayoutPassStore.durationMsFor(productId) ?: return
+        val expiresAt = purchase.purchaseTime + durationMs
+
+        if (expiresAt > nowMs()) {
+            val grantAndNotify = {
+                val changed = passStore.syncPlayPass(productId, expiresAt, purchase.purchaseToken)
+                if (notify && changed) onPassGranted(productId)
+            }
+            if (purchase.isAcknowledged) {
+                grantAndNotify()
             } else {
-                Log.w(TAG, "Consume failed: ${result.responseCode} ${result.debugMessage}")
+                val ackParams = AcknowledgePurchaseParams.newBuilder()
+                    .setPurchaseToken(purchase.purchaseToken)
+                    .build()
+                client.acknowledgePurchase(ackParams) { result ->
+                    if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                        grantAndNotify()
+                    } else {
+                        Log.w(TAG, "Acknowledge failed: ${result.responseCode} ${result.debugMessage}")
+                    }
+                }
+            }
+        } else {
+            // 有効期限切れ済みのため Play ストア側の保有状態を消費し、再購入可能にする。
+            val consumeParams = ConsumeParams.newBuilder()
+                .setPurchaseToken(purchase.purchaseToken)
+                .build()
+            client.consumeAsync(consumeParams) { result, _ ->
+                if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                    Log.w(TAG, "Expired consume failed: ${result.responseCode} ${result.debugMessage}")
+                }
             }
         }
     }

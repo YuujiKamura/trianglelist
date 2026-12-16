@@ -6,9 +6,8 @@ import android.content.SharedPreferences
  * オートレイアウト作成権限の期間パス管理 (free 版向け)。
  * full 版 (com.paver.myapplication) は常に無制限。
  *
- * - 7日間パス (autolayout_pass_7d): 7 * 24h
  * - 30日間パス (autolayout_pass_30d): 30 * 24h
- * 残期間中に買い増した場合は現在の有効期限から延長する。
+ * - 7日間パス (autolayout_pass_7d): 7 * 24h
  */
 class AutoLayoutPassStore(
     private val prefs: SharedPreferences,
@@ -47,11 +46,47 @@ class AutoLayoutPassStore(
         val currentExpiry = prefs.getLong(KEY_EXPIRES_AT_MS, 0L)
         val base = maxOf(now, currentExpiry)
         val nextExpiry = base + duration
+        saveExpiry(now, nextExpiry)
+        return true
+    }
+
+    /**
+     * Google Play 上の購入情報 (purchaseTime + 期間) と同期する。
+     * 再インストール・機種変更後の復元にも使用し、新規反映時のみ true を返す。
+     */
+    fun syncPlayPass(productId: String, expiresAtMs: Long, purchaseToken: String? = null): Boolean {
+        if (durationMsFor(productId) == null) return false
+        val now = nowMs()
+        if (expiresAtMs <= now) return false
+        val synced = prefs.getStringSet(KEY_CONSUMED_TOKENS, emptySet()) ?: emptySet()
+        val alreadySynced = !purchaseToken.isNullOrEmpty() && purchaseToken in synced
+        val currentExpiry = prefs.getLong(KEY_EXPIRES_AT_MS, 0L)
+        if (alreadySynced && currentExpiry >= expiresAtMs) return false
+        if (!purchaseToken.isNullOrEmpty() && !alreadySynced) {
+            prefs.edit().putStringSet(KEY_CONSUMED_TOKENS, synced + purchaseToken).apply()
+        }
+        saveExpiry(now, maxOf(currentExpiry, expiresAtMs))
+        return true
+    }
+
+    /** 開発者発行の救済パスコードによる手動付与。同一コードの再利用は拒否する。 */
+    fun grantRecoveryPass(days: Int, normalizedCode: String): Boolean {
+        if (days <= 0) return false
+        val redeemed = prefs.getStringSet(KEY_REDEEMED_CODES, emptySet()) ?: emptySet()
+        if (normalizedCode in redeemed) return false
+        val now = nowMs()
+        val currentExpiry = prefs.getLong(KEY_EXPIRES_AT_MS, 0L)
+        val nextExpiry = maxOf(now, currentExpiry) + days * DAY_MS
+        prefs.edit().putStringSet(KEY_REDEEMED_CODES, redeemed + normalizedCode).apply()
+        saveExpiry(now, nextExpiry)
+        return true
+    }
+
+    private fun saveExpiry(now: Long, nextExpiry: Long) {
         prefs.edit()
             .putLong(KEY_EXPIRES_AT_MS, nextExpiry)
             .putLong(KEY_LAST_SEEN_MS, maxOf(now, prefs.getLong(KEY_LAST_SEEN_MS, 0L)))
             .apply()
-        return true
     }
 
     companion object {
@@ -64,6 +99,7 @@ class AutoLayoutPassStore(
         private const val KEY_EXPIRES_AT_MS = "autolayout_pass_expires_at_ms"
         private const val KEY_LAST_SEEN_MS = "autolayout_pass_last_seen_ms"
         private const val KEY_CONSUMED_TOKENS = "autolayout_pass_consumed_tokens"
+        private const val KEY_REDEEMED_CODES = "autolayout_pass_redeemed_codes"
 
         fun durationMsFor(productId: String): Long? = when (productId) {
             PRODUCT_7D -> PASS_7D_MS

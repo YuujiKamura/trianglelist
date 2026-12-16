@@ -883,6 +883,7 @@ class MainActivity : AppCompatActivity(),
         val pageIndicator = dialogView.findViewById<TextView>(R.id.pass_page_indicator)
         val primaryAction = dialogView.findViewById<TextView>(R.id.btn_primary_action)
         val actionNote = dialogView.findViewById<TextView>(R.id.pass_action_note)
+        val recoveryLink = dialogView.findViewById<View>(R.id.btn_pass_recovery)
         previewLoading.visibility = View.GONE
 
         var selectedPassMode = false
@@ -983,7 +984,97 @@ class MainActivity : AppCompatActivity(),
             }
         }
 
+        recoveryLink.setOnClickListener {
+            showPassRecoveryDialog {
+                dialog.dismiss()
+                showExportDialog(fileExtension, title, fileType, mimeType)
+            }
+        }
+
         dialog.show()
+    }
+
+    private fun showPassRecoveryDialog(onRestored: () -> Unit) {
+        val deviceId = PassRecoveryCode.deviceId(this)
+        val dp = resources.displayMetrics.density
+        val pad = (20 * dp).toInt()
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, (8 * dp).toInt())
+        }
+        val msg = TextView(this).apply {
+            setText(R.string.autolayout_pass_recovery_message)
+            textSize = 13f
+            setPadding(0, 0, 0, (12 * dp).toInt())
+        }
+        val idRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, (12 * dp).toInt())
+        }
+        val idView = TextView(this).apply {
+            text = getString(R.string.autolayout_pass_recovery_device_id, deviceId)
+            textSize = 14f
+            setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val copyBtn = TextView(this).apply {
+            setText(R.string.autolayout_pass_recovery_copy)
+            setTextColor(android.graphics.Color.parseColor("#1A73E8"))
+            textSize = 13f
+            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+            setOnClickListener {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("deviceId", deviceId))
+                showToast(getString(R.string.autolayout_pass_recovery_copied))
+            }
+        }
+        idRow.addView(idView)
+        idRow.addView(copyBtn)
+
+        val input = EditText(this).apply {
+            setHint(R.string.autolayout_pass_recovery_hint)
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        }
+        container.addView(msg)
+        container.addView(idRow)
+        container.addView(input)
+
+        val recoveryDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.autolayout_pass_recovery_title)
+            .setView(container)
+            .setPositiveButton(R.string.autolayout_pass_recovery_apply, null)
+            .setNeutralButton(R.string.autolayout_pass_recovery_restore, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+
+        recoveryDialog.setOnShowListener {
+            recoveryDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val verified = PassRecoveryCode.verify(input.text.toString(), deviceId)
+                if (verified != null && autoLayoutPassStore.grantRecoveryPass(verified.days, verified.normalized)) {
+                    showToast(getString(R.string.autolayout_pass_recovery_restored, autoLayoutPassStore.remainingDaysCeil()))
+                    recoveryDialog.dismiss()
+                    onRestored()
+                } else {
+                    showToast(getString(R.string.autolayout_pass_recovery_invalid))
+                }
+            }
+            recoveryDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                billingManager.restorePurchases { restored ->
+                    runOnUiThread {
+                        if (restored || autoLayoutPassStore.hasActivePass()) {
+                            showToast(getString(R.string.autolayout_pass_recovery_restored, autoLayoutPassStore.remainingDaysCeil()))
+                            recoveryDialog.dismiss()
+                            onRestored()
+                        } else {
+                            showToast(getString(R.string.autolayout_pass_recovery_none))
+                        }
+                    }
+                }
+            }
+        }
+        recoveryDialog.show()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
