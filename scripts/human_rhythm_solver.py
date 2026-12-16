@@ -229,15 +229,94 @@ def main():
                         cost += per_hit + w_leader_line
         return cost
 
-    # Coordinate descent: circles first, then dimensions, max 4 passes
+    def has_collision(i, c_idx, active_chosen):
+        """Return True if candidate c_idx for item i collides with obstacles or other chosen items."""
+        cand = items[i]["candidates"][c_idx]
+        boxes = cand.get("boxes", [])
+        leaders = cand.get("leaders", [])
+        own_segs = set(tuple(round(v, 6) for v in s) for s in items[i].get("ownSegments", []))
+        for b in boxes:
+            bx, by = b[0], b[1]
+            br = obb_radius(b)
+            for ox, oy, orad, ob in obs_box_bounds:
+                if abs(bx - ox) > br + orad or abs(by - oy) > br + orad:
+                    continue
+                if sat_overlap_depth(b, ob) > touch_tol:
+                    return True
+            for oc in obs_circles:
+                if abs(bx - oc[0]) > br + oc[2] or abs(by - oc[1]) > br + oc[2]:
+                    continue
+                if sat_overlap_depth(b, [oc[0], oc[1], oc[2] * 2.0, oc[2] * 2.0, 0.0]) > touch_tol:
+                    return True
+            for sx0, sy0, sx1, sy1, skey, sg in obs_seg_bounds:
+                if skey in own_segs:
+                    continue
+                if bx + br < sx0 or bx - br > sx1 or by + br < sy0 or by - br > sy1:
+                    continue
+                if seg_hits_box(sg, b):
+                    return True
+        icx, icy, irad = cand_bounds[i][c_idx]
+        for j in range(n):
+            if j == i:
+                continue
+            jc = items[j].get("candidates", [])
+            if not jc:
+                continue
+            j_idx = active_chosen[j]
+            jcx, jcy, jrad = cand_bounds[j][j_idx]
+            if abs(icx - jcx) > irad + jrad or abs(icy - jcy) > irad + jrad:
+                continue
+            other = jc[j_idx]
+            for b in boxes:
+                for ob in other.get("boxes", []):
+                    if sat_overlap_depth(b, ob) > touch_tol:
+                        return True
+                for old in other.get("leaders", []):
+                    if seg_hits_box(old, b):
+                        return True
+            for ld in leaders:
+                for ob in other.get("boxes", []):
+                    if seg_hits_box(ld, ob):
+                        return True
+        return False
+
+    # Stage 1: Circles first, then dimensions using ONLY in-place flip/slide (no flags)
     order = [i for i, it in enumerate(items) if it.get("id", "").startswith("circle:")] + [
         i for i, it in enumerate(items) if not it.get("id", "").startswith("circle:")
     ]
-    for _pass in range(4):
+    for _pass in range(2):
         changed = False
         for i in order:
             cands = items[i].get("candidates", [])
             if len(cands) <= 1:
+                continue
+            is_dim = not items[i].get("id", "").startswith("circle:")
+            best_c = chosen[i]
+            best_val = cand_cost(i, best_c, chosen)
+            for ci in range(len(cands)):
+                if ci == chosen[i]:
+                    continue
+                if is_dim and cands[ci].get("leaders"):
+                    continue
+                val = cand_cost(i, ci, chosen)
+                if val + 1e-6 < best_val:
+                    best_val = val
+                    best_c = ci
+            if best_c != chosen[i]:
+                chosen[i] = best_c
+                changed = True
+        if not changed:
+            break
+
+    # Stage 2: Only for dimensions that STILL collide after Stage 1, allow outer flags
+    for _pass in range(2):
+        changed = False
+        for i in order:
+            cands = items[i].get("candidates", [])
+            if len(cands) <= 1:
+                continue
+            is_dim = not items[i].get("id", "").startswith("circle:")
+            if is_dim and not has_collision(i, chosen[i], chosen):
                 continue
             best_c = chosen[i]
             best_val = cand_cost(i, best_c, chosen)
