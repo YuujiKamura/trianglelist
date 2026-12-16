@@ -103,6 +103,8 @@ class MainActivity : AppCompatActivity(),
 
     private lateinit var bindingMain: ActivityMainBinding
 
+    private lateinit var autoLayoutPassStore: AutoLayoutPassStore
+    private lateinit var billingManager: BillingManager
     private lateinit var myview: MyView
 
     lateinit var fab_replace: FloatingActionButton
@@ -425,6 +427,19 @@ class MainActivity : AppCompatActivity(),
         myDeductionList = DeductionList()
 
         fabController()
+        autoLayoutPassStore = AutoLayoutPassStore(prefSetting)
+        billingManager = BillingManager(
+            context = this,
+            passStore = autoLayoutPassStore,
+            onPassGranted = {
+                runOnUiThread {
+                    showToast(getString(R.string.autolayout_pass_granted, autoLayoutPassStore.remainingDaysCeil()))
+                }
+            },
+            onPurchaseError = { msg ->
+                runOnUiThread { showToast(msg) }
+            },
+        ).also { it.startConnection() }
 
     }
     override fun onAttachedToWindow() {
@@ -613,6 +628,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onDestroy() {
+        if (::billingManager.isInitialized) billingManager.endConnection()
         super.onDestroy()
     }
 
@@ -756,13 +772,40 @@ class MainActivity : AppCompatActivity(),
                 launchCreateDocumentIntent(fileType, mimeType, fileExtension)
             }
             "DXF", "SFC" -> {
-                showExportDialog(fileExtension, "Export $fileType", fileType, mimeType)
+                if (com.jpaver.trianglelist.label.LabelArrangePolicy.enabled && !autoLayoutPassStore.hasActivePass()) {
+                    showAutoLayoutPassDialog(fileExtension, "Export $fileType", fileType, mimeType)
+                } else {
+                    showExportDialog(fileExtension, "Export $fileType", fileType, mimeType)
+                }
             }
             "PDF" -> {
                 showDialogInputZumenTitles("Save PDF") { launchIntentToSavePdf() }
             }
             // 他のファイルタイプに関する処理を追加する場合は、ここに記述
         }
+    }
+
+    private fun showAutoLayoutPassDialog(fileExtension: String, title: String, fileType: String, mimeType: String) {
+        val price7d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_7D, "¥500")
+        val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥1,500")
+        AlertDialog.Builder(this)
+            .setTitle(R.string.autolayout_pass_title)
+            .setMessage(R.string.autolayout_pass_message)
+            .setPositiveButton(getString(R.string.autolayout_pass_7d, price7d)) { _, _ ->
+                billingManager.launchPurchase(this, AutoLayoutPassStore.PRODUCT_7D)
+            }
+            .setNeutralButton(getString(R.string.autolayout_pass_30d, price30d)) { _, _ ->
+                billingManager.launchPurchase(this, AutoLayoutPassStore.PRODUCT_30D)
+            }
+            .setNegativeButton(R.string.autolayout_pass_without) { _, _ ->
+                com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = false
+                prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, false) }
+                invalidateOptionsMenu()
+                myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
+                myview.invalidate()
+                showExportDialog(fileExtension, title, fileType, mimeType)
+            }
+            .show()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
