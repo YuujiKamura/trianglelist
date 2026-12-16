@@ -129,7 +129,7 @@ internal object RouteLayoutPlanner {
         val whole = bounds(allPoints.map { it.rotate(origin, alignment(allPoints)) })
         val vertexDen = maxOf(whole.width * 1000 / (availableWidth - 4),
             whole.height * 1000 / (availableHeight - 4))
-        val scaleLimit = conventions.routeScaleLimit
+        val scaleLimit = conventions.effectiveRouteScaleLimit(vertices)
         val scaleCandidates = if (requestedDen == null) {
             PaperLayoutPlanner.STANDARD_SCALES.filter { it < scaleLimit && it >= vertexDen } + scaleLimit
         } else listOf(requestedDen.coerceAtMost(scaleLimit))

@@ -75,7 +75,7 @@ internal object RouteSimpleLayout {
         inkMarginMm: Double,
         requestedDen: Double? = null,
     ): Double {
-        val limit = conventions.routeScaleLimit
+        val limit = conventions.effectiveRouteScaleLimit(vertices)
         val whole = vertices.indices
         val wholeAngle = bandAngle(vertices, whole)
         val start = requestedDen?.coerceAtMost(limit)

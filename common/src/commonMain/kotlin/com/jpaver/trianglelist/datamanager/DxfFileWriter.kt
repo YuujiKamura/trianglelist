@@ -76,6 +76,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
      */
     var paperSpaceAutoLayout: Boolean = true
 
+    /**
+     * true の場合、各シートの図枠・表題欄・回転済み帯図形をペーパー空間の VIEWPORT ではなく
+     * モデル空間へ実寸×縮尺で並べて出力する (Jw_cad / A-NOTE / デキスパート互換)。
+     */
+    var modelSpaceSheets: Boolean = false
+
     /** モデル空間のみ表示する閲覧アプリ用。保存用 DXF と別に用紙 mm の各ページを返す。 */
     var previewSheet: ((Int, String) -> Unit)? = null
     var routeLayoutMode = conventions.layoutMode
@@ -278,6 +284,23 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val tyMax = ((outerMarginCm + 6f) * 10f).toDouble()
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
 
+        if (modelSpaceSheets) {
+            writeModelSpaceSheets(
+                work = work,
+                written = written,
+                plan = plan,
+                printScale = printScale,
+                route = route,
+                triangles = triangles,
+                trilistNumbered = trilistNumbered,
+                myDXFDedList = myDXFDedList,
+                savedZumennum = savedZumennum,
+                savedPrintScale = savedPrintScale,
+                creditTextSize = creditTextSize.value,
+            )
+            return
+        }
+
         val clips = route?.clips.orEmpty().iterator()
         var clipsWritten = false
         val paperSigns = route?.runs?.iterator()
@@ -353,11 +376,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             writeTopTitle(scale = 1f, textsize = textscale_)
             writeTextHV(
                 zumeninfo.tCredit_,
-                com.example.trilib.PointXY(outerMarginCm, outerMarginCm, 1f),
+                com.example.trilib.PointXY(outerMarginCm, outerMarginCm + 0.15f, 1f),
                 WHITE,
                 creditTextSize.value,
                 0,
-                3,
+                1,
                 0.0,
                 1f,
             )
@@ -532,6 +555,137 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             groups = titleGroups,
             sortTables = sortTables,
         )
+        work.add(ExportWork.WRITE, written)
+    }
+
+    private fun writeModelSpaceSheets(
+        work: ExportWork,
+        written: ExportWork.Mark,
+        plan: PaperLayoutPlanner.PaperLayoutPlan,
+        printScale: PrintScale,
+        route: RouteOutput?,
+        triangles: List<Triangle>,
+        trilistNumbered: TriangleList,
+        myDXFDedList: DeductionList,
+        savedZumennum: String,
+        savedPrintScale: Float,
+        creditTextSize: Float,
+    ) {
+        val scaleDen = plan.scaleDen
+        val sheetStepMm = (paper.width + 20.0) * scaleDen
+        val overview = route?.overview
+        val runIter = route?.runs.orEmpty().iterator()
+
+        DxfHeader(handleGen).header(writer, paper, printScale)
+        tablesBuilder.writeMinimalTables(
+            w = writer,
+            layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "C-TTL-OUTR", "C-COL-HATCH"),
+            additionalLayers = route?.layerHandles.orEmpty(),
+        )
+        writer.append("0\nSECTION\n2\nENTITIES\n")
+        dxfEntity.setPaperSpaceContext("36", paperSpace = false, sink = null)
+
+        for ((sheetIndex, sheet) in plan.sheets.withIndex()) {
+            dxfEntity.setModelOffsetMm(sheetIndex * sheetStepMm, 0.0)
+            zumennum_ = if (sheet.totalSheets > 1) "${sheet.sheetNumber}/${sheet.totalSheets}" else savedZumennum
+            printscale_ = (scaleDen / 100.0).toFloat()
+
+            if (sheetIndex == 0 && overview != null) {
+                unitscale_ = scaleDen.toFloat()
+                dxfEntity.setUnitScale(scaleDen.toFloat())
+                activeLayer = "0"
+                dxfEntity.setActiveLayer(activeLayer)
+                drawScene(overview.ink)
+            }
+
+            for (band in sheet.bands) {
+                val run = if (route != null && runIter.hasNext()) runIter.next() else null
+                val factor = 1000.0 * band.paperHeight / band.viewHeight
+                val factorModel = factor * scaleDen
+                val center = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
+                val rotated = center.rotate(PointXY(0.0, 0.0), band.twistAngleDeg)
+                val offset = PointXY(
+                    band.paperCenterX / factor - rotated.x,
+                    band.paperCenterY / factor - rotated.y,
+                )
+                unitscale_ = factorModel.toFloat()
+                dxfEntity.setUnitScale(factorModel.toFloat())
+                if (run != null) {
+                    activeLayer = "C-COL-HATCH"
+                    dxfEntity.setActiveLayer(activeLayer)
+                    drawScene(run.geometry.filterIsInstance<DrawPrim.Hatch>().map { it.place(band.twistAngleDeg, offset) })
+                    activeLayer = "0"
+                    dxfEntity.setActiveLayer(activeLayer)
+                    drawScene(run.geometry.filterNot { it is DrawPrim.Hatch }.map { it.place(band.twistAngleDeg, offset) })
+                    drawScene(run.annotations.map { it.place(band.twistAngleDeg, offset) })
+                    unitscale_ = scaleDen.toFloat()
+                    dxfEntity.setUnitScale(scaleDen.toFloat())
+                    drawScene(run.paperSigns)
+                } else {
+                    val hatchPrims = triangles.flatMap { buildTriangleHatchPrims(it) } +
+                        traps_.flatMap { buildRectangleHatchPrims(it) }
+                    activeLayer = "C-COL-HATCH"
+                    dxfEntity.setActiveLayer(activeLayer)
+                    drawScene(hatchPrims.map { it.place(band.twistAngleDeg, offset) })
+
+                    val ink = triangles.flatMap { buildTrianglePrims(it) } +
+                        traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, trilistNumbered.size() + i + 1) }
+                    activeLayer = "0"
+                    dxfEntity.setActiveLayer(activeLayer)
+                    drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
+                    val deductions = myDXFDedList.clone()
+                    deductions.move(offset)
+                    for (i in 1..deductions.size()) writeDeduction(deductions.get(i))
+                }
+            }
+
+            // 外枠 + 上部タイトル + クレジット + 表題欄をモデル空間へ実寸×縮尺で配置
+            val cmToModelMm = (10.0 * scaleDen).toFloat()
+            unitscale_ = cmToModelMm
+            dxfEntity.setUnitScale(cmToModelMm)
+            activeLayer = "C-TTL-OUTR"
+            dxfEntity.setActiveLayer(activeLayer)
+            writeOuterFrame(1f)
+            writeTopTitle(scale = 1f, textsize = textscale_)
+            writeTextHV(
+                zumeninfo.tCredit_,
+                com.example.trilib.PointXY(outerMarginCm, outerMarginCm + 0.15f, 1f),
+                WHITE,
+                creditTextSize,
+                0,
+                1,
+                0.0,
+                1f,
+            )
+            activeLayer = "C-TTL-FRAM"
+            dxfEntity.setActiveLayer(activeLayer)
+            writeTitleBlockOnly(
+                scale = 1f,
+                includeCredit = false,
+                scaleDen = if (sheetIndex == 0) overview?.denominator else null,
+            )
+        }
+
+        dxfEntity.setModelOffsetMm(0.0, 0.0)
+        zumennum_ = savedZumennum
+        printscale_ = savedPrintScale
+        unitscale_ = 1000f
+        dxfEntity.setUnitScale(1000f)
+        activeLayer = "0"
+        dxfEntity.setActiveLayer(activeLayer)
+
+        var numberedForCalc = trilistNumbered
+        if (isReverse_) numberedForCalc = numberedForCalc.reverse()
+        calculationOffset = PointXY((plan.sheets.size * sheetStepMm) / 1000.0, 0.0)
+        try {
+            writeCalcSheet(1f, textscale_, numberedForCalc, myDXFDedList)
+        } finally {
+            calculationOffset = null
+            dxfEntity.setActiveLayer("0")
+        }
+
+        writer.append("0\nENDSEC\n")
+        objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32", useLegacyLayoutHandles = true)
         work.add(ExportWork.WRITE, written)
     }
 

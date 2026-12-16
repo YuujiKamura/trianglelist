@@ -1,9 +1,16 @@
 package com.jpaver.trianglelist.datamanager
 
+import com.example.trilib.PointXY
+import kotlin.math.hypot
+
 data class DrawingConventions(
     val dimensionTextMm: Float = 2.5f,
     val minimumDimensionTextMm: Float = 1.8f,
     val routeScaleLimit: Double = 250.0,
+    val denseRouteScaleLimit: Double = 150.0,
+    val denseEdgeThresholdM: Double = 0.85,
+    val denseEdgeMinCount: Int = 3,
+    val denseEdgeMinRatio: Double = 0.20,
     val routeAspectRatio: Double = 2.2,
     val maxSheets: Int = 100,
     val layoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
@@ -36,6 +43,25 @@ data class DrawingConventions(
     val routeInkMarginFactor: Double = 8.0,
 ) {
     fun routeInkMarginMm(dimensionTextPaperMm: Double): Double = dimensionTextPaperMm * routeInkMarginFactor
+
+    /** 短辺が密集する路線では文字が重なりやすいため、帯分割を増やしてでも縮尺上限を 1/150 に抑える。 */
+    fun effectiveRouteScaleLimit(vertices: List<List<PointXY>>): Double {
+        if (vertices.isEmpty()) return routeScaleLimit
+        var shortCount = 0
+        for (tri in vertices) {
+            if (tri.size < 2) continue
+            var minEdge = Double.POSITIVE_INFINITY
+            for (i in tri.indices) {
+                val a = tri[i]
+                val b = tri[(i + 1) % tri.size]
+                val len = hypot(b.x - a.x, b.y - a.y)
+                if (len < minEdge) minEdge = len
+            }
+            if (minEdge <= denseEdgeThresholdM) shortCount++
+        }
+        val dense = shortCount >= denseEdgeMinCount && shortCount.toDouble() / vertices.size >= denseEdgeMinRatio
+        return if (dense) minOf(routeScaleLimit, denseRouteScaleLimit) else routeScaleLimit
+    }
 
     companion object {
         val STANDARD = DrawingConventions()

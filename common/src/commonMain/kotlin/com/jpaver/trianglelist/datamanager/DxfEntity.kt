@@ -12,6 +12,11 @@ class DxfEntity(
     private var ownerHandle: String = "36"
     private var isPaperSpace: Boolean = false
     private var handleSink: MutableList<String>? = null
+    private var offsetXMm: Double = 0.0
+    private var offsetYMm: Double = 0.0
+
+    private fun toDxfX(x: Double): Double = x * unitscale_ + offsetXMm
+    private fun toDxfY(y: Double): Double = y * unitscale_ + offsetYMm
 
     private fun paperSpacePrefix(): String = if (isPaperSpace) "67\n1\n" else ""
 
@@ -25,8 +30,8 @@ class DxfEntity(
         alignV: Int,
         angle: Double
     ) {
-        var x = point.x * unitscale_
-        var y = point.y * unitscale_
+        var x = toDxfX(point.x)
+        var y = toDxfY(point.y)
         val ts = textsize * unitscale_
 
         // Offset adjustment for vertical alignment
@@ -53,10 +58,10 @@ class DxfEntity(
         p2: PointXY,
         color: Int
     ) {
-        val ax = p1.x * unitscale_
-        val ay = p1.y * unitscale_
-        val bx = p2.x * unitscale_
-        val by = p2.y * unitscale_
+        val ax = toDxfX(p1.x)
+        val ay = toDxfY(p1.y)
+        val bx = toDxfX(p2.x)
+        val by = toDxfY(p2.y)
 
         val handle = handleGen.new()
         handleSink?.add(handle)
@@ -72,8 +77,8 @@ class DxfEntity(
         size: Float,
         color: Int
     ) {
-        val x = point.x * unitscale_
-        val y = point.y * unitscale_
+        val x = toDxfX(point.x)
+        val y = toDxfY(point.y)
         val s = size * unitscale_
 
         val handle = handleGen.new()
@@ -147,13 +152,13 @@ class DxfEntity(
                 72
                 1
                 10
-                ${array[index].x * unitscale_}
+                ${toDxfX(array[index].x)}
                 20
-                ${(array[index].y * unitscale_)}                
+                ${toDxfY(array[index].y)}                
                 11
-                ${(array[index + 1].x * unitscale_)}
+                ${toDxfX(array[index + 1].x)}
                 21
-                ${(array[index + 1].y * unitscale_)}                
+                ${toDxfY(array[index + 1].y)}                
             """.trimIndent())
                 writer.append('\n')
             }
@@ -207,9 +212,9 @@ class DxfEntity(
         for (index in 0 until array.size) {
             writer.append("""
                 10
-                ${(array[index].x * unitscale_)}
+                ${toDxfX(array[index].x)}
                 20
-                ${(array[index].y * unitscale_)}                
+                ${toDxfY(array[index].y)}                
             """.trimIndent())
             writer.append('\n')
         }
@@ -228,5 +233,10 @@ class DxfEntity(
         this.ownerHandle = owner
         this.isPaperSpace = paperSpace
         this.handleSink = sink
+    }
+
+    fun setModelOffsetMm(xMm: Double = 0.0, yMm: Double = 0.0) {
+        this.offsetXMm = xMm
+        this.offsetYMm = yMm
     }
 }

@@ -77,6 +77,72 @@ object NumberCircleEscape {
             }
         }
 
+        val cellSize = maxOf(radius * 4.0, 0.5)
+        fun cellKey(cx: Int, cy: Int): Long = (cx.toLong() shl 32) or (cy.toLong() and 0xffffffffL)
+        fun cellOf(v: Double): Int = kotlin.math.floor(v / cellSize).toInt()
+
+        val boxGrid = HashMap<Long, MutableList<Pair<String, LabelBox>>>()
+        var maxBoxRadius = 0.0
+        for (entry in boxes) {
+            val b = entry.second
+            if (b.boundingRadiusMm > maxBoxRadius) maxBoxRadius = b.boundingRadiusMm
+            val r = b.boundingRadiusMm + LabelBox.EPS
+            for (cx in cellOf(b.center.x - r)..cellOf(b.center.x + r)) {
+                for (cy in cellOf(b.center.y - r)..cellOf(b.center.y + r)) {
+                    boxGrid.getOrPut(cellKey(cx, cy)) { mutableListOf() }.add(entry)
+                }
+            }
+        }
+
+        val shapeGrid = HashMap<Long, MutableList<CycleShape>>()
+        for (s in allShapes) {
+            val pts = s.vertices()
+            if (pts.isEmpty()) continue
+            val minX = pts.minOf { it.x }
+            val maxX = pts.maxOf { it.x }
+            val minY = pts.minOf { it.y }
+            val maxY = pts.maxOf { it.y }
+            for (cx in cellOf(minX)..cellOf(maxX)) {
+                for (cy in cellOf(minY)..cellOf(maxY)) {
+                    shapeGrid.getOrPut(cellKey(cx, cy)) { mutableListOf() }.add(s)
+                }
+            }
+        }
+
+        val circleGrid = HashMap<Long, MutableList<Int>>()
+        fun indexCircle(num: Int, pos: PointXY) {
+            circleGrid.getOrPut(cellKey(cellOf(pos.x), cellOf(pos.y))) { mutableListOf() }.add(num)
+        }
+        for ((num, pos) in occupiedCircles) indexCircle(num, pos)
+
+        fun queryBoxes(minX: Double, maxX: Double, minY: Double, maxY: Double): List<Pair<String, LabelBox>> {
+            val out = ArrayList<Pair<String, LabelBox>>()
+            val seen = HashSet<LabelBox>()
+            for (cx in cellOf(minX)..cellOf(maxX)) {
+                for (cy in cellOf(minY)..cellOf(maxY)) {
+                    val bucket = boxGrid[cellKey(cx, cy)] ?: continue
+                    for (entry in bucket) {
+                        if (seen.add(entry.second)) out.add(entry)
+                    }
+                }
+            }
+            return out
+        }
+
+        fun queryShapes(at: PointXY, pad: Double): List<CycleShape> {
+            val out = ArrayList<CycleShape>()
+            val seen = HashSet<CycleShape>()
+            for (cx in cellOf(at.x - pad)..cellOf(at.x + pad)) {
+                for (cy in cellOf(at.y - pad)..cellOf(at.y + pad)) {
+                    val bucket = shapeGrid[cellKey(cx, cy)] ?: continue
+                    for (s in bucket) {
+                        if (seen.add(s)) out.add(s)
+                    }
+                }
+            }
+            return out
+        }
+
         fun near(box: LabelBox, at: PointXY): Boolean {
             val limit = box.boundingRadiusMm + radius + LabelBox.EPS
             val dx = box.center.x - at.x
@@ -87,29 +153,53 @@ object NumberCircleEscape {
         val work = com.jpaver.trianglelist.datamanager.ExportWork.active
         fun scan(size: Int) { work?.let { it.numberEscapeScans += size } }
 
-        fun hitsAnyBox(at: PointXY): Boolean =
-            boxes.also { scan(it.size) }.any { (_, box) -> near(box, at) && box.penetrationDepthCircle(at, radius) != null }
+        fun hitsAnyBox(at: PointXY): Boolean {
+            val pad = radius + maxBoxRadius + LabelBox.EPS
+            val candidates = queryBoxes(at.x - pad, at.x + pad, at.y - pad, at.y + pad)
+            scan(candidates.size)
+            return candidates.any { (_, box) -> near(box, at) && box.penetrationDepthCircle(at, radius) != null }
+        }
 
-        fun hitsOtherCircle(selfNum: Int, at: PointXY, threshold: Double): Boolean =
-            occupiedCircles.also { scan(it.size) }.any { (otherNum, otherPos) ->
-                otherNum != selfNum && hypot(at.x - otherPos.x, at.y - otherPos.y) < threshold
+        fun hitsOtherCircle(selfNum: Int, at: PointXY, threshold: Double): Boolean {
+            val checked = HashSet<Int>()
+            for (cx in cellOf(at.x - threshold)..cellOf(at.x + threshold)) {
+                for (cy in cellOf(at.y - threshold)..cellOf(at.y + threshold)) {
+                    val bucket = circleGrid[cellKey(cx, cy)] ?: continue
+                    for (otherNum in bucket) {
+                        if (otherNum == selfNum || !checked.add(otherNum)) continue
+                        val otherPos = occupiedCircles[otherNum] ?: continue
+                        scan(1)
+                        if (hypot(at.x - otherPos.x, at.y - otherPos.y) < threshold) return true
+                    }
+                }
             }
+            return false
+        }
 
-        fun anyOtherShapeContains(self: CycleShape, at: PointXY): Boolean =
-            allShapes.also { scan(it.size) }.any { it !== self && it.containsPoint(at) }
+        fun anyOtherShapeContains(self: CycleShape, at: PointXY): Boolean {
+            val candidates = queryShapes(at, 0.0)
+            scan(candidates.size)
+            return candidates.any { it !== self && it.containsPoint(at) }
+        }
 
         fun hitsAnyShapeDisk(at: PointXY, clearanceRadius: Double): Boolean {
             val r2 = clearanceRadius * clearanceRadius
-            scan(allShapes.size)
-            return allShapes.any { s ->
+            val candidates = queryShapes(at, clearanceRadius)
+            scan(candidates.size)
+            return candidates.any { s ->
                 s.containsPoint(at) || s.edges().any { e -> distSqPointToSegment(at, e.left, e.right) < r2 }
             }
         }
 
         fun countLeaderTextHits(from: PointXY, to: PointXY): Int {
-            scan(boxes.size)
+            val pad = maxBoxRadius + LabelBox.EPS
+            val candidates = queryBoxes(
+                minOf(from.x, to.x) - pad, maxOf(from.x, to.x) + pad,
+                minOf(from.y, to.y) - pad, maxOf(from.y, to.y) + pad,
+            )
+            scan(candidates.size)
             var count = 0
-            for ((_, box) in boxes) {
+            for ((_, box) in candidates) {
                 val limit = box.boundingRadiusMm + LabelBox.EPS
                 if (distSqPointToSegment(box.center, from, to) <= limit * limit &&
                     box.intersectsSegment(from, to)
@@ -255,6 +345,7 @@ object NumberCircleEscape {
             val m = chosen ?: continue
             moves[num] = m
             occupiedCircles[num] = m.to
+            indexCircle(num, m.to)
             placedLeaders.removeAll { it.num == num }
             if (m.isFlagOut) {
                 placedLeaders.add(LeaderSeg(num, triangleCentroid(shape), m.to))
