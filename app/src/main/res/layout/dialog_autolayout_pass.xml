@@ -103,9 +103,9 @@
                     android:id="@+id/tab_pass_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/autolayout_tab_pass"
+                    android:text="30日間パス (¥3,000)"
                     android:textColor="#0B57D0"
-                    android:textSize="13sp"
+                    android:textSize="12.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -113,7 +113,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="¥500 / 30日間"
+                    android:text="@string/autolayout_tab_pass_arrange"
                     android:textColor="#1A73E8"
                     android:textSize="11sp"
                     android:textStyle="bold" />

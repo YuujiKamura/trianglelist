@@ -154,11 +154,13 @@
     <string name="autolayout_pass_title">出力プレビューの比較</string>
     <string name="autolayout_tab_free">フリー版</string>
     <string name="autolayout_tab_free_sub">無料・回数無制限</string>
-    <string name="autolayout_tab_pass">30日間パス</string>
-    <string name="autolayout_tab_pass_sub">%1$s / 30日間</string>
-    <string name="autolayout_action_pass">30日間パスを購入して出力 (%1$s)</string>
+    <string name="autolayout_tab_free_sheets">無料・全%1$d枚</string>
+    <string name="autolayout_tab_pass_price">30日間パス (%1$s)</string>
+    <string name="autolayout_tab_pass_compact">%1$d枚→%2$d枚・自動配置</string>
+    <string name="autolayout_tab_pass_arrange">見やすく自動配置</string>
+    <string name="autolayout_action_pass">30日間パスで出力 (%1$s)</string>
     <string name="autolayout_action_free">フリー版のまま出力（無料）</string>
-    <string name="autolayout_pass_note_no_autorenew">自動更新なし・期間後は自動で無料に戻ります</string>
+    <string name="autolayout_pass_note_no_autorenew">30日間使い放題・自動更新なし（CAD手直し不要）</string>
     <string name="autolayout_pass_note_free">自動配置をOFFにしてこのまま出力します</string>
     <string name="autolayout_pass_granted">30日間パスが有効になりました（残り %1$d 日）</string>
 </resources>

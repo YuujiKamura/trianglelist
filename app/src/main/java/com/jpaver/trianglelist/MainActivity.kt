@@ -853,7 +853,7 @@ class MainActivity : AppCompatActivity(),
         freePreview: DxfPreviewRenderer.PreviewResult,
         passPreview: DxfPreviewRenderer.PreviewResult,
     ) {
-        val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥500")
+        val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥3,000")
         val dialogView = layoutInflater.inflate(R.layout.dialog_autolayout_pass, null)
 
         val tabFree = dialogView.findViewById<android.widget.LinearLayout>(R.id.tab_free_edition)
@@ -862,7 +862,17 @@ class MainActivity : AppCompatActivity(),
         val tabFreeSub = dialogView.findViewById<TextView>(R.id.tab_free_sub)
         val tabPassTitle = dialogView.findViewById<TextView>(R.id.tab_pass_title)
         val tabPassSub = dialogView.findViewById<TextView>(R.id.tab_pass_sub)
-        tabPassSub.text = getString(R.string.autolayout_tab_pass_sub, price30d)
+        tabFreeSub.text = if (freePreview.sheetCount > 1) {
+            getString(R.string.autolayout_tab_free_sheets, freePreview.sheetCount)
+        } else {
+            getString(R.string.autolayout_tab_free_sub)
+        }
+        tabPassTitle.text = getString(R.string.autolayout_tab_pass_price, price30d)
+        tabPassSub.text = if (freePreview.sheetCount > passPreview.sheetCount) {
+            getString(R.string.autolayout_tab_pass_compact, freePreview.sheetCount, passPreview.sheetCount)
+        } else {
+            getString(R.string.autolayout_tab_pass_arrange)
+        }
 
         val previewImage = dialogView.findViewById<android.widget.ImageView>(R.id.pass_preview_image)
         val previewLoading = dialogView.findViewById<View>(R.id.pass_preview_loading)
