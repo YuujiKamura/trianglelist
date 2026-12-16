@@ -48,7 +48,7 @@ class DimensionPlacerTest {
             assertTrue(flag.dimpoint.lengthTo(outer.dimpoint) < 1e-5)
             assertTrue(flag.verticalDxf != outer.verticalDxf)
             child.dim.flag[0].isMovedByUser = true
-            assertTrue(child.dimensionPlacement(0, right).dimpoint.lengthTo(flag.dimpoint) > 1e-5)
+            assertTrue(child.dimensionPlacement(0, right).dimpoint.lengthTo(inner.dimpoint) > 1e-5)
         }
     }
 

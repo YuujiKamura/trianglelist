@@ -29,7 +29,7 @@ object DimensionPlacer {
      */
     data class Move(
         val shapeNumber: Int, val side: Int, val from: Int, val to: Int,
-        val lift: Int = 0, val slide: Int = 0,
+        val lift: Int = 0, val slide: Int = 0, val vertical: Int? = null,
         val circle: PointXY? = null, val tip: DoubleArray? = null,
     )
 
@@ -41,6 +41,7 @@ object DimensionPlacer {
      */
     data class Preferences(
         val center: Double = 0.0,
+        val flip: Double = 0.5,
         val slide: Double = 2.0,
         // 旗揚げは寄せ・浮かせ・番号丸の振り直しより必ず重い (引き出しすぎを避ける、2026-12-12 user)
         val flag: Double = 15.0,
@@ -50,7 +51,7 @@ object DimensionPlacer {
         val keepManual: Double = -20.0,
     )
 
-    private data class Option(val code: Int, val lift: Int, val slide: Int = 0)
+    private data class Option(val code: Int, val lift: Int, val slide: Int = 0, val flip: Boolean = false)
 
     /**
      * 中央のまま、辺に沿った寄せ (SLIDE_STEP × ±2 段まで) と浮かせ (LIFT_STEP × 2 段 = 文字高の 0.3 まで、それ以上は浮かし過ぎ) を組み合わせる。
@@ -60,8 +61,9 @@ object DimensionPlacer {
     private const val MAX_LIFT = 2
     private const val MAX_SLIDE = 2
 
-    private val OPTIONS = (-MAX_SLIDE..MAX_SLIDE).sortedBy { kotlin.math.abs(it) }.flatMap { sl -> (0..MAX_LIFT).map { Option(0, it, sl) } } +
-        listOf(Option(3, 0), Option(4, 0))
+    private val OPTIONS = listOf(false, true).flatMap { fl ->
+        (-MAX_SLIDE..MAX_SLIDE).sortedBy { kotlin.math.abs(it) }.flatMap { sl -> (0..MAX_LIFT).map { Option(0, it, sl, fl) } }
+    } + listOf(Option(3, 0), Option(4, 0))
 
     /** 手で横の配置を決めた辺は、その配置のまま浮かせだけ選ぶ。 */
     private fun manualOptions(code: Int) = (0..MAX_LIFT).map { Option(code, it) } + OPTIONS.filter { it.code != code }
@@ -116,6 +118,7 @@ object DimensionPlacer {
                     continue
                 }
                 val side = spec.side
+                val origVertical = vertical(shape, side)
                 val current = Option(horizontal(shape, side), lift(shape, side), slide(shape, side))
                 val manual = shape.dim.flag.getOrNull(side)?.isMovedByUser == true
                 val options = if (manual) manualOptions(current.code) else OPTIONS
@@ -124,9 +127,11 @@ object DimensionPlacer {
                     setHorizontal(shape, side, o.code)
                     setLift(shape, side, o.lift)
                     setSlide(shape, side, o.slide)
+                    setVertical(shape, side, if (o.flip) flipVertical(origVertical) else origVertical)
                     // 書き出しと同じ文字の向き (区間を置いた用紙の右) で判定する (ADR 0011)
                     val s = shape.dimensionSpec(side, viewRight(num))
                     val base = when (o.code) { 0 -> preferences.center; 1, 2 -> preferences.slide; else -> preferences.flag } +
+                        (if (o.flip) preferences.flip else 0.0) +
                         kotlin.math.abs(o.slide) * preferences.slidePerStep
                     // 親辺の反対端まで出すと、短い A 辺の所属が読み取りにくい。
                     val distant = span != null && when (o.code) {
@@ -143,6 +148,7 @@ object DimensionPlacer {
                 setHorizontal(shape, side, current.code)
                 setLift(shape, side, current.lift)
                 setSlide(shape, side, current.slide)
+                setVertical(shape, side, origVertical)
                 val edge = shape.edges()[side]
                 val paired = span?.let { "dim:${shape.parentnumber}:${it.side}" }
                 items += LabelPlacer.Item("dim:$num:$side", candidates, options.indexOf(current).coerceAtLeast(0),
@@ -176,8 +182,9 @@ object DimensionPlacer {
             val (shape, num, side) = keys[i]
             val from = horizontal(shape, side)
             val to = optionsOf[i][chosen[i]]
-            if (from == to.code && lift(shape, side) == to.lift && slide(shape, side) == to.slide) null
-            else Move(num, side, from, to.code, to.lift, to.slide)
+            val nextVert = if (to.flip) flipVertical(vertical(shape, side)) else null
+            if (from == to.code && lift(shape, side) == to.lift && slide(shape, side) == to.slide && nextVert == null) null
+            else Move(num, side, from, to.code, to.lift, to.slide, vertical = nextVert)
         }
         val circleMoves = circleItems.mapIndexedNotNull { k, (num, _, places) ->
             val c = chosen[keys.size + k]
@@ -190,7 +197,10 @@ object DimensionPlacer {
         val byKey = moves.associateBy { it.shapeNumber to it.side }
         list.forEachItemIndexed { num, shape ->
             if (shape !is Triangle) return@forEachItemIndexed
-            for (side in 0..2) byKey[num to side]?.let { setHorizontal(shape, side, it.to); setLift(shape, side, it.lift); setSlide(shape, side, it.slide) }
+            for (side in 0..2) byKey[num to side]?.let {
+                setHorizontal(shape, side, it.to); setLift(shape, side, it.lift); setSlide(shape, side, it.slide)
+                it.vertical?.let { v -> setVertical(shape, side, v) }
+            }
             byKey[num to SIDE_CIRCLE]?.let { m -> m.circle?.let { shape.pointnumber = it }; shape.pointNumberLeaderTip = m.tip }
         }
     }
@@ -344,5 +354,17 @@ object DimensionPlacer {
 
     private fun setHorizontal(t: Triangle, side: Int, value: Int) {
         when (side) { 0 -> t.dimHorizontal.a = value; 1 -> t.dimHorizontal.b = value; else -> t.dimHorizontal.c = value }
+    }
+
+    private fun vertical(t: Triangle, side: Int) = when (side) { 0 -> t.dim.vertical.a; 1 -> t.dim.vertical.b; else -> t.dim.vertical.c }
+
+    private fun setVertical(t: Triangle, side: Int, value: Int) {
+        when (side) { 0 -> t.dim.vertical.a = value; 1 -> t.dim.vertical.b = value; else -> t.dim.vertical.c = value }
+    }
+
+    private fun flipVertical(v: Int) = when (v) {
+        DimensionLayout.LOWER -> DimensionLayout.UPPER
+        DimensionLayout.UPPER -> DimensionLayout.LOWER
+        else -> v
     }
 }
