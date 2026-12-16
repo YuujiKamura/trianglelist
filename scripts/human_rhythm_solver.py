@@ -164,26 +164,31 @@ def synthesize_circle_candidates(items, triangles):
             mx, my = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
             if (mx - pc[0]) * nx + (my - pc[1]) * ny < 0.0:
                 nx, ny = -nx, -ny
-            for u in (0.2, 0.5, 0.8):
-                bx, by = a[0] + dx * u, a[1] + dy * u
-                for reach in (1.6, 2.2, 2.9, 3.6):
-                    px, py = bx + nx * r * reach, by + ny * r * reach
-                    own_clr = min(point_seg_dist(px, py, e[0][0], e[0][1], e[1][0], e[1][1]) for e in edges) - r
-                    own_pen = 108.0 if own_clr < -r * 0.04 else 0.0
-                    in_other = any(
-                        t2.get("num") != num and len(t2.get("vertices", [])) == 3 and point_in_triangle(px, py, t2["vertices"])
-                        for t2 in triangles
-                    )
-                    pref = 2.2 + (0.3 if u == 0.5 else 0.0) + (reach - 1.6) * 0.6 + own_pen + (4.0 if in_other else 0.0)
-                    tip_end = offset_toward(px, py, pc[0], pc[1], r)
-                    ci = len(cands)
-                    cands.append({
-                        "index": ci,
-                        "boxes": [[px, py, r * 2.0, r * 2.0, 0.0]],
-                        "leaders": [[pc[0], pc[1], tip_end[0], tip_end[1]]],
-                        "preference": pref,
-                    })
-                    synth_coords[(idx, ci)] = [px, py]
+            for angle_deg in (0.0, 30.0, -30.0):
+                rad = math.radians(angle_deg)
+                ca, sa = math.cos(rad), math.sin(rad)
+                rx, ry = nx * ca - ny * sa, nx * sa + ny * ca
+                ang_pen = 0.0 if angle_deg == 0.0 else 0.25
+                for u in (0.2, 0.5, 0.8):
+                    bx, by = a[0] + dx * u, a[1] + dy * u
+                    for reach in (1.6, 2.2, 2.9, 3.6):
+                        px, py = bx + rx * r * reach, by + ry * r * reach
+                        own_clr = min(point_seg_dist(px, py, e[0][0], e[0][1], e[1][0], e[1][1]) for e in edges) - r
+                        own_pen = 108.0 if own_clr < -r * 0.04 else 0.0
+                        in_other = any(
+                            t2.get("num") != num and len(t2.get("vertices", [])) == 3 and point_in_triangle(px, py, t2["vertices"])
+                            for t2 in triangles
+                        )
+                        pref = 2.2 + ang_pen + (0.3 if u == 0.5 else 0.0) + (reach - 1.6) * 0.6 + own_pen + (4.0 if in_other else 0.0)
+                        tip_end = offset_toward(px, py, pc[0], pc[1], r)
+                        ci = len(cands)
+                        cands.append({
+                            "index": ci,
+                            "boxes": [[px, py, r * 2.0, r * 2.0, 0.0]],
+                            "leaders": [[pc[0], pc[1], tip_end[0], tip_end[1]]],
+                            "preference": pref,
+                        })
+                        synth_coords[(idx, ci)] = [px, py]
     return synth_coords
 
 
@@ -218,6 +223,26 @@ def main():
 
     n = len(items)
     chosen = [max(0, min(len(it.get("candidates", [])) - 1, int(it.get("initial", 0)))) for it in items]
+
+    # Soft-reserve flag landing zones of short edges (edge_len < text_width) so circles don't squat there first.
+    reserved_flag_boxes = []
+    for it in items:
+        if it.get("id", "").startswith("circle:"):
+            continue
+        segs = it.get("ownSegments", [])
+        cands = it.get("candidates", [])
+        if not segs or not cands:
+            continue
+        edge_len = math.hypot(segs[0][2] - segs[0][0], segs[0][3] - segs[0][1])
+        first_boxes = cands[0].get("boxes", [])
+        if not first_boxes:
+            continue
+        text_w = float(first_boxes[0][2])
+        if edge_len < text_w * 0.95:
+            for cand in cands:
+                if cand.get("leaders"):
+                    for b in cand.get("boxes", []):
+                        reserved_flag_boxes.append((b[0], b[1], obb_radius(b), b))
 
     # Precompute per-candidate bounding circle (cx, cy, rad) for fast item-vs-item pruning
     cand_bounds = []
@@ -286,6 +311,18 @@ def main():
                 if seg_hits_box(ld, ob):
                     cost += per_hit + w_leader_box
 
+        # Soft penalty if a circle squats in a short-edge dimension's reserved flag zone
+        if it.get("id", "").startswith("circle:") and reserved_flag_boxes:
+            for b in boxes:
+                bx, by = b[0], b[1]
+                br = obb_radius(b)
+                for rx, ry, rrad, rb in reserved_flag_boxes:
+                    if abs(bx - rx) > br + rrad or abs(by - ry) > br + rrad:
+                        continue
+                    if sat_overlap_depth(b, rb) > touch_tol:
+                        cost += 12.0
+                        break
+
         # Check against other items with bounding-circle pruning
         icx, icy, irad = cand_bounds[i][c_idx]
         for j in range(n):
@@ -321,7 +358,7 @@ def main():
         cand = items[i]["candidates"][c_idx]
         boxes = cand.get("boxes", [])
         leaders = cand.get("leaders", [])
-        own_segs = set(tuple(round(v, 6) for v in s) for s in items[i].get("ownSegments", []))
+        own_segs = set(tuple(round(v, 3) for v in s) for s in items[i].get("ownSegments", []))
         for b in boxes:
             bx, by = b[0], b[1]
             br = obb_radius(b)
@@ -395,10 +432,13 @@ def main():
         if not changed:
             break
 
-    # Stage 2: Only for dimensions that STILL collide after Stage 1, allow outer flags
-    for _pass in range(2):
+    # Stage 2: Allow outer flags for colliding dims AND re-evaluate circles jointly
+    stage2_order = [i for i, it in enumerate(items) if not it.get("id", "").startswith("circle:")] + [
+        i for i, it in enumerate(items) if it.get("id", "").startswith("circle:")
+    ]
+    for _pass in range(3):
         changed = False
-        for i in order:
+        for i in stage2_order:
             cands = items[i].get("candidates", [])
             if len(cands) <= 1:
                 continue
