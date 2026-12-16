@@ -163,9 +163,6 @@ def main():
         cost = pref
         boxes = cand.get("boxes", [])
         leaders = cand.get("leaders", [])
-        for ld in leaders:
-            ld_len = math.hypot(ld[2] - ld[0], ld[3] - ld[1])
-            cost += 12.0 * (ld_len / max(text_h, 1e-6))
         own_segs = {(round(s[0], 3), round(s[1], 3), round(s[2], 3), round(s[3], 3)) for s in it.get("ownSegments", [])}
 
         # Check against fixed obstacles with coarse AABB/radius pruning

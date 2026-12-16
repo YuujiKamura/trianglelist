@@ -80,13 +80,9 @@ object DimensionLayout {
                 lp = rightP
                 rp = leftP
             }
-            val textWidth = estimateTextWidth(text, dimheight)
-            val sukima = 0.5 * scale
-            val lineLength = if (text.isNotEmpty()) textWidth + (dimheight * 0.4) else 2.5 * scale
-            val outerleft = lp.offset(rp, -(sukima + lineLength))
-            val outerright = lp.offset(rp, -sukima)
-            pointA = outerleft
-            pointB = outerright
+            val span = flagSpan(lp, rp, text, dimheight, scale)
+            pointA = span.pointA
+            pointB = span.pointB
             // 文字は pointA -> pointB に沿って書かれ、文字の頭は進行の左を向く。
             // forward (測点を持つ図形の内側 = 次の番号 = 終点の側) があれば頭をそちらへ向ける。
             // 無ければ従来どおり y 降順 (横に流れる路線で上下逆さまにならない) に正規化する。
@@ -106,7 +102,7 @@ object DimensionLayout {
                 INRIGHT -> offsetH = -habayose
                 INLEFT -> offsetH = habayose
                 OUTERRIGHT -> {
-                    val outer = pointsOuter(rightP, leftP, lineLength, scale)
+                    val outer = flagSpan(rightP, leftP, text, dimheight, scale)
                     pointA = outer.pointA
                     pointB = outer.pointB
                     offsetH = outer.offsetH
@@ -117,7 +113,7 @@ object DimensionLayout {
                     v = 0
                 }
                 OUTERLEFT -> {
-                    val outer = pointsOuter(leftP, rightP, lineLength, scale)
+                    val outer = flagSpan(leftP, rightP, text, dimheight, scale)
                     pointA = outer.pointA
                     pointB = outer.pointB
                     offsetH = outer.offsetH
@@ -182,21 +178,21 @@ object DimensionLayout {
         val offsetH: Double
     )
 
-    // 左右旗揚げ: 辺の延長線上に HATAAGE ぶん出し、反対側へ隙間+辺長ぶん移動した区間に置く
-    private fun pointsOuter(
-        leftP: PointXY,
-        rightP: PointXY,
-        lineLength: Double,
-        scale: Double
+    // 測点下線・左右旗揚げ共通: 文字幅 + 余白ぶんだけ延長線上に隙間をとって旗区間を置く
+    private fun flagSpan(
+        anchor: PointXY,
+        away: PointXY,
+        text: String,
+        dimheight: Double,
+        scale: Double,
     ): OuterPoints {
+        val textWidth = estimateTextWidth(text, dimheight)
         val sukima = 0.5 * scale
-        val movement = sukima + lineLength
-        val hataage = -3 * scale
-        val habayose = -lineLength * 0.05
+        val flagLength = if (text.isNotEmpty()) textWidth + (dimheight * 0.4) else 2.5 * scale
         return OuterPoints(
-            pointA = leftP.offset(rightP, hataage),
-            pointB = rightP.offset(leftP, movement),
-            offsetH = habayose
+            pointA = anchor.offset(away, -(sukima + flagLength)),
+            pointB = anchor.offset(away, -sukima),
+            offsetH = 0.0,
         )
     }
 
