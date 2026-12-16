@@ -171,15 +171,18 @@ def synthesize_circle_candidates(items, triangles):
                 ang_pen = 0.0 if angle_deg == 0.0 else 0.25
                 for u in (0.2, 0.5, 0.8):
                     bx, by = a[0] + dx * u, a[1] + dy * u
-                    for reach in (1.6, 2.2, 2.9, 3.6):
+                    for reach in (1.4, 1.8, 2.2):
                         px, py = bx + rx * r * reach, by + ry * r * reach
+                        leader_len = math.hypot(px - pc[0], py - pc[1])
+                        if leader_len > r * 4.0:
+                            continue
                         own_clr = min(point_seg_dist(px, py, e[0][0], e[0][1], e[1][0], e[1][1]) for e in edges) - r
                         own_pen = 108.0 if own_clr < -r * 0.04 else 0.0
                         in_other = any(
                             t2.get("num") != num and len(t2.get("vertices", [])) == 3 and point_in_triangle(px, py, t2["vertices"])
                             for t2 in triangles
                         )
-                        pref = 2.2 + ang_pen + (0.3 if u == 0.5 else 0.0) + (reach - 1.6) * 0.6 + own_pen + (4.0 if in_other else 0.0)
+                        pref = 2.2 + ang_pen + (0.3 if u == 0.5 else 0.0) + (reach - 1.4) * 1.0 + (leader_len / max(r, 1e-6)) * 0.5 + own_pen + (4.0 if in_other else 0.0)
                         tip_end = offset_toward(px, py, pc[0], pc[1], r)
                         ci = len(cands)
                         cands.append({
