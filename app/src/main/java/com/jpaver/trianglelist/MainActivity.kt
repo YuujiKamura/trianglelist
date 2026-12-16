@@ -300,6 +300,7 @@ class MainActivity : AppCompatActivity(),
                         // Use reader to perform file reading/parsing
                         parseCSV(reader)
                     }
+                    UsageTracker.logLoadCsv(trianglelist.size())
                 } catch (e: IOException) {
                     e.printStackTrace()
                 }
@@ -359,6 +360,7 @@ class MainActivity : AppCompatActivity(),
             "Mode: deductionMode=$deductionMode, autoArrange=$autoArrange\n$tri\n$ded"
         }
         CrashDiagnostics.log("onCreate")
+        UsageTracker.init(applicationContext)
         runCatching {
             assets.open("human_rhythm_profile.json").bufferedReader(Charsets.UTF_8).use {
                 com.jpaver.trianglelist.label.SolverProfilePolicy.active =
@@ -782,6 +784,7 @@ class MainActivity : AppCompatActivity(),
                 com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = next
                 item.isChecked = next
                 prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, next) }
+                UsageTracker.logAutoArrangeToggle(next)
                 myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
                 myview.invalidate()
                 return true
@@ -2493,7 +2496,10 @@ class MainActivity : AppCompatActivity(),
                                 }
                             },
                         )
-                        if (saved) showToast(getString(R.string.drawing_saved, format.name))
+                        if (saved) {
+                            UsageTracker.logExport(format.name, trianglelist.size(), com.jpaver.trianglelist.label.LabelArrangePolicy.enabled)
+                            showToast(getString(R.string.drawing_saved, format.name))
+                        }
                     }
                     return@let
                 }
@@ -2501,11 +2507,18 @@ class MainActivity : AppCompatActivity(),
                 // 保存処理
                 contentResolver.openOutputStream(uri)?.use { outputStream ->
                     when (fileType) {
-                        "CSV" -> writeCSV(BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")))
-                        "PDF" -> savePDF(outputStream)
+                        "CSV" -> {
+                            writeCSV(BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")))
+                            UsageTracker.logExport("CSV", trianglelist.size(), com.jpaver.trianglelist.label.LabelArrangePolicy.enabled)
+                        }
+                        "PDF" -> {
+                            savePDF(outputStream)
+                            UsageTracker.logExport("PDF", trianglelist.size(), com.jpaver.trianglelist.label.LabelArrangePolicy.enabled)
+                        }
                         "XLSX" -> {
                             val xlsxWriter = XlsxWriter()
                             xlsxWriter.write(outputStream, trianglelist, myDeductionList, rosenname)
+                            UsageTracker.logExport("XLSX", trianglelist.size(), com.jpaver.trianglelist.label.LabelArrangePolicy.enabled)
                         }
                         else -> {}
                     }
@@ -3423,6 +3436,7 @@ class MainActivity : AppCompatActivity(),
                 parseCSV(reader)
                 setTitles()
             }
+            UsageTracker.logLoadCsv(trianglelist.size())
         } catch (e: IOException) {
             e.printStackTrace()
         }

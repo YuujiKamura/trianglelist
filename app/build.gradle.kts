@@ -131,6 +131,7 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.2.1")
     implementation("com.google.android.material:material:1.14.0-alpha08")
     implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("com.google.firebase:firebase-analytics:22.1.2")
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation("org.apache.poi:poi-ooxml:5.4.1")
     testImplementation("junit:junit:4.13.2")
