@@ -126,6 +126,7 @@ private class LiveModelState(
         require(csvText.isNotEmpty()) { "No CSV loaded. Run: load <csv_path>" }
         if (!explicitOut.isNullOrBlank()) outDxfPath = explicitOut
         val t0 = System.nanoTime()
+        com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = arrangeLabels
         val solver = solverCmd?.let { ExternalProcessSolver(it) }
         val dxf = WebDrawingExport.buildDxfText(
             csv = csvText,
