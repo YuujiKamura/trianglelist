@@ -116,6 +116,14 @@ private class LiveModelState(
                 "solverCmd" -> solverCmd = if (v == "builtin" || v.isEmpty()) null else v
                 "bandGapMm" -> conventions = conventions.copy(bandGapMm = v.toDouble())
                 "inkMarginFactor" -> conventions = conventions.copy(routeInkMarginFactor = v.toDouble())
+                "seamTextMm" -> conventions = conventions.copy(seamTextMm = v.toDouble())
+                "seamPaddingMm" -> conventions = conventions.copy(seamPaddingMm = v.toDouble())
+                "seamExtensionMm" -> conventions = conventions.copy(seamExtensionMm = v.toDouble())
+                "repeatSeamDimension" -> conventions = conventions.copy(repeatSeamDimension = v.toBoolean())
+                "flagGapFactor" -> com.jpaver.trianglelist.label.DimensionLayout.flagGapFactor = v.toDouble()
+                "flagPadFactor" -> com.jpaver.trianglelist.label.DimensionLayout.flagPadFactor = v.toDouble()
+                "flagFallbackFactor" -> com.jpaver.trianglelist.label.DimensionLayout.flagFallbackFactor = v.toDouble()
+                "inwardShiftRatio" -> com.jpaver.trianglelist.label.DimensionLayout.inwardShiftRatio = v.toDouble()
                 "aicadPort" -> aicadPort = v.toInt()
                 else -> error("Unknown policy key: $k")
             }

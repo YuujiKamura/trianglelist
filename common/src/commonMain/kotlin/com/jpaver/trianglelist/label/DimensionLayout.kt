@@ -28,6 +28,12 @@ data class DimensionPlacement(
  */
 object DimensionLayout {
 
+    // 実行時（LiveModelCP等）にリビルドなしで差し替え可能な配置係数
+    var flagGapFactor: Double = 0.5
+    var flagPadFactor: Double = 0.4
+    var flagFallbackFactor: Double = 2.5
+    var inwardShiftRatio: Double = 0.1
+
     // horizontal (DimOnPath と同じ int コード、CSV 永続化済みのため変更不可)
     const val CENTER = 0
     const val INRIGHT = 1
@@ -95,7 +101,7 @@ object DimensionLayout {
             }
         } else {
             val lineLength = leftP.lengthTo(rightP)
-            val habayose = lineLength * 0.1
+            val habayose = lineLength * inwardShiftRatio
 
             when (horizontal) {
                 CENTER -> {}
@@ -187,8 +193,8 @@ object DimensionLayout {
         scale: Double,
     ): OuterPoints {
         val textWidth = estimateTextWidth(text, dimheight)
-        val sukima = 0.5 * scale
-        val flagLength = if (text.isNotEmpty()) textWidth + (dimheight * 0.4) else 2.5 * scale
+        val sukima = flagGapFactor * scale
+        val flagLength = if (text.isNotEmpty()) textWidth + (dimheight * flagPadFactor) else flagFallbackFactor * scale
         return OuterPoints(
             pointA = anchor.offset(away, -(sukima + flagLength)),
             pointB = anchor.offset(away, -sukima),
