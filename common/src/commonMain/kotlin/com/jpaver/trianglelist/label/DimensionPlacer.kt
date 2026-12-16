@@ -312,13 +312,18 @@ object DimensionPlacer {
         val d = pc.lengthTo(pn)
         val currentClearance = ownClearance(t, pn, radius)
         val current = candidate(pn, keepTip, 0.0)
-        // 中にある丸は、収まる中の位置だけから選ぶ
-        if (t.containsPoint(pn)) return if (currentClearance >= -radius * 0.02) listOf(current) else listOf(current) + insideOptions(t, radius).map { p ->
-            (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.5)
+        // 中にある丸が辺に掛かる場合、内側に収まる場所があればそこから、無ければ外周の自由辺の外側へ出す
+        if (t.containsPoint(pn)) {
+            if (currentClearance >= -radius * 0.02) return listOf(current)
+            val inside = insideOptions(t, radius).map { p ->
+                (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.5)
+            }
+            if (inside.isNotEmpty()) return listOf(current) + inside
+            return listOf(current) + freeEdgeOutsideOptions(t, radius, ::candidate)
         }
         if (d <= radius * 2) return listOf(current) + insideOptions(t, radius).map { p ->
             (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.5)
-        }
+        } + freeEdgeOutsideOptions(t, radius, ::candidate)
         val base = kotlin.math.atan2(pn.y - pc.y, pn.x - pc.x)
         val places = CIRCLE_TURNS.flatMap { turn -> CIRCLE_REACH.map { turn to it } }.mapNotNull { (turn, reach) ->
             val a = base + turn * kotlin.math.PI / 180
@@ -327,12 +332,47 @@ object DimensionPlacer {
         }
         return listOf(current) + insideOptions(t, radius).map { p ->
             (p to null) to LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), -1.0)
-        } + places.flatMap { (p, turn, reach) ->
+        } + freeEdgeOutsideOptions(t, radius, ::candidate) + places.flatMap { (p, turn, reach) ->
             TIPS.mapNotNull { w ->
                 if (turn == 0.0 && reach == 1.0 && w.contentEquals(keepTip)) null
                 else candidate(p, w, kotlin.math.abs(turn) / 15 * 0.6 + (reach - 1) * 3)
             }
         }
+    }
+
+    /** 自由辺（他と未接続の外周辺）の法線方向外側へ、寸法文字を避けて頂点寄りに短く出す候補。 */
+    private fun freeEdgeOutsideOptions(
+        t: Triangle,
+        radius: Double,
+        makeCandidate: (PointXY, DoubleArray?, Double) -> Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate>,
+    ): List<Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate>> {
+        val edges = t.edges()
+        val freeFlags = listOf(t.parentnumber <= 0, t.node.b == null, t.node.c == null)
+        val targetEdges = edges.indices.filter { freeFlags[it] }.ifEmpty { edges.indices.toList() }
+        val pc = t.pointcenter
+        val out = mutableListOf<Pair<Pair<PointXY, DoubleArray?>, LabelPlacer.Candidate>>()
+        for (idx in targetEdges) {
+            val e = edges[idx]
+            val dx = e.right.x - e.left.x
+            val dy = e.right.y - e.left.y
+            val len = kotlin.math.hypot(dx, dy)
+            if (len < 1e-9) continue
+            var nx = -dy / len
+            var ny = dx / len
+            val mid = PointXY((e.left.x + e.right.x) * 0.5, (e.left.y + e.right.y) * 0.5)
+            if ((mid.x - pc.x) * nx + (mid.y - pc.y) * ny < 0) {
+                nx = -nx; ny = -ny
+            }
+            for (u in listOf(0.25, 0.75, 0.5)) {
+                val base = PointXY(e.left.x + dx * u, e.left.y + dy * u)
+                for (reach in listOf(1.6, 2.3)) {
+                    val p = PointXY(base.x + nx * radius * reach, base.y + ny * radius * reach)
+                    val pref = 2.0 + (if (u == 0.5) 0.4 else 0.0) + (reach - 1.6)
+                    out += makeCandidate(p, null, pref)
+                }
+            }
+        }
+        return out
     }
 
     private fun boxOf(text: String, h: Double, verticalDxf: Int, angle: Double, anchor: PointXY) =
