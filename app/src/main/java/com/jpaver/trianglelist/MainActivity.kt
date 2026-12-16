@@ -205,7 +205,6 @@ class MainActivity : AppCompatActivity(),
         get() = session.dedlist
         set(value) { session.dedlist = value }
 
-    private lateinit var labelPreview: LabelPreview
     private var previewUndo: Pair<TriangleList, TriangleList>? = null
     private var trilistUndo: TriangleList = TriangleList()
         set(value) {
@@ -425,14 +424,6 @@ class MainActivity : AppCompatActivity(),
 
         myDeductionList = DeductionList()
 
-        labelPreview = LabelPreview(this, myview, prefSetting, { trianglelist }) { result, screen ->
-            trilistUndo = trianglelist.clone()
-            previewUndo = trilistUndo to screen
-            trianglelist.copyLabelsFrom(result)
-            fab_undo.backgroundTintList = getColorStateList(R.color.colorLime)
-            requestAutosave()
-            showToast(getString(R.string.preview_applied))
-        }
         fabController()
 
     }
@@ -460,7 +451,6 @@ class MainActivity : AppCompatActivity(),
         initSpinner(tArray)
 
         checkInitialAffordance()
-        labelPreview.offer()
     }
 
     /** 初回状態では、操作通知を重ねず、辺のパルス表示で接続先を示す。 */
@@ -610,7 +600,6 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onPause(){
-        if (labelPreview.active) labelPreview.dismiss()
         super.onPause()
     }
 
@@ -785,10 +774,6 @@ class MainActivity : AppCompatActivity(),
             }
             R.id.action_text_size_mm -> {
                 showDrawingTextSizeDialog()
-                return true
-            }
-            R.id.action_label_preview -> {
-                labelPreview.start()
                 return true
             }
             R.id.action_auto_arrange -> {
@@ -1910,7 +1895,6 @@ class MainActivity : AppCompatActivity(),
                     myview.stopEdgePulse()
                     showToast(getString(R.string.triangle_added))
                     prefSetting.edit { putBoolean("has_added_first_triangle", true) }
-                    labelPreview.offer()
                 } else {
                     showToast(getString(R.string.triangle_added))
                 }
@@ -3306,7 +3290,6 @@ class MainActivity : AppCompatActivity(),
         deductionMode = true
         editorResetBy(trianglelist)
         flipDeductionMode()
-        if (isViewAttached) labelPreview.offer()
     }
 
     private fun setAllTextSize(textsize:Float){
@@ -3446,7 +3429,6 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onNewIntent(intent: Intent) {
-        labelPreview.dismiss()
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
     }
