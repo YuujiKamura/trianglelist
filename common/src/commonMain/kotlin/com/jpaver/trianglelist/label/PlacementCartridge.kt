@@ -15,12 +15,36 @@ fun interface PlacementSolver {
  * 外部ソルバーは座標変換や DXF 規約を知らずにこのスナップショットだけを見て選択を行う。
  */
 class PlacementScene(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val textHeightMm: Double,
     val weights: LabelPlacer.Weights,
     val obstacles: LabelPlacer.Obstacles,
     val items: List<LabelPlacer.Item>,
+    val triangles: List<TriangleContext> = emptyList(),
 ) {
+    data class TriangleContext(
+        val num: Int,
+        val vertices: List<PointXY>,
+        val center: PointXY,
+        val area: Double,
+        val sharedEdges: List<Boolean>,
+        val circle: PointXY,
+        val circleRadius: Double,
+        val circleMovedByUser: Boolean,
+        val dims: List<DimContext> = emptyList(),
+    )
+
+    data class DimContext(
+        val id: String,
+        val side: Int,
+        val horizontal: Int,
+        val vertical: Int,
+        val lift: Int,
+        val slide: Int,
+        val manual: Boolean,
+        val textWidth: Double,
+    )
+
     fun toJson(): String {
         val sb = StringBuilder(4096)
         sb.append('{')
@@ -32,6 +56,12 @@ class PlacementScene(
         sb.append("\"obstacles\":")
         appendObstacles(sb, obstacles)
         sb.append(',')
+        sb.append("\"triangles\":[")
+        triangles.forEachIndexed { idx, tri ->
+            if (idx > 0) sb.append(',')
+            appendTriangle(sb, tri)
+        }
+        sb.append("],")
         sb.append("\"items\":[")
         items.forEachIndexed { idx, item ->
             if (idx > 0) sb.append(',')
@@ -39,6 +69,35 @@ class PlacementScene(
         }
         sb.append("]}")
         return sb.toString()
+    }
+
+    private fun appendTriangle(sb: StringBuilder, tri: TriangleContext) {
+        sb.append('{')
+        sb.append("\"num\":").append(tri.num).append(',')
+        sb.append("\"vertices\":[")
+        tri.vertices.forEachIndexed { i, p ->
+            if (i > 0) sb.append(',')
+            sb.append('[').append(fmtNum(p.x)).append(',').append(fmtNum(p.y)).append(']')
+        }
+        sb.append("],\"center\":[").append(fmtNum(tri.center.x)).append(',').append(fmtNum(tri.center.y)).append("],")
+        sb.append("\"area\":").append(fmtNum(tri.area)).append(',')
+        sb.append("\"sharedEdges\":[").append(tri.sharedEdges.joinToString(",")).append("],")
+        sb.append("\"circle\":[").append(fmtNum(tri.circle.x)).append(',').append(fmtNum(tri.circle.y)).append("],")
+        sb.append("\"circleRadius\":").append(fmtNum(tri.circleRadius)).append(',')
+        sb.append("\"circleMovedByUser\":").append(tri.circleMovedByUser).append(',')
+        sb.append("\"dims\":[")
+        tri.dims.forEachIndexed { i, d ->
+            if (i > 0) sb.append(',')
+            sb.append("{\"id\":"); appendJsonString(sb, d.id)
+            sb.append(",\"side\":").append(d.side)
+            sb.append(",\"horizontal\":").append(d.horizontal)
+            sb.append(",\"vertical\":").append(d.vertical)
+            sb.append(",\"lift\":").append(d.lift)
+            sb.append(",\"slide\":").append(d.slide)
+            sb.append(",\"manual\":").append(d.manual)
+            sb.append(",\"textWidth\":").append(fmtNum(d.textWidth)).append('}')
+        }
+        sb.append("]}")
     }
 
     private fun appendWeights(sb: StringBuilder, w: LabelPlacer.Weights) {
@@ -136,13 +195,24 @@ class PlacementScene(
 }
 
 /**
- * カートリッジが返す候補選択結果。自由座標改変を許さず candidateIndex のみを返す。
+ * カートリッジが返す候補選択結果。candidateIndex に加え、任意の直接座標・配置指定 (directMoves) も受け取れる。
  */
 data class PlacementResult(
     val cartridgeId: String,
     val elapsedMs: Long = 0L,
     val choices: Map<String, Int>,
+    val directMoves: Map<String, DirectMove> = emptyMap(),
 ) {
+    data class DirectMove(
+        val code: Int? = null,
+        val lift: Int? = null,
+        val slide: Int? = null,
+        val vertical: Int? = null,
+        val flip: Boolean = false,
+        val circle: PointXY? = null,
+        val tip: DoubleArray? = null,
+    )
+
     /**
      * 厳格バリデーション付きで各 item の選択インデックス列へ解決する。
      * 範囲外の候補インデックスは即座に拒否する (サイレントフォールバック禁止)。
@@ -180,7 +250,37 @@ data class PlacementResult(
                 }
                 choices[key] = asInt
             }
-            return PlacementResult(cartridgeId = cartridgeId, elapsedMs = elapsedMs, choices = choices)
+            val directMoves = LinkedHashMap<String, DirectMove>()
+            val rawDirect = root["directMoves"] ?: root["overrides"]
+            if (rawDirect is Map<*, *>) {
+                for ((k, v) in rawDirect) {
+                    val key = k as? String ?: continue
+                    val m = v as? Map<*, *> ?: continue
+                    val circleArr = m["circle"] as? List<*>
+                    val circlePt = if (circleArr != null && circleArr.size >= 2) {
+                        val x = (circleArr[0] as? Number)?.toDouble()
+                        val y = (circleArr[1] as? Number)?.toDouble()
+                        if (x != null && y != null) PointXY(x, y) else null
+                    } else null
+                    val tipArr = m["tip"] as? List<*>
+                    val tipWeights = if (tipArr != null && tipArr.size >= 3) {
+                        val w0 = (tipArr[0] as? Number)?.toDouble()
+                        val w1 = (tipArr[1] as? Number)?.toDouble()
+                        val w2 = (tipArr[2] as? Number)?.toDouble()
+                        if (w0 != null && w1 != null && w2 != null) doubleArrayOf(w0, w1, w2) else null
+                    } else null
+                    directMoves[key] = DirectMove(
+                        code = (m["code"] as? Number)?.toInt(),
+                        lift = (m["lift"] as? Number)?.toInt(),
+                        slide = (m["slide"] as? Number)?.toInt(),
+                        vertical = (m["vertical"] as? Number)?.toInt(),
+                        flip = (m["flip"] as? Boolean) ?: false,
+                        circle = circlePt,
+                        tip = tipWeights,
+                    )
+                }
+            }
+            return PlacementResult(cartridgeId = cartridgeId, elapsedMs = elapsedMs, choices = choices, directMoves = directMoves)
         }
     }
 }

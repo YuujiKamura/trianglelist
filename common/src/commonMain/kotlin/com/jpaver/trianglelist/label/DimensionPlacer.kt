@@ -86,6 +86,7 @@ object DimensionPlacer {
         val circles = mutableListOf<Pair<PointXY, Double>>()
         val boxes = mutableListOf<LabelBox>()
         val items = mutableListOf<LabelPlacer.Item>()
+        val triangles = mutableListOf<PlacementScene.TriangleContext>()
         val keys = mutableListOf<Triple<Triangle, Int, Int>>() // (図形, 番号, 辺)
         val optionsOf = mutableListOf<List<Option>>()
 
@@ -109,6 +110,7 @@ object DimensionPlacer {
                 return@forEachItemIndexed
             }
             val seamA = num in seamSideA && specs.none { it.side == 0 }
+            val dimContexts = mutableListOf<PlacementScene.DimContext>()
             for (spec in if (seamA) listOf(shape.sideADimensionSpec()) + specs else specs) {
                 if (spec.side == SIDE_SOKUTEN) {
                     // 書き出しと同じ測点名の位置 (Triangle.sokutenSpec)
@@ -121,6 +123,17 @@ object DimensionPlacer {
                 val origVertical = vertical(shape, side)
                 val current = Option(horizontal(shape, side), lift(shape, side), slide(shape, side))
                 val manual = shape.dim.flag.getOrNull(side)?.isMovedByUser == true
+                val baseBox = boxOf(spec.text, h, spec.place.verticalDxf, spec.angle, spec.place.dimpoint)
+                dimContexts += PlacementScene.DimContext(
+                    id = "dim:$num:$side",
+                    side = side,
+                    horizontal = current.code,
+                    vertical = origVertical,
+                    lift = current.lift,
+                    slide = current.slide,
+                    manual = manual,
+                    textWidth = baseBox.widthMm,
+                )
                 val options = if (manual) manualOptions(current.code) else OPTIONS
                 val span = if (side == 0 && !manual && viewRight(num) != null) shape.doubleSectionSpan() else null
                 val candidates = options.map { o ->
@@ -156,6 +169,17 @@ object DimensionPlacer {
                 optionsOf += options
                 keys += Triple(shape, num, side)
             }
+            triangles += PlacementScene.TriangleContext(
+                num = num,
+                vertices = listOf(shape.point[0], shape.pointAB, shape.pointBC),
+                center = shape.pointcenter,
+                area = shape.getArea().toDouble(),
+                sharedEdges = listOf(shape.parentnumber > 0, shape.node.b != null, shape.node.c != null),
+                circle = shape.pointnumber,
+                circleRadius = radius,
+                circleMovedByUser = shape.pointNumber.flag.isMovedByUser,
+                dims = dimContexts,
+            )
         }
 
         val circleItems = escaped.map { (num, t) ->
@@ -166,12 +190,11 @@ object DimensionPlacer {
 
         val obstacles = LabelPlacer.Obstacles(segments, circles, boxes)
         building?.let { ExportWork.active?.add(ExportWork.DIM_CANDIDATES, it) }
-        val chosen = if (solver != null) {
-            val scene = PlacementScene(textHeightMm = h, weights = weights, obstacles = obstacles, items = items)
-            solver.solve(scene).resolveChosenIndices(items)
-        } else {
-            LabelPlacer.solve(items, obstacles, h, weights)
+        val result = solver?.let {
+            val scene = PlacementScene(textHeightMm = h, weights = weights, obstacles = obstacles, items = items, triangles = triangles)
+            it.solve(scene)
         }
+        val chosen = result?.resolveChosenIndices(items) ?: LabelPlacer.solve(items, obstacles, h, weights)
         explain?.let { id ->
             val i = items.indexOfFirst { it.id == id }
             if (i >= 0) {
@@ -182,13 +205,23 @@ object DimensionPlacer {
             val (shape, num, side) = keys[i]
             val from = horizontal(shape, side)
             val to = optionsOf[i][chosen[i]]
-            val nextVert = if (to.flip) flipVertical(vertical(shape, side)) else null
-            if (from == to.code && lift(shape, side) == to.lift && slide(shape, side) == to.slide && nextVert == null) null
-            else Move(num, side, from, to.code, to.lift, to.slide, vertical = nextVert)
+            val dm = result?.directMoves?.get("dim:$num:$side")
+            val toCode = dm?.code ?: to.code
+            val toLift = dm?.lift ?: to.lift
+            val toSlide = dm?.slide ?: to.slide
+            val origVert = vertical(shape, side)
+            val nextVert = dm?.vertical ?: if (dm?.flip == true || (dm == null && to.flip)) flipVertical(origVert) else null
+            if (from == toCode && lift(shape, side) == toLift && slide(shape, side) == toSlide && nextVert == null) null
+            else Move(num, side, from, toCode, toLift, toSlide, vertical = nextVert)
         }
         val circleMoves = circleItems.mapIndexedNotNull { k, (num, _, places) ->
-            val c = chosen[keys.size + k]
-            if (c == 0) null else Move(num, SIDE_CIRCLE, 0, 0, circle = places[c].first, tip = places[c].second)
+            val dm = result?.directMoves?.get("circle:$num")
+            if (dm?.circle != null) {
+                Move(num, SIDE_CIRCLE, 0, 0, circle = dm.circle, tip = dm.tip)
+            } else {
+                val c = chosen[keys.size + k]
+                if (c == 0) null else Move(num, SIDE_CIRCLE, 0, 0, circle = places[c].first, tip = places[c].second)
+            }
         }
         return dimMoves + circleMoves
     }
