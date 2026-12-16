@@ -102,6 +102,91 @@ def seg_hits_circle(seg, circle):
     return math.hypot(cx - px, cy - py) < r * 0.92
 
 
+def point_seg_dist(px, py, x1, y1, x2, y2):
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-12:
+        return math.hypot(px - x1, py - y1)
+    u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    return math.hypot(px - (x1 + u * dx), py - (y1 + u * dy))
+
+
+def point_in_triangle(px, py, verts):
+    (x1, y1), (x2, y2), (x3, y3) = verts
+    d1 = (px - x2) * (y1 - y2) - (x1 - x2) * (py - y2)
+    d2 = (px - x3) * (y2 - y3) - (x2 - x3) * (py - y3)
+    d3 = (px - x1) * (y3 - y1) - (x3 - x1) * (py - y1)
+    has_neg = (d1 < 0) or (d2 < 0) or (d3 < 0)
+    has_pos = (d1 > 0) or (d2 > 0) or (d3 > 0)
+    return not (has_neg and has_pos)
+
+
+def offset_toward(px, py, tx, ty, dist):
+    dx, dy = tx - px, ty - py
+    ln = math.hypot(dx, dy)
+    if ln < 1e-9:
+        return (px, py)
+    return (px + dx / ln * dist, py + dy / ln * dist)
+
+
+def synthesize_circle_candidates(items, triangles):
+    tri_by_num = {int(t["num"]): t for t in triangles if "num" in t}
+    synth_coords = {}
+    for idx, it in enumerate(items):
+        item_id = it.get("id", "")
+        if not item_id.startswith("circle:"):
+            continue
+        try:
+            num = int(item_id.split(":", 1)[1])
+        except ValueError:
+            continue
+        tri = tri_by_num.get(num)
+        if not tri or tri.get("circleMovedByUser"):
+            continue
+        verts = tri.get("vertices", [])
+        if len(verts) != 3:
+            continue
+        edges = [(verts[0], verts[1]), (verts[1], verts[2]), (verts[2], verts[0])]
+        shared = tri.get("sharedEdges", [False, False, False])
+        free_indices = [ei for ei in range(3) if not (ei < len(shared) and shared[ei])]
+        if not free_indices:
+            free_indices = [0, 1, 2]
+        pc = tri.get("center", [0.0, 0.0])
+        r = float(tri.get("circleRadius", 1.0))
+        cands = it.setdefault("candidates", [])
+        for ei in free_indices:
+            a, b = edges[ei]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            ln = math.hypot(dx, dy)
+            if ln < 1e-9:
+                continue
+            nx, ny = -dy / ln, dx / ln
+            mx, my = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
+            if (mx - pc[0]) * nx + (my - pc[1]) * ny < 0.0:
+                nx, ny = -nx, -ny
+            for u in (0.2, 0.5, 0.8):
+                bx, by = a[0] + dx * u, a[1] + dy * u
+                for reach in (1.6, 2.2, 2.9, 3.6):
+                    px, py = bx + nx * r * reach, by + ny * r * reach
+                    own_clr = min(point_seg_dist(px, py, e[0][0], e[0][1], e[1][0], e[1][1]) for e in edges) - r
+                    own_pen = 108.0 if own_clr < -r * 0.04 else 0.0
+                    in_other = any(
+                        t2.get("num") != num and len(t2.get("vertices", [])) == 3 and point_in_triangle(px, py, t2["vertices"])
+                        for t2 in triangles
+                    )
+                    pref = 2.2 + (0.3 if u == 0.5 else 0.0) + (reach - 1.6) * 0.6 + own_pen + (4.0 if in_other else 0.0)
+                    tip_end = offset_toward(px, py, pc[0], pc[1], r)
+                    ci = len(cands)
+                    cands.append({
+                        "index": ci,
+                        "boxes": [[px, py, r * 2.0, r * 2.0, 0.0]],
+                        "leaders": [[pc[0], pc[1], tip_end[0], tip_end[1]]],
+                        "preference": pref,
+                    })
+                    synth_coords[(idx, ci)] = [px, py]
+    return synth_coords
+
+
 def main():
     t0 = time.time()
     scene = json.load(sys.stdin)
@@ -110,6 +195,8 @@ def main():
     obs_boxes = obs.get("boxes", [])
     obs_circles = obs.get("circles", [])
     obs_segs = obs.get("segments", [])
+    triangles = scene.get("triangles", [])
+    synth_circle_coords = synthesize_circle_candidates(items, triangles)
     weights = scene.get("weights", {})
     text_h = max(1e-3, float(scene.get("textHeightMm", 10.0)))
     touch_tol = text_h * float(weights.get("touchRatio", 0.02))
@@ -333,12 +420,26 @@ def main():
         if not changed:
             break
 
-    choices = {items[i]["id"]: chosen[i] for i in range(n)}
+    choices = {}
+    direct_moves = {}
+    for i in range(n):
+        item_id = items[i]["id"]
+        c_idx = chosen[i]
+        if (i, c_idx) in synth_circle_coords:
+            choices[item_id] = 0
+            direct_moves[item_id] = {
+                "circle": synth_circle_coords[(i, c_idx)],
+                "tip": None,
+            }
+        else:
+            choices[item_id] = c_idx
+
     json.dump(
         {
-            "cartridgeId": "python:human-rhythm-v1",
+            "cartridgeId": "python:human-rhythm-v2",
             "elapsedMs": int((time.time() - t0) * 1000),
             "choices": choices,
+            "directMoves": direct_moves,
         },
         sys.stdout,
     )
