@@ -103,8 +103,19 @@ class MainActivity : AppCompatActivity(),
 
     private lateinit var bindingMain: ActivityMainBinding
 
-    private lateinit var autoLayoutPassStore: AutoLayoutPassStore
-    private lateinit var billingManager: BillingManager
+    private data class PendingExportRequest(
+        val fileExtension: String,
+        val title: String,
+        val fileType: String,
+        val mimeType: String,
+    )
+
+    internal lateinit var autoLayoutPassStore: AutoLayoutPassStore
+    internal lateinit var billingManager: BillingManager
+    internal var launchPassPurchase: (String) -> Unit = { productId ->
+        billingManager.launchPurchase(this, productId)
+    }
+    private var pendingExportAfterPurchase: PendingExportRequest? = null
     private lateinit var myview: MyView
 
     lateinit var fab_replace: FloatingActionButton
@@ -200,7 +211,7 @@ class MainActivity : AppCompatActivity(),
     // ライフサイクルでは死なず、プロセスと一緒に死ぬ = 「CSV から復元すべき唯一の瞬間」と一致する。
     // 既存の呼び出し (数百箇所) をそのまま生かすため、この 2 つは委譲プロパティにしてある。
     private val session: DrawingSessionViewModel by viewModels()
-    private var trianglelist: TriangleList
+    internal var trianglelist: TriangleList
         get() = session.trilist
         set(value) { session.trilist = value }
     private var myDeductionList: DeductionList
@@ -431,13 +442,12 @@ class MainActivity : AppCompatActivity(),
         billingManager = BillingManager(
             context = this,
             passStore = autoLayoutPassStore,
-            onPassGranted = {
-                runOnUiThread {
-                    showToast(getString(R.string.autolayout_pass_granted, autoLayoutPassStore.remainingDaysCeil()))
-                }
-            },
+            onPassGranted = { handlePassGranted() },
             onPurchaseError = { msg ->
-                runOnUiThread { showToast(msg) }
+                runOnUiThread {
+                    pendingExportAfterPurchase = null
+                    showToast(msg)
+                }
             },
         ).also { it.startConnection() }
 
@@ -766,7 +776,27 @@ class MainActivity : AppCompatActivity(),
         createNew()
     }
 
-    private fun launchIntentBasedOnFileType(fileType: String, mimeType: String, fileExtension: String) {
+    internal fun handlePassGranted() {
+        runOnUiThread {
+            setAutoArrangeEnabled(true)
+            showToast(getString(R.string.autolayout_pass_granted, autoLayoutPassStore.remainingDaysCeil()))
+            val pending = pendingExportAfterPurchase
+            pendingExportAfterPurchase = null
+            if (pending != null && !isFinishing && !isDestroyed) {
+                showExportDialog(pending.fileExtension, pending.title, pending.fileType, pending.mimeType)
+            }
+        }
+    }
+
+    internal fun setAutoArrangeEnabled(enabled: Boolean) {
+        com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = enabled
+        prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, enabled) }
+        invalidateOptionsMenu()
+        myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
+        myview.invalidate()
+    }
+
+    internal fun launchIntentBasedOnFileType(fileType: String, mimeType: String, fileExtension: String) {
         when (fileType) {
             "CSV", "XLSX" -> {
                 launchCreateDocumentIntent(fileType, mimeType, fileExtension)
@@ -974,13 +1004,11 @@ class MainActivity : AppCompatActivity(),
         primaryAction.setOnClickListener {
             dialog.dismiss()
             if (selectedPassMode) {
-                billingManager.launchPurchase(this, AutoLayoutPassStore.PRODUCT_30D)
+                pendingExportAfterPurchase = PendingExportRequest(fileExtension, title, fileType, mimeType)
+                launchPassPurchase(AutoLayoutPassStore.PRODUCT_30D)
             } else {
-                com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = false
-                prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, false) }
-                invalidateOptionsMenu()
-                myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
-                myview.invalidate()
+                pendingExportAfterPurchase = null
+                setAutoArrangeEnabled(false)
                 showExportDialog(fileExtension, title, fileType, mimeType)
             }
         }
@@ -995,6 +1023,8 @@ class MainActivity : AppCompatActivity(),
         }
         recoveryLink.setOnClickListener {
             showPassRecoveryDialog {
+                pendingExportAfterPurchase = null
+                setAutoArrangeEnabled(true)
                 dialog.dismiss()
                 showExportDialog(fileExtension, title, fileType, mimeType)
             }
