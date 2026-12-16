@@ -63,8 +63,8 @@ class DimensionLayoutTest {
         val p = DimensionLayout.layout(PointXY(0f, 0f), PointXY(10f, 0f), vertical = 1, horizontal = DimensionLayout.OUTERLEFT, scale = 1.0)
         assertPoint(-3.0, 0.0, p.pointA, "pointA")
         assertPoint(-0.5, 0.0, p.pointB, "pointB")
-        assertEquals(0.0, p.offsetH, eps)
-        assertPoint(-1.75, 0.0, p.dimpoint, "dimpoint")
+        assertEquals(-0.5, p.offsetH, eps)
+        assertPoint(-2.25, 0.0, p.dimpoint, "dimpoint")
     }
 
     @Test

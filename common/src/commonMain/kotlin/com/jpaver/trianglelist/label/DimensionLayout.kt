@@ -108,7 +108,11 @@ object DimensionLayout {
                 INRIGHT -> offsetH = -habayose
                 INLEFT -> offsetH = habayose
                 OUTERRIGHT -> {
-                    val outer = flagSpan(rightP, leftP, text, dimheight, scale)
+                    val outer = if (SolverProfilePolicy.active.useTextWidthForDimFlags) {
+                        flagSpan(rightP, leftP, text, dimheight, scale)
+                    } else {
+                        pointsOuter(rightP, leftP, lineLength, scale)
+                    }
                     pointA = outer.pointA
                     pointB = outer.pointB
                     offsetH = outer.offsetH
@@ -119,7 +123,11 @@ object DimensionLayout {
                     v = 0
                 }
                 OUTERLEFT -> {
-                    val outer = flagSpan(leftP, rightP, text, dimheight, scale)
+                    val outer = if (SolverProfilePolicy.active.useTextWidthForDimFlags) {
+                        flagSpan(leftP, rightP, text, dimheight, scale)
+                    } else {
+                        pointsOuter(leftP, rightP, lineLength, scale)
+                    }
                     pointA = outer.pointA
                     pointB = outer.pointB
                     offsetH = outer.offsetH
@@ -199,6 +207,24 @@ object DimensionLayout {
             pointA = anchor.offset(away, -(sukima + flagLength)),
             pointB = anchor.offset(away, -sukima),
             offsetH = 0.0,
+        )
+    }
+
+    // 既定の DimOnPath 互換旗揚げ式 (useTextWidthForDimFlags=false 時)
+    private fun pointsOuter(
+        leftP: PointXY,
+        rightP: PointXY,
+        lineLength: Double,
+        scale: Double,
+    ): OuterPoints {
+        val sukima = 0.5 * scale
+        val movement = sukima + lineLength
+        val hataage = -3 * scale
+        val habayose = -lineLength * 0.05
+        return OuterPoints(
+            pointA = leftP.offset(rightP, hataage),
+            pointB = rightP.offset(leftP, movement),
+            offsetH = habayose,
         )
     }
 

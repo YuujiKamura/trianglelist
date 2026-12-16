@@ -66,7 +66,7 @@ object DimensionPlacer {
     } + listOf(Option(3, 0), Option(4, 0))
 
     /** 手で横の配置を決めた辺は、その配置のまま浮かせだけ選ぶ。 */
-    private fun manualOptions(code: Int) = (0..MAX_LIFT).map { Option(code, it) } + OPTIONS.filter { it.code != code }
+    private fun manualOptions(code: Int) = (0..MAX_LIFT).map { Option(code, it) } + OPTIONS.filter { it.code != code && !it.flip }
 
     fun solve(
         list: EditList<out CycleShape>,

@@ -360,6 +360,12 @@ class MainActivity : AppCompatActivity(),
             "Mode: deductionMode=$deductionMode, autoArrange=$autoArrange\n$tri\n$ded"
         }
         CrashDiagnostics.log("onCreate")
+        runCatching {
+            assets.open("human_rhythm_profile.json").bufferedReader(Charsets.UTF_8).use {
+                com.jpaver.trianglelist.label.SolverProfilePolicy.active =
+                    com.jpaver.trianglelist.label.SolverProfile.fromJson(it.readText())
+            }
+        }
 
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {

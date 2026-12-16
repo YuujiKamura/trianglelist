@@ -8,5 +8,6 @@
   "maxLeaderRadiusRatio": 6.5,
   "leaderLengthWeight": 0.5,
   "anglePenaltyDeg": 0.25,
-  "minInsideClearanceRatio": 0.25
+  "minInsideClearanceRatio": 0.25,
+  "useTextWidthForDimFlags": true
 }

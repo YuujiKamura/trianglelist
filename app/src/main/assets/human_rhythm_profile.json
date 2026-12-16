@@ -1,0 +1,13 @@
+{
+  "name": "human-rhythm",
+  "twoStage": false,
+  "reserveShortEdgePenalty": 12.0,
+  "shortEdgeRatio": 0.95,
+  "circleAnglesDeg": [0.0, 30.0, -30.0],
+  "circleReaches": [1.4, 1.8, 2.2],
+  "maxLeaderRadiusRatio": 6.5,
+  "leaderLengthWeight": 0.5,
+  "anglePenaltyDeg": 0.25,
+  "minInsideClearanceRatio": 0.25,
+  "useTextWidthForDimFlags": true
+}

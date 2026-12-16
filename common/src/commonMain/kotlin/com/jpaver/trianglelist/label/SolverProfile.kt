@@ -15,6 +15,7 @@ data class SolverProfile(
     val leaderLengthWeight: Double = 0.0,
     val anglePenaltyDeg: Double = 0.25,
     val minInsideClearanceRatio: Double = 0.0,
+    val useTextWidthForDimFlags: Boolean = false,
 ) {
     fun toJson(): String = buildString {
         append('{')
@@ -27,7 +28,8 @@ data class SolverProfile(
         append("\"maxLeaderRadiusRatio\":").append(maxLeaderRadiusRatio).append(',')
         append("\"leaderLengthWeight\":").append(leaderLengthWeight).append(',')
         append("\"anglePenaltyDeg\":").append(anglePenaltyDeg).append(',')
-        append("\"minInsideClearanceRatio\":").append(minInsideClearanceRatio)
+        append("\"minInsideClearanceRatio\":").append(minInsideClearanceRatio).append(',')
+        append("\"useTextWidthForDimFlags\":").append(useTextWidthForDimFlags)
         append('}')
     }
 
@@ -50,6 +52,7 @@ data class SolverProfile(
                 leaderLengthWeight = (root["leaderLengthWeight"] as? Number)?.toDouble() ?: d.leaderLengthWeight,
                 anglePenaltyDeg = (root["anglePenaltyDeg"] as? Number)?.toDouble() ?: d.anglePenaltyDeg,
                 minInsideClearanceRatio = (root["minInsideClearanceRatio"] as? Number)?.toDouble() ?: d.minInsideClearanceRatio,
+                useTextWidthForDimFlags = (root["useTextWidthForDimFlags"] as? Boolean) ?: d.useTextWidthForDimFlags,
             )
         }
     }
