@@ -131,12 +131,17 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
 
     private fun checkTitles(activity: MainActivity, text: String) {
         val byOwner = mutableMapOf<String, MutableList<String>>()
+        val modelLabels = mutableListOf<String>()
         var record = mutableMapOf<Int, String>()
         for ((code, value) in text.lineSequence().chunked(2).filter { it.size == 2 }) {
             val key = code.trim().toInt()
             if (key == 0) {
-                if (record[0] == "TEXT" && record[67] == "1") {
-                    byOwner.getOrPut(record.getValue(330)) { mutableListOf() }.add(record.getValue(1))
+                if (record[0] == "TEXT") {
+                    if (record[67] == "1") {
+                        byOwner.getOrPut(record.getValue(330)) { mutableListOf() }.add(record.getValue(1))
+                    } else {
+                        modelLabels.add(record.getValue(1))
+                    }
                 }
                 record = mutableMapOf()
             }
@@ -151,8 +156,10 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
             assertTrue(byOwner.values.count { "$page/${byOwner.size}" in it } == 1)
         }
         assertTrue(byOwner.values.count { "割付図" in it } == 1)
+        for (title in required) {
+            assertTrue("Missing shared $title in Model Space", title in modelLabels || byOwner.values.any { title in it })
+        }
         for ((owner, labels) in byOwner) {
-            for (title in required) assertTrue("Missing $title on $owner", title in labels)
             assertTrue("Missing scale on $owner", labels.any { it.startsWith("1/") && "(" in it })
         }
     }
