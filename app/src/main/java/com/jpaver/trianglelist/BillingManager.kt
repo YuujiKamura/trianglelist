@@ -72,8 +72,11 @@ class BillingManager(
         billingClient = null
     }
 
+    private fun primaryOneTimeOffer(details: ProductDetails): ProductDetails.OneTimePurchaseOfferDetails? =
+        details.oneTimePurchaseOfferDetailsList?.firstOrNull() ?: details.oneTimePurchaseOfferDetails
+
     fun formattedPrice(productId: String, fallback: String): String =
-        productDetailsMap[productId]?.oneTimePurchaseOfferDetails?.formattedPrice ?: fallback
+        productDetailsMap[productId]?.let(::primaryOneTimeOffer)?.formattedPrice ?: fallback
 
     fun launchPurchase(activity: Activity, productId: String) {
         val client = billingClient
@@ -88,14 +91,13 @@ class BillingManager(
             onPurchaseError(activity.getString(R.string.billing_product_unavailable))
             return
         }
+        val productParamsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
+            .setProductDetails(details)
+        primaryOneTimeOffer(details)?.offerToken?.takeIf { it.isNotEmpty() }?.let { token ->
+            productParamsBuilder.setOfferToken(token)
+        }
         val params = BillingFlowParams.newBuilder()
-            .setProductDetailsParamsList(
-                listOf(
-                    BillingFlowParams.ProductDetailsParams.newBuilder()
-                        .setProductDetails(details)
-                        .build()
-                )
-            )
+            .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
             .build()
         val result = client.launchBillingFlow(activity, params)
         if (result.responseCode != BillingClient.BillingResponseCode.OK &&
