@@ -1,0 +1,31 @@
+name: Play Vitals & Track Report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install google-auth
+        run: pip install --quiet google-auth requests
+
+      - name: Fetch Play Console tracks, crash/ANR rates, and active user metrics
+        env:
+          SA_JSON: ${{ secrets.TRIANGLELISTFIREBASE }}
+        run: |
+          echo "$SA_JSON" > /tmp/sa.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/sa.json
+          python scripts/play_vitals_report.py
+          rm -f /tmp/sa.json
