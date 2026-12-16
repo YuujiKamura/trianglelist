@@ -159,9 +159,9 @@ class BillingManager(
                 .build()
         }
         val params = QueryProductDetailsParams.newBuilder().setProductList(products).build()
-        client.queryProductDetailsAsync(params) { result, list ->
+        client.queryProductDetailsAsync(params) { result, productDetailsResult ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                for (pd in list) {
+                for (pd in productDetailsResult.productDetailsList) {
                     productDetailsMap[pd.productId] = pd
                 }
             }
