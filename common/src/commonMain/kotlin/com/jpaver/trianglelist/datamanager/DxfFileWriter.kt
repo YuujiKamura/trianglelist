@@ -1110,14 +1110,51 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     measured - over.toSet())
             }
             val settled = settle(RouteSimpleLayout.routeCuts(vertices, den, area, margin), emptyMap())
-            val fitted = if (requestedDen == null) {
-                RouteSimpleLayout.fitBandsToSheets(settled, den, usable, conventions)
-            } else {
-                settled
+            fun tryMergeLastSpilledBand(items: List<RouteSimpleLayout.Measured>): List<RouteSimpleLayout.Measured>? {
+                if (items.size < 2) return null
+                val availW = usable.right - usable.left
+                val availH = usable.top - usable.bottom
+                val gap = conventions.bandGapMm
+                val pages = RouteSimpleLayout.routeSheets(items, availH, gap) {
+                    RouteSimpleLayout.bandPaperSize(it.ink, it.scaleDen ?: den).second
+                }
+                if (pages.size < 2 || pages.last().size != 1) return null
+                val prevSheet = pages[pages.lastIndex - 1]
+                val prev = prevSheet.last()
+                val spilled = pages.last().single()
+                val mergedRange = prev.band.indices.first..spilled.band.indices.last
+                val mergedBand = RouteSimpleLayout.Band(mergedRange, RouteSimpleLayout.bandAngle(vertices, mergedRange))
+                val candidateBands = items.dropLast(2).map { it.band } + mergedBand
+                val others = prevSheet.dropLast(1)
+                val usedOtherH = if (others.isEmpty()) 0.0 else {
+                    others.sumOf { RouteSimpleLayout.bandPaperSize(it.ink, it.scaleDen ?: den).second } + gap * others.size
+                }
+                val availForMergedH = availH - usedOtherH
+                val candidates = PaperLayoutPlanner.STANDARD_SCALES.filter { it > den && it <= conventions.routeScaleLimit }
+                for (candDen in candidates) {
+                    prepareScale(candDen)
+                    arrangeFor(candidateBands)
+                    val m = measure(mergedBand).copy(scaleDen = candDen)
+                    val (mw, mh) = RouteSimpleLayout.bandPaperSize(m.ink, candDen)
+                    if (mw <= availW && mh <= availForMergedH) {
+                        prepareScale(den)
+                        return items.dropLast(2) + m
+                    }
+                }
+                if (candidates.isNotEmpty()) prepareScale(den)
+                return null
+            }
+            val merged = if (requestedDen == null) tryMergeLastSpilledBand(settled) else null
+            val fitted = when {
+                merged != null -> merged
+                requestedDen == null -> RouteSimpleLayout.fitBandsToSheets(settled, den, usable, conventions)
+                else -> settled
             }
             // 縮尺が変わった帯だけ配置・サインをその帯の縮尺で作り直す (継ぎ目判定のため全帯を渡す)
             val allBands = fitted.map { it.band }
-            val changedDens = fitted.mapNotNull { it.scaleDen?.takeIf { d -> d != den } }.distinct()
+            val changedDens = if (merged != null) emptyList() else {
+                fitted.mapNotNull { it.scaleDen?.takeIf { d -> d != den } }.distinct()
+            }
             val remeasured = mutableMapOf<RouteSimpleLayout.Band, RouteSimpleLayout.Measured>()
             for (bandDen in changedDens) {
                 prepareScale(bandDen)
