@@ -306,6 +306,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
      * viewRight は文字の向きの基準 (ADR 0011)、null は画面と同じモデルの +x。
      */
     fun dimensionPlacement(side: Int, viewRight: com.example.trilib.PointXY? = null): com.jpaver.trianglelist.label.DimensionPlacement {
+        setLengthStr()
         val s = scaleFactor.toDouble()
         val dh = dimHeight.toDouble()
         val (from, to, forward) = when (side) {
@@ -313,6 +314,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
             1 -> Triple(pointBC, pointAB, sharedSideInside(1))
             else -> Triple(point[0], pointBC, sharedSideInside(2))
         }
+        val text = when (side) { 0 -> strLengthA; 1 -> strLengthB; else -> strLengthC }
         val v = when (side) { 0 -> dim.vertical.a; 1 -> dim.vertical.b; else -> dim.vertical.c }
         val h = when (side) { 0 -> dim.horizontal.a; 1 -> dim.horizontal.b; else -> dim.horizontal.c }
         val lift = when (side) { 0 -> dimLift.a; 1 -> dimLift.b; else -> dimLift.c } * LIFT_STEP * dh
@@ -322,11 +324,11 @@ class Triangle : CycleShape, Cloneable<Triangle> {
         if (side == 0 && h in 3..4 && viewRight != null && !dim.flag[0].isMovedByUser) {
             doubleSectionSpan()?.let { span ->
                 return com.jpaver.trianglelist.label.DimensionLayout.layout(span.start, span.end, v, h, s, dh, 0.0,
-                    forward = forward, viewRight = viewRight)
+                    text = text, forward = forward, viewRight = viewRight)
             }
         }
         return com.jpaver.trianglelist.label.DimensionLayout.layout(from, to, v, h, s, dh, 0.0,
-            forward = forward, viewRight = viewRight, lift = lift, slide = slide)
+            text = text, forward = forward, viewRight = viewRight, lift = lift, slide = slide)
     }
 
     internal class SectionSpan(val side: Int, val start: com.example.trilib.PointXY, val end: com.example.trilib.PointXY)
