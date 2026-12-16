@@ -366,6 +366,18 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 repeat(sheet.bands.size) { drawScene(paperSigns.next().paperSigns) }
             }
 
+            val bandDens = sheet.bands.mapNotNull { b ->
+                if (b.paperHeight > 0.0) kotlin.math.round(b.viewHeight / b.paperHeight).toInt() else null
+            }
+            val mixedScales = bandDens.distinct().size > 1
+            if (mixedScales && paperSigns != null) {
+                unitscale_ = 1f
+                dxfEntity.setUnitScale(1f)
+                dxfEntity.setActiveLayer("0")
+                dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = allSheetHandles)
+                drawScene(bandScaleLabels(sheet.bands))
+            }
+
             // Draw order 2: 外枠 + 上部タイトル + クレジット (C-TTL-OUTR, cm -> mm = ×10)
             unitscale_ = 10f
             dxfEntity.setUnitScale(10f)
@@ -391,7 +403,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             activeLayer = "C-TTL-FRAM"
             dxfEntity.setActiveLayer(activeLayer)
             dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
-            writeTitleBlockOnly(scale = 1f, includeCredit = false, scaleDen = overview?.denominator)
+            writeTitleBlockOnly(
+                scale = 1f,
+                includeCredit = false,
+                scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
+                scaleLabel = if (mixedScales) "図示" else null,
+            )
             allSheetHandles.addAll(titleHandles)
 
             previewSheet?.let { send ->
@@ -429,11 +446,20 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                             for (i in 1..deductions.size()) writeDeduction(deductions.get(i))
                         }
                     }
+                    if (mixedScales) {
+                        dxfEntity.setUnitScale(1f)
+                        drawScene(bandScaleLabels(sheet.bands))
+                    }
                     dxfEntity.setUnitScale(10f)
                     dxfEntity.setActiveLayer("C-TTL-FRAM")
                     writeOuterFrame(1f)
                     writeTopTitle(scale = 1f, textsize = textscale_)
-                    writeTitleBlockOnly(scale = 1f, includeCredit = true, scaleDen = overview?.denominator)
+                    writeTitleBlockOnly(
+                        scale = 1f,
+                        includeCredit = true,
+                        scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
+                        scaleLabel = if (mixedScales) "図示" else null,
+                    )
                     preview.append("0\nENDSEC\n")
                     ObjectsBuilder(handles).writeCompleteObjects(preview, paper, unit, useLegacyLayoutHandles = true)
                     send(sheet.sheetNumber, preview.toString())
@@ -639,6 +665,18 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             }
 
+            val bandDens = sheet.bands.mapNotNull { b ->
+                if (b.paperHeight > 0.0) kotlin.math.round(b.viewHeight / b.paperHeight).toInt() else null
+            }
+            val mixedScales = bandDens.distinct().size > 1
+            if (mixedScales) {
+                unitscale_ = scaleDen.toFloat()
+                dxfEntity.setUnitScale(scaleDen.toFloat())
+                activeLayer = "0"
+                dxfEntity.setActiveLayer(activeLayer)
+                drawScene(bandScaleLabels(sheet.bands))
+            }
+
             // 外枠 + 上部タイトル + クレジット + 表題欄をモデル空間へ実寸×縮尺で配置
             val cmToModelMm = (10.0 * scaleDen).toFloat()
             unitscale_ = cmToModelMm
@@ -662,7 +700,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             writeTitleBlockOnly(
                 scale = 1f,
                 includeCredit = false,
-                scaleDen = if (sheetIndex == 0) overview?.denominator else null,
+                scaleDen = if (sheetIndex == 0 && overview != null) overview.denominator else bandDens.distinct().singleOrNull(),
+                scaleLabel = if (mixedScales) "図示" else null,
             )
         }
 
@@ -1249,6 +1288,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         return RouteOutput(plan, runs, clips, handles, frozenLayers, overview)
     }
+
+    private fun bandScaleLabels(bands: List<PaperLayoutPlanner.ViewportBand>): List<DrawPrim> =
+        bands.mapNotNull { band ->
+            if (band.paperHeight <= 0.0) return@mapNotNull null
+            val bandDen = kotlin.math.round(band.viewHeight / band.paperHeight).toInt()
+            val x = outerMarginCm * 10.0 + 3.0
+            val y = band.paperCenterY + band.paperHeight / 2.0 - 2.0
+            DrawPrim.Text("S=1:$bandDen", PointXY(x, y), WHITE, 3.5f, 0, 2)
+        }
 
     private fun routeOverview(
         vertices: List<List<PointXY>>, numbers: List<Int>, route: RouteLayoutPlanner.Result,

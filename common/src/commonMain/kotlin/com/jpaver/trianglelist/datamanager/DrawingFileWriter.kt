@@ -711,7 +711,7 @@ open class DrawingFileWriter {
      * 外枠 (C-TTL-OUTR) とタイトル枠 (C-TTL-FRAM) を別レイヤで
      * 書けるように分離した共通実装。
      */
-    protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true, scaleDen: Int? = null) {
+    protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true, scaleDen: Int? = null, scaleLabel: String? = null) {
         // 2026-08-13 発見のバグ修正 (writeTopTitle と同根): ここも常に scale=1 で resolve する。
         val frameTextSize = TextSizePolicy.resolve(TextRole.BottomTitleFrame)
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
@@ -809,7 +809,8 @@ open class DrawingFileWriter {
         addContentCell(zumeninfo.zumentitle, (by + 4.5f) * scale)
         addContentCell(rosenname_,           (by + 3.5f) * scale)
         prims.add(DrawPrim.Text(nengappi,             com.example.trilib.PointXY(strx, (by + 2.5f) * scale), w, fitted(nengappi, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
-        prims.add(DrawPrim.Text("1/$st ($paperName)", com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted("1/$st ($paperName)", scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
+        val scaleText = scaleLabel ?: "1/$st ($paperName)"
+        prims.add(DrawPrim.Text(scaleText, com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted(scaleText, scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
         prims.add(DrawPrim.Text(zumennum_,            com.example.trilib.PointXY(numContentX, by + 1.5f, scale), w, fitted(zumennum_, numContentBoxWidth) * scale, 1, 2, 0.0, 1f))
         addContentCell(gyousyaname_,         (by + 0.5f) * scale)
 
