@@ -245,6 +245,7 @@ object DimensionPlacer {
      * 重心から少しずらすと入る三角形がある (D 路線 320 は重心から約 0.21 で入る、2026-12-12 Codex 実測)。
      */
     internal fun insideOptions(t: Triangle, radius: Double): List<PointXY> {
+        val minClearance = radius * SolverProfilePolicy.active.minInsideClearanceRatio
         val edges = t.edges().map { it.left to it.right }
         fun clearance(p: PointXY) = edges.minOf { (a, b) -> segmentDistance(p, a, b) } - radius
         val pc = t.pointcenter
@@ -256,10 +257,10 @@ object DimensionPlacer {
             val p = PointXY(pc.x + ix * step, pc.y + iy * step)
             if (!t.containsPoint(p)) continue
             val c = clearance(p)
-            if (c >= 0.0) fits += p to c
+            if (c >= minClearance) fits += p to c
         }
         // 内接円の中心がいちばん余白が大きい。格子に乗らない細い三角形でも、内接円の半径が足りれば入る
-        incenter(t)?.let { p -> val c = clearance(p); if (c >= 0.0 && t.containsPoint(p)) fits += p to c + 1e-9 }
+        incenter(t)?.let { p -> val c = clearance(p); if (c >= minClearance && t.containsPoint(p)) fits += p to c + 1e-9 }
         val picked = mutableListOf<PointXY>()
         for ((p, _) in fits.sortedByDescending { it.second }) {
             if (picked.size >= 6) break
@@ -398,6 +399,11 @@ object DimensionPlacer {
             if ((mid.x - pc.x) * nx + (mid.y - pc.y) * ny < 0) {
                 nx = -nx; ny = -ny
             }
+            val tipWeights = when (idx) {
+                0 -> doubleArrayOf(0.45, 0.45, 0.10)
+                1 -> doubleArrayOf(0.10, 0.45, 0.45)
+                else -> doubleArrayOf(0.45, 0.10, 0.45)
+            }
             for (angleDeg in prof.circleAnglesDeg) {
                 val rad = angleDeg * kotlin.math.PI / 180.0
                 val ca = kotlin.math.cos(rad)
@@ -409,12 +415,9 @@ object DimensionPlacer {
                     val base = PointXY(e.left.x + dx * u, e.left.y + dy * u)
                     for (reach in prof.circleReaches) {
                         val p = PointXY(base.x + rx * radius * reach, base.y + ry * radius * reach)
-                        val leaderLen = kotlin.math.hypot(p.x - pc.x, p.y - pc.y)
-                        if (prof.maxLeaderRadiusRatio > 0.0 && leaderLen > radius * prof.maxLeaderRadiusRatio) continue
                         val pref = 2.2 + angPen + (if (u == 0.5) 0.3 else 0.0) +
-                            (reach - minReach) * 1.0 +
-                            (leaderLen / radius.coerceAtLeast(1e-6)) * prof.leaderLengthWeight
-                        out += makeCandidate(p, null, pref)
+                            (reach - minReach) * 1.0
+                        out += makeCandidate(p, tipWeights, pref)
                     }
                 }
             }

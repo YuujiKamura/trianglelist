@@ -14,6 +14,7 @@ data class SolverProfile(
     val maxLeaderRadiusRatio: Double = 0.0,
     val leaderLengthWeight: Double = 0.0,
     val anglePenaltyDeg: Double = 0.25,
+    val minInsideClearanceRatio: Double = 0.0,
 ) {
     fun toJson(): String = buildString {
         append('{')
@@ -25,7 +26,8 @@ data class SolverProfile(
         append("\"circleReaches\":[").append(circleReaches.joinToString(",")).append("],")
         append("\"maxLeaderRadiusRatio\":").append(maxLeaderRadiusRatio).append(',')
         append("\"leaderLengthWeight\":").append(leaderLengthWeight).append(',')
-        append("\"anglePenaltyDeg\":").append(anglePenaltyDeg)
+        append("\"anglePenaltyDeg\":").append(anglePenaltyDeg).append(',')
+        append("\"minInsideClearanceRatio\":").append(minInsideClearanceRatio)
         append('}')
     }
 
@@ -47,6 +49,7 @@ data class SolverProfile(
                 maxLeaderRadiusRatio = (root["maxLeaderRadiusRatio"] as? Number)?.toDouble() ?: d.maxLeaderRadiusRatio,
                 leaderLengthWeight = (root["leaderLengthWeight"] as? Number)?.toDouble() ?: d.leaderLengthWeight,
                 anglePenaltyDeg = (root["anglePenaltyDeg"] as? Number)?.toDouble() ?: d.anglePenaltyDeg,
+                minInsideClearanceRatio = (root["minInsideClearanceRatio"] as? Number)?.toDouble() ?: d.minInsideClearanceRatio,
             )
         }
     }

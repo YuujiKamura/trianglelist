@@ -7,5 +7,6 @@
   "circleReaches": [1.4, 1.8, 2.2],
   "maxLeaderRadiusRatio": 6.5,
   "leaderLengthWeight": 0.5,
-  "anglePenaltyDeg": 0.25
+  "anglePenaltyDeg": 0.25,
+  "minInsideClearanceRatio": 0.25
 }
