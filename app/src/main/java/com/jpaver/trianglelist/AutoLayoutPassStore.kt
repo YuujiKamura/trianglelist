@@ -12,7 +12,7 @@ import android.content.SharedPreferences
  */
 class AutoLayoutPassStore(
     private val prefs: SharedPreferences,
-    private val isFullEdition: Boolean = BuildConfig.FLAVOR != "free",
+    private val isFullEdition: Boolean = BuildConfig.FLAVOR == "full" || BuildConfig.FLAVOR == "dev",
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
     fun hasActivePass(): Boolean {

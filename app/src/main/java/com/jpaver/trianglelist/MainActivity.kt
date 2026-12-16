@@ -773,7 +773,7 @@ class MainActivity : AppCompatActivity(),
             }
             "DXF", "SFC" -> {
                 if (com.jpaver.trianglelist.label.LabelArrangePolicy.enabled && !autoLayoutPassStore.hasActivePass()) {
-                    showAutoLayoutPassDialog(fileExtension, "Export $fileType", fileType, mimeType)
+                    prepareAndMaybeShowAutoLayoutPassDialog(fileExtension, "Export $fileType", fileType, mimeType)
                 } else {
                     showExportDialog(fileExtension, "Export $fileType", fileType, mimeType)
                 }
@@ -785,19 +785,146 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun showAutoLayoutPassDialog(fileExtension: String, title: String, fileType: String, mimeType: String) {
-        val price7d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_7D, "¥500")
-        val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥1,500")
-        AlertDialog.Builder(this)
-            .setTitle(R.string.autolayout_pass_title)
-            .setMessage(R.string.autolayout_pass_message)
-            .setPositiveButton(getString(R.string.autolayout_pass_7d, price7d)) { _, _ ->
-                billingManager.launchPurchase(this, AutoLayoutPassStore.PRODUCT_7D)
+    private fun buildLayoutPreview(snap: DrawingSnapshot, arrangeEnabled: Boolean): DxfPreviewRenderer.PreviewResult? {
+        val prev = com.jpaver.trianglelist.label.LabelArrangePolicy.enabled
+        return try {
+            com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = arrangeEnabled
+            var firstSheetDxf: String? = null
+            var sheetCount = 0
+            val writer = snap.writer(DrawingFormat.DXF).apply {
+                previewSheet = { number, content ->
+                    sheetCount = maxOf(sheetCount, number)
+                    if (number == 1 && firstSheetDxf == null) {
+                        firstSheetDxf = content
+                    }
+                }
             }
-            .setNeutralButton(getString(R.string.autolayout_pass_30d, price30d)) { _, _ ->
+            val buf = java.io.StringWriter()
+            writer.writer = java.io.BufferedWriter(buf)
+            writer.save()
+            val dxf = firstSheetDxf ?: return null
+            val total = maxOf(1, sheetCount)
+            val bandCount = writer.lastLayoutPlan?.sheets?.sumOf { it.bands.size } ?: 1
+            val den = writer.lastLayoutPlan?.scaleDen?.toInt()
+            val scaleStr = if (den != null && den > 0) "1:$den" else "自動"
+            DxfPreviewRenderer.renderFirstSheet(dxf, total, bandCount, scaleStr)
+        } catch (_: Exception) {
+            null
+        } finally {
+            com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = prev
+        }
+    }
+
+    private fun prepareAndMaybeShowAutoLayoutPassDialog(fileExtension: String, title: String, fileType: String, mimeType: String) {
+        val snapshotForFree = DrawingSnapshot(
+            trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
+            koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
+            filename, myview.drawingTextScale(), null, myview.isDebug_,
+        )
+        val snapshotForPass = DrawingSnapshot(
+            trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
+            koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
+            filename, myview.drawingTextScale(), null, myview.isDebug_,
+        )
+        lifecycleScope.launch {
+            val (freeRes, passRes) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                buildLayoutPreview(snapshotForFree, arrangeEnabled = false) to
+                    buildLayoutPreview(snapshotForPass, arrangeEnabled = true)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val hasDiff = passRes != null && freeRes != null &&
+                (passRes.sheetCount > 1 || passRes.bandCount > 1 || passRes.entitiesSignature != freeRes.entitiesSignature)
+            if (!hasDiff) {
+                showExportDialog(fileExtension, title, fileType, mimeType)
+            } else {
+                showAutoLayoutPassDialog(fileExtension, title, fileType, mimeType, freeRes!!, passRes!!)
+            }
+        }
+    }
+
+    private fun showAutoLayoutPassDialog(
+        fileExtension: String,
+        title: String,
+        fileType: String,
+        mimeType: String,
+        freePreview: DxfPreviewRenderer.PreviewResult,
+        passPreview: DxfPreviewRenderer.PreviewResult,
+    ) {
+        val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥500")
+        val dialogView = layoutInflater.inflate(R.layout.dialog_autolayout_pass, null)
+
+        val tabFree = dialogView.findViewById<android.widget.LinearLayout>(R.id.tab_free_edition)
+        val tabPass = dialogView.findViewById<android.widget.LinearLayout>(R.id.tab_pass_edition)
+        val tabFreeTitle = dialogView.findViewById<TextView>(R.id.tab_free_title)
+        val tabFreeSub = dialogView.findViewById<TextView>(R.id.tab_free_sub)
+        val tabPassTitle = dialogView.findViewById<TextView>(R.id.tab_pass_title)
+        val tabPassSub = dialogView.findViewById<TextView>(R.id.tab_pass_sub)
+        tabPassSub.text = getString(R.string.autolayout_tab_pass_sub, price30d)
+
+        val previewImage = dialogView.findViewById<android.widget.ImageView>(R.id.pass_preview_image)
+        val previewLoading = dialogView.findViewById<View>(R.id.pass_preview_loading)
+        val previewMeta = dialogView.findViewById<TextView>(R.id.pass_preview_meta)
+        val primaryAction = dialogView.findViewById<TextView>(R.id.btn_primary_action)
+        val actionNote = dialogView.findViewById<TextView>(R.id.pass_action_note)
+        previewLoading.visibility = View.GONE
+
+        var selectedPassMode = false
+
+        fun renderTabState() {
+            if (selectedPassMode) {
+                tabPass.setBackgroundResource(R.drawable.bg_pass_card_recommended)
+                tabPassTitle.setTextColor(android.graphics.Color.parseColor("#0B57D0"))
+                tabPassSub.setTextColor(android.graphics.Color.parseColor("#1A73E8"))
+                tabFree.setBackgroundResource(R.drawable.bg_pass_card_normal)
+                tabFreeTitle.setTextColor(android.graphics.Color.parseColor("#44474E"))
+                tabFreeSub.setTextColor(android.graphics.Color.parseColor("#747775"))
+
+                primaryAction.setBackgroundResource(R.drawable.bg_pass_primary_button)
+                primaryAction.setTextColor(android.graphics.Color.WHITE)
+                primaryAction.text = getString(R.string.autolayout_action_pass, price30d)
+                actionNote.setText(R.string.autolayout_pass_note_no_autorenew)
+            } else {
+                tabFree.setBackgroundResource(R.drawable.bg_pass_card_recommended)
+                tabFreeTitle.setTextColor(android.graphics.Color.parseColor("#0B57D0"))
+                tabFreeSub.setTextColor(android.graphics.Color.parseColor("#1A73E8"))
+                tabPass.setBackgroundResource(R.drawable.bg_pass_card_normal)
+                tabPassTitle.setTextColor(android.graphics.Color.parseColor("#44474E"))
+                tabPassSub.setTextColor(android.graphics.Color.parseColor("#747775"))
+
+                primaryAction.setBackgroundResource(R.drawable.bg_pass_card_normal)
+                primaryAction.setTextColor(android.graphics.Color.parseColor("#1A73E8"))
+                primaryAction.setText(R.string.autolayout_action_free)
+                actionNote.setText(R.string.autolayout_pass_note_free)
+            }
+
+            val current = if (selectedPassMode) passPreview else freePreview
+            previewImage.setImageBitmap(current.bitmap)
+            previewMeta.text = if (current.sheetCount > 1) {
+                "A3 全${current.sheetCount}枚 (1枚目) / ${current.scaleLabel}"
+            } else {
+                "A3 全1枚 / ${current.scaleLabel}"
+            }
+        }
+
+        renderTabState()
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .create()
+
+        tabFree.setOnClickListener {
+            selectedPassMode = false
+            renderTabState()
+        }
+        tabPass.setOnClickListener {
+            selectedPassMode = true
+            renderTabState()
+        }
+        primaryAction.setOnClickListener {
+            dialog.dismiss()
+            if (selectedPassMode) {
                 billingManager.launchPurchase(this, AutoLayoutPassStore.PRODUCT_30D)
-            }
-            .setNegativeButton(R.string.autolayout_pass_without) { _, _ ->
+            } else {
                 com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = false
                 prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, false) }
                 invalidateOptionsMenu()
@@ -805,7 +932,9 @@ class MainActivity : AppCompatActivity(),
                 myview.invalidate()
                 showExportDialog(fileExtension, title, fileType, mimeType)
             }
-            .show()
+        }
+
+        dialog.show()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {

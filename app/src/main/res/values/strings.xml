@@ -151,10 +151,14 @@
     <!-- オートレイアウト期間パス課金 -->
     <string name="billing_not_ready">Google Play 課金の準備中です。少し待ってからもう一度お試しください。</string>
     <string name="billing_product_unavailable">商品情報を取得できませんでした。通信環境をご確認ください。</string>
-    <string name="autolayout_pass_title">オートレイアウト作成パス</string>
-    <string name="autolayout_pass_message">路線分割・基本 DXF / SFC 出力は回数無制限でご利用いただけます。\n自動配置・可変縮尺レイアウトの上乗せ仕上げを有効にするには期間パスをご購入ください。</string>
-    <string name="autolayout_pass_7d">7日間パス (%1$s)</string>
-    <string name="autolayout_pass_30d">30日間パス (%1$s)</string>
-    <string name="autolayout_pass_without">自動配置 OFF で出力</string>
-    <string name="autolayout_pass_granted">オートレイアウトパスが有効になりました（残り %1$d 日）</string>
+    <string name="autolayout_pass_title">出力プレビューの比較</string>
+    <string name="autolayout_tab_free">フリー版</string>
+    <string name="autolayout_tab_free_sub">無料・回数無制限</string>
+    <string name="autolayout_tab_pass">30日間パス</string>
+    <string name="autolayout_tab_pass_sub">%1$s / 30日間</string>
+    <string name="autolayout_action_pass">30日間パスを購入して出力 (%1$s)</string>
+    <string name="autolayout_action_free">フリー版のまま出力（無料）</string>
+    <string name="autolayout_pass_note_no_autorenew">自動更新なし・期間後は自動で無料に戻ります</string>
+    <string name="autolayout_pass_note_free">自動配置をOFFにしてこのまま出力します</string>
+    <string name="autolayout_pass_granted">30日間パスが有効になりました（残り %1$d 日）</string>
 </resources>
