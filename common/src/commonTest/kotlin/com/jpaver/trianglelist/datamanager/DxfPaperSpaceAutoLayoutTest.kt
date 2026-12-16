@@ -160,7 +160,11 @@ class DxfPaperSpaceAutoLayoutTest {
         val rowHandle = handles[row[8]]
         val labelHandle = handles[label[8]]
         val viewports = records.filter { vp ->
-            vp.first() == (0 to "VIEWPORT") && vp.any { it.first == 69 && it.second.toInt() >= 2 }
+            val paperH = vp.firstOrNull { it.first == 41 }?.second?.toDoubleOrNull() ?: 0.0
+            val viewH = vp.firstOrNull { it.first == 45 }?.second?.toDoubleOrNull() ?: 0.0
+            vp.first() == (0 to "VIEWPORT") &&
+                vp.any { it.first == 69 && it.second.toInt() >= 2 } &&
+                paperH > 0.0 && (viewH / paperH) > 1.5
         }
         assertTrue(viewports.size > 1)
         assertTrue(viewports.all { it.contains(331 to rowHandle) })

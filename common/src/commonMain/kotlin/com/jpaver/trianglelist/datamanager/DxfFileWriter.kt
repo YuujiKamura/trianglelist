@@ -301,6 +301,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             return
         }
 
+        val sharedTitleOffsetCm = -100000f
+        val sharedTitleOffsetMm = sharedTitleOffsetCm * 10.0
+        val titleCenterX = ((txMin + txMax) * 0.5).toFloat()
+        val titleCenterY = ((tyMin + tyMax) * 0.5).toFloat()
+        val titleW = (txMax - txMin + 1.0).toFloat()
+        val titleH = (tyMax - tyMin + 1.0).toFloat()
+
         val clips = route?.clips.orEmpty().iterator()
         var clipsWritten = false
         val paperSigns = route?.runs?.iterator()
@@ -355,6 +362,23 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     )
                 )
             }
+            // モデル空間に 1 つだけ置いた共通タイトルフレームを 1:1 で参照するビューポート
+            allSheetHandles.add(
+                writeViewportEntity(
+                    centerX = titleCenterX,
+                    centerY = titleCenterY,
+                    paperW = titleW,
+                    paperH = titleH,
+                    viewCenterX = titleCenterX,
+                    viewCenterY = (titleCenterY + sharedTitleOffsetMm).toFloat(),
+                    viewHeight = titleH,
+                    status = sheet.bands.size + 2,
+                    id = sheet.bands.size + 2,
+                    flags = 0,
+                    ownerHandle = blockRecordHandle,
+                    twistAngleDeg = 0.0,
+                )
+            )
 
             val overview = route?.overview?.takeIf { sheetIndex == 0 }
             if (paperSigns != null) {
@@ -399,7 +423,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
             // 表題欄の背面マスクは置かない: CADWe'll は白の塗り (ACI 7/255、トゥルーカラー無視) を黒で描く。
             // 表題欄にかかるビューポートは titleNotchClip で切り欠く。
-            // Draw order 3: 既存6行タイトル枠本体 (C-TTL-FRAM、レイアウト完全維持)
+            // Draw order 3: シート固有の縮尺・図面番号のみペーパー空間に書く (共通タイトル枠はモデル空間参照)
             activeLayer = "C-TTL-FRAM"
             dxfEntity.setActiveLayer(activeLayer)
             dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
@@ -408,6 +432,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 includeCredit = false,
                 scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
                 scaleLabel = if (mixedScales) "図示" else null,
+                includeShared = false,
+                includeSheetSpecific = true,
             )
             allSheetHandles.addAll(titleHandles)
 
@@ -566,6 +592,20 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             calculationOffset = null
             dxfEntity.setActiveLayer("0")
         }
+
+        // モデル空間に共通タイトルフレームを 1 か所だけ配置 (各レイアウトから 1:1 ビューポートで参照)
+        activeLayer = "C-TTL-FRAM"
+        dxfEntity.setActiveLayer(activeLayer)
+        dxfEntity.setUnitScale(10f)
+        writeTitleBlockOnly(
+            scale = 1f,
+            includeCredit = false,
+            yOffsetCm = sharedTitleOffsetCm,
+            includeShared = true,
+            includeSheetSpecific = false,
+        )
+        dxfEntity.setUnitScale(1000f)
+        dxfEntity.setActiveLayer("0")
 
         // Layout1 ペーパー空間エンティティ
         writer.append(layout1Entities)

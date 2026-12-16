@@ -711,14 +711,22 @@ open class DrawingFileWriter {
      * 外枠 (C-TTL-OUTR) とタイトル枠 (C-TTL-FRAM) を別レイヤで
      * 書けるように分離した共通実装。
      */
-    protected fun writeTitleBlockOnly(scale: Float = 1f, includeCredit: Boolean = true, scaleDen: Int? = null, scaleLabel: String? = null) {
+    protected fun writeTitleBlockOnly(
+        scale: Float = 1f,
+        includeCredit: Boolean = true,
+        scaleDen: Int? = null,
+        scaleLabel: String? = null,
+        yOffsetCm: Float = 0f,
+        includeShared: Boolean = true,
+        includeSheetSpecific: Boolean = true,
+    ) {
         // 2026-08-13 発見のバグ修正 (writeTopTitle と同根): ここも常に scale=1 で resolve する。
         val frameTextSize = TextSizePolicy.resolve(TextRole.BottomTitleFrame)
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
 
         // rx = 表題欄右辺 = 外枠右辺と共用 (outerMarginCm に追従)。by = 表題欄下辺 = 外枠下辺と共用。
         val rx = paperWcm - outerMarginCm
-        val by = outerMarginCm
+        val by = outerMarginCm + yOffsetCm
         val st = scaleDen ?: (printscale_ * 100f).toInt()
 
         // 表題欄の左辺 = 紙を「中央で谷折り→右側フラップが紙幅の 1/4 になるよう蛇腹折り」した時の
@@ -764,31 +772,34 @@ open class DrawingFileWriter {
         val nengappi = currentDateStringJp()
         val w = WHITE
 
-        val prims = mutableListOf<DrawPrim>(
-            // 枠線 (yoko/tate/uchi-tate + 行罫線 + 図面番号欄の縦罫)。下辺=by、右辺=rx、左辺=boxLeft (折り線)。
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 6f, scale), com.example.trilib.PointXY(rx, by + 6f, scale), w),       // 上辺
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by, scale),       com.example.trilib.PointXY(boxLeft, by + 6f, scale), w), // 左辺 (= 折り線)
-            DrawPrim.Line(com.example.trilib.PointXY(labelDivider, by, scale),  com.example.trilib.PointXY(labelDivider, by + 6f, scale), w),  // ラベル列 縦罫
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 5f, scale), com.example.trilib.PointXY(rx, by + 5f, scale), w),       // 行罫
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 4f, scale), com.example.trilib.PointXY(rx, by + 4f, scale), w),
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 3f, scale), com.example.trilib.PointXY(rx, by + 3f, scale), w),
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 2f, scale), com.example.trilib.PointXY(rx, by + 2f, scale), w),
-            DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 1f, scale), com.example.trilib.PointXY(rx, by + 1f, scale), w),
-            DrawPrim.Line(com.example.trilib.PointXY(midDivider, by + 1f, scale), com.example.trilib.PointXY(midDivider, by + 2f, scale), w),  // 図番欄 縦罫
-            DrawPrim.Line(com.example.trilib.PointXY(subDivider, by + 1f, scale), com.example.trilib.PointXY(subDivider, by + 2f, scale), w),
-            // 題字 (左端ラベル列)。 y = cell 中央 (= cellBottomY + 0.5cm)、 alignV=2 (middle) で
-            // CAD 標準センタリング (= AutoCAD group code 73=2、 SXF 中心点指定、 backend で glyph bbox 中央化)。
-            DrawPrim.Text(zumeninfo.koujiname,    com.example.trilib.PointXY(labelCenter, by + 5.5f, scale), w, fitted(zumeninfo.koujiname, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            DrawPrim.Text(zumeninfo.tDtype_,      com.example.trilib.PointXY(labelCenter, by + 4.5f, scale), w, fitted(zumeninfo.tDtype_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            DrawPrim.Text(zumeninfo.tDname_,      com.example.trilib.PointXY(labelCenter, by + 3.5f, scale), w, fitted(zumeninfo.tDname_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            DrawPrim.Text(zumeninfo.tDateHeader_, com.example.trilib.PointXY(labelCenter, by + 2.5f, scale), w, fitted(zumeninfo.tDateHeader_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            DrawPrim.Text(zumeninfo.tScale_,      com.example.trilib.PointXY(labelCenter, by + 1.5f, scale), w, fitted(zumeninfo.tScale_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            DrawPrim.Text(zumeninfo.tNum_,        com.example.trilib.PointXY(numLabelCenter, by + 1.5f, scale), w, fitted(zumeninfo.tNum_, numLabelBoxWidth) * scale, 1, 2, 0.0, 1f),
-            DrawPrim.Text(zumeninfo.tAname_,      com.example.trilib.PointXY(labelCenter, by + 0.5f, scale), w, fitted(zumeninfo.tAname_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
-        )
+        val prims = mutableListOf<DrawPrim>()
+        if (includeShared) {
+            prims.addAll(listOf(
+                // 枠線 (yoko/tate/uchi-tate + 行罫線 + 図面番号欄の縦罫)。下辺=by、右辺=rx、左辺=boxLeft (折り線)。
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 6f, scale), com.example.trilib.PointXY(rx, by + 6f, scale), w),       // 上辺
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by, scale),       com.example.trilib.PointXY(boxLeft, by + 6f, scale), w), // 左辺 (= 折り線)
+                DrawPrim.Line(com.example.trilib.PointXY(labelDivider, by, scale),  com.example.trilib.PointXY(labelDivider, by + 6f, scale), w),  // ラベル列 縦罫
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 5f, scale), com.example.trilib.PointXY(rx, by + 5f, scale), w),       // 行罫
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 4f, scale), com.example.trilib.PointXY(rx, by + 4f, scale), w),
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 3f, scale), com.example.trilib.PointXY(rx, by + 3f, scale), w),
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 2f, scale), com.example.trilib.PointXY(rx, by + 2f, scale), w),
+                DrawPrim.Line(com.example.trilib.PointXY(boxLeft, by + 1f, scale), com.example.trilib.PointXY(rx, by + 1f, scale), w),
+                DrawPrim.Line(com.example.trilib.PointXY(midDivider, by + 1f, scale), com.example.trilib.PointXY(midDivider, by + 2f, scale), w),  // 図番欄 縦罫
+                DrawPrim.Line(com.example.trilib.PointXY(subDivider, by + 1f, scale), com.example.trilib.PointXY(subDivider, by + 2f, scale), w),
+                // 題字 (左端ラベル列)。 y = cell 中央 (= cellBottomY + 0.5cm)、 alignV=2 (middle) で
+                // CAD 標準センタリング (= AutoCAD group code 73=2、 SXF 中心点指定、 backend で glyph bbox 中央化)。
+                DrawPrim.Text(zumeninfo.koujiname,    com.example.trilib.PointXY(labelCenter, by + 5.5f, scale), w, fitted(zumeninfo.koujiname, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
+                DrawPrim.Text(zumeninfo.tDtype_,      com.example.trilib.PointXY(labelCenter, by + 4.5f, scale), w, fitted(zumeninfo.tDtype_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
+                DrawPrim.Text(zumeninfo.tDname_,      com.example.trilib.PointXY(labelCenter, by + 3.5f, scale), w, fitted(zumeninfo.tDname_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
+                DrawPrim.Text(zumeninfo.tDateHeader_, com.example.trilib.PointXY(labelCenter, by + 2.5f, scale), w, fitted(zumeninfo.tDateHeader_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
+                DrawPrim.Text(zumeninfo.tScale_,      com.example.trilib.PointXY(labelCenter, by + 1.5f, scale), w, fitted(zumeninfo.tScale_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
+                DrawPrim.Text(zumeninfo.tNum_,        com.example.trilib.PointXY(numLabelCenter, by + 1.5f, scale), w, fitted(zumeninfo.tNum_, numLabelBoxWidth) * scale, 1, 2, 0.0, 1f),
+                DrawPrim.Text(zumeninfo.tAname_,      com.example.trilib.PointXY(labelCenter, by + 0.5f, scale), w, fitted(zumeninfo.tAname_, labelBoxWidth) * scale, 1, 2, 0.0, 1f),
+            ))
+        }
         if (includeCredit) {
             prims.add(
-                DrawPrim.Text(zumeninfo.tCredit_, com.example.trilib.PointXY(outerMarginCm, outerMarginCm, scale), w, creditTextSize.value * scale, 0, 3, 0.0, 1f)
+                DrawPrim.Text(zumeninfo.tCredit_, com.example.trilib.PointXY(outerMarginCm, by, scale), w, creditTextSize.value * scale, 0, 3, 0.0, 1f)
             )
         }
         // 内容列 (工事名・図面名称・路線名・施工者名) は縮小を先に試し、縮小の下限 (TextFit の minSize)
@@ -804,15 +815,19 @@ open class DrawingFileWriter {
                 prims.add(DrawPrim.Text(text, pt, w, fit.size.value * scale, 0, 2, 0.0, 1f))
             }
         }
-        addContentCell(koujiname_, yKOUJIMEI, pointScale = scale)
-        // 内容 prim も cell 中央 + alignV=2 (middle) で 統一 (= CAD 標準)。
-        addContentCell(zumeninfo.zumentitle, (by + 4.5f) * scale)
-        addContentCell(rosenname_,           (by + 3.5f) * scale)
-        prims.add(DrawPrim.Text(nengappi,             com.example.trilib.PointXY(strx, (by + 2.5f) * scale), w, fitted(nengappi, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
-        val scaleText = scaleLabel ?: "1/$st ($paperName)"
-        prims.add(DrawPrim.Text(scaleText, com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted(scaleText, scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
-        prims.add(DrawPrim.Text(zumennum_,            com.example.trilib.PointXY(numContentX, by + 1.5f, scale), w, fitted(zumennum_, numContentBoxWidth) * scale, 1, 2, 0.0, 1f))
-        addContentCell(gyousyaname_,         (by + 0.5f) * scale)
+        if (includeShared) {
+            addContentCell(koujiname_, yKOUJIMEI, pointScale = scale)
+            // 内容 prim も cell 中央 + alignV=2 (middle) で 統一 (= CAD 標準)。
+            addContentCell(zumeninfo.zumentitle, (by + 4.5f) * scale)
+            addContentCell(rosenname_,           (by + 3.5f) * scale)
+            prims.add(DrawPrim.Text(nengappi,             com.example.trilib.PointXY(strx, (by + 2.5f) * scale), w, fitted(nengappi, contentBoxWidth) * scale, 0, 2, 0.0, 1f))
+            addContentCell(gyousyaname_,         (by + 0.5f) * scale)
+        }
+        if (includeSheetSpecific) {
+            val scaleText = scaleLabel ?: "1/$st ($paperName)"
+            prims.add(DrawPrim.Text(scaleText, com.example.trilib.PointXY(scaleContentX, by + 1.5f, scale), w, fitted(scaleText, scaleContentBoxWidth) * scale, 1, 2, 0.0, 1f))
+            prims.add(DrawPrim.Text(zumennum_,            com.example.trilib.PointXY(numContentX, by + 1.5f, scale), w, fitted(zumennum_, numContentBoxWidth) * scale, 1, 2, 0.0, 1f))
+        }
 
         drawScene(prims)
     }

@@ -34,7 +34,13 @@ class RoutePaperRecordTest {
             }
         }
         val layouts = entities.filter { it["0"] == "LAYOUT" }.mapNotNull { it["name"] }.filter { it != "Model" }
-        val views = entities.filter { it["0"] == "VIEWPORT" && (it["69"]?.toIntOrNull() ?: 0) > 1 }
+        val views = entities.filter {
+            val paperH = it["41"]?.toDoubleOrNull() ?: 0.0
+            val viewH = it["45"]?.toDoubleOrNull() ?: 0.0
+            it["0"] == "VIEWPORT" &&
+                (it["69"]?.toIntOrNull() ?: 0) > 1 &&
+                paperH > 0.0 && (viewH / paperH) > 1.5
+        }
         val dens = views.mapNotNull { v ->
             val paperH = v["41"]?.toDoubleOrNull() ?: return@mapNotNull null
             val modelH = v["45"]?.toDoubleOrNull() ?: return@mapNotNull null
