@@ -36,7 +36,7 @@ class WebDrawingExportNumReverseTest {
             return denominator to dimension.getValue("40").toDouble() / denominator
         }
         val (denominator, automatic) = measure(null)
-        assertEquals(300.0, denominator, 1e-4)
+        assertEquals(250.0, denominator, 1e-4)
         assertEquals(2.5, automatic, 1e-4)
         assertEquals(1.8, measure(1f).second, 1e-4)
     }

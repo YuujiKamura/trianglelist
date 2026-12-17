@@ -179,8 +179,8 @@ object PaperLayoutPlanner {
         val bandGapMm = conventions.legacyBandGapMm
         val safeTwoBandH = (safeAboveTitleH - bandGapMm) / 2.0
         val fullTwoBandH = (usableH - bandGapMm) / 2.0
-        val singleDen = if (useAlignedAxis) max(spanU / usableW, spanV / safeAboveTitleH)
-            else max((widthU + 4000.0) / (usableW - 8.0), (heightV + 2000.0) / (safeAboveTitleH - 8.0))
+        val geomDen = max(widthU / max(10.0, usableW - 4.0), heightV / max(10.0, usableH - 4.0))
+        val singleDen = if (useAlignedAxis) max(spanU / usableW, spanV / safeAboveTitleH) else geomDen
         val limit = conventions.routeScaleLimit
         val corridorScales = (listOf(200.0).filter { it < limit } + limit)
         val scaleDen = if (useAlignedAxis) {
@@ -202,22 +202,41 @@ object PaperLayoutPlanner {
         }
 
         if (!useAlignedAxis) {
-            // 頂点から見積もった縮尺で注記まで 1 枚に収まらなければ、次の標準縮尺へ下げて置き直す
-            // 標準縮尺の最大 (1/2000) で打ち止め。それより粗いと寸法が読めない (7.75 も最大 1/1500)
-            val candidates = listOf(scaleDen) + STANDARD_SCALES.filter { it > scaleDen }
+            // 紙面有効領域内で、表題欄を避けて実フットプリント（図形＋全注記）が収まる最大の標準縮尺（最小分母）を選ぶ
+            val candidates = (listOf(scaleDen) + STANDARD_SCALES.filter { it > scaleDen }).distinct()
             for (den in candidates) {
                 val placed = placeLabels(den)
                 val footprints = (modelPointsMm.map(::listOf) + placed.geometryOutlinesMm + placed.labelOutlinesMm)
                     .map { outline -> bounds(outline.map(::project)) }
                 val startU = footprints.minOf { it.minU } - 2 * den
                 val endU = footprints.maxOf { it.maxU } + 2 * den
-                val needBandH = (footprints.maxOf { it.maxV } - footprints.minOf { it.minV }) / den + 4.0
-                if (endU - startU > usableW * den || needBandH > safeAboveTitleH) continue
-                val midV = (footprints.minOf { it.minV } + footprints.maxOf { it.maxV }) / 2.0
+                val minV = footprints.minOf { it.minV } - 2 * den
+                val maxV = footprints.maxOf { it.maxV } + 2 * den
+                val needW = (endU - startU) / den
+                val needH = (maxV - minV) / den
+                if (needW > usableW || needH > usableH) continue
+
+                val midV = (minV + maxV) / 2.0
                 val center = uvToModel((startU + endU) / 2, midV)
-                val single = ViewportBand(usableLeft + usableW / 2, safeAboveTitleBottom + safeAboveTitleH / 2,
-                    usableW, safeAboveTitleH, center.x, center.y, safeAboveTitleH * den, twistDeg)
-                return PaperLayoutPlan(den, listOf(SheetPlan("Layout1", 1, 1, listOf(single))))
+                val band = when {
+                    // 1. 全有効領域中央で右下表題欄と干渉しない場合
+                    usableLeft + usableW / 2 + needW / 2 <= lowerTitle.left ||
+                        usableBottom + usableH / 2 - needH / 2 >= lowerTitle.top ->
+                        ViewportBand(usableLeft + usableW / 2, usableBottom + usableH / 2,
+                            needW, needH, center.x, center.y, needH * den, twistDeg)
+                    // 2. 右下表題欄の上側領域に収まる場合
+                    needH <= safeAboveTitleH ->
+                        ViewportBand(usableLeft + usableW / 2, safeAboveTitleBottom + safeAboveTitleH / 2,
+                            usableW, safeAboveTitleH, center.x, center.y, safeAboveTitleH * den, twistDeg)
+                    // 3. 左側領域（表題欄の左まで）に寄せて収まる場合
+                    needW <= lowerTitle.left - usableLeft -> {
+                        val leftAreaW = lowerTitle.left - usableLeft
+                        ViewportBand(usableLeft + leftAreaW / 2, usableBottom + usableH / 2,
+                            needW, needH, center.x, center.y, needH * den, twistDeg)
+                    }
+                    else -> continue
+                }
+                return PaperLayoutPlan(den, listOf(SheetPlan("Layout1", 1, 1, listOf(band))))
             }
             throw DxfLayoutException("DXF annotations exceed the single-sheet drawing area up to 1/${candidates.last()}")
         }

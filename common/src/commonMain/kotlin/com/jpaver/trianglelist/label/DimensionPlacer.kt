@@ -51,7 +51,7 @@ object DimensionPlacer {
         val keepManual: Double = -20.0,
     )
 
-    private data class Option(val code: Int, val lift: Int, val slide: Int = 0, val flip: Boolean = false)
+    internal data class Option(val code: Int, val lift: Int, val slide: Int = 0, val flip: Boolean = false)
 
     /**
      * 中央のまま、辺に沿った寄せ (SLIDE_STEP × ±2 段まで) と浮かせ (LIFT_STEP × 2 段 = 文字高の 0.3 まで、それ以上は浮かし過ぎ) を組み合わせる。
@@ -65,6 +65,15 @@ object DimensionPlacer {
         (-MAX_SLIDE..MAX_SLIDE).sortedBy { kotlin.math.abs(it) }.flatMap { sl -> (0..MAX_LIFT).map { Option(0, it, sl, fl) } }
     } + listOf(Option(3, 0), Option(4, 0))
 
+    private val WIDE_SLIDE_STEPS = listOf(-10, -8, -6, -4, 4, 6, 8, 10)
+
+    private fun optionsForEdge(edgeLen: Double, textWidth: Double, textHeight: Double): List<Option> {
+        val usableHalf = (edgeLen - textWidth) * 0.45
+        if (usableHalf <= MAX_SLIDE * Triangle.SLIDE_STEP * textHeight) return OPTIONS
+        val extra = WIDE_SLIDE_STEPS.filter { kotlin.math.abs(it) * Triangle.SLIDE_STEP * textHeight <= usableHalf }
+        if (extra.isEmpty()) return OPTIONS
+        return OPTIONS + extra.flatMap { sl -> listOf(Option(0, 0, sl, false), Option(0, 0, sl, true)) }
+    }
     /** 手で横の配置を決めた辺は、その配置のまま浮かせだけ選ぶ。 */
     private fun manualOptions(code: Int) = (0..MAX_LIFT).map { Option(code, it) } + OPTIONS.filter { it.code != code && !it.flip }
 
@@ -85,21 +94,19 @@ object DimensionPlacer {
         val segments = mutableListOf<Pair<PointXY, PointXY>>()
         val circles = mutableListOf<Pair<PointXY, Double>>()
         val boxes = mutableListOf<LabelBox>()
-        val items = mutableListOf<LabelPlacer.Item>()
+        val annotations = mutableListOf<PlacementAnnotation>()
         val triangles = mutableListOf<PlacementScene.TriangleContext>()
-        val keys = mutableListOf<Triple<Triangle, Int, Int>>() // (図形, 番号, 辺)
-        val optionsOf = mutableListOf<List<Option>>()
 
         val radius = h * 0.85
-        val escaped = mutableListOf<Pair<Int, Triangle>>()
+        val pointNumbers = mutableListOf<Pair<Int, Triangle>>()
         list.forEachItemIndexed { num, shape ->
             shape.applyDimTextSize(textSize)
             shape.edges().forEach { segments += it.left to it.right }
-            // 図形の外へ引き出した番号丸と、中にあっても自分の辺に掛かる番号丸は、寸法と一緒に置き場所を選ぶ
-            if (shape is Triangle && !shape.pointNumber.flag.isMovedByUser &&
-                (!shape.containsPoint(shape.pointnumber) || ownClearance(shape, shape.pointnumber, radius) < -h * 0.02 ||
-                    !fixedFlags[num]?.queryCircle(shape.pointnumber, radius).isNullOrEmpty())) escaped += num to shape
-            else circles += shape.pointNumberAnchor() to radius
+            if (shape is Triangle && !shape.pointNumber.flag.isMovedByUser) {
+                pointNumbers += num to shape
+            } else {
+                circles += shape.pointNumberAnchor() to radius
+            }
             val specs = shape.emitDimensionSpecs(1f, 0)
             if (shape !is Triangle) {
                 // 台形などは動かさない。描かれる文字と線を障害物にする
@@ -134,7 +141,10 @@ object DimensionPlacer {
                     manual = manual,
                     textWidth = baseBox.widthMm,
                 )
-                val options = if (manual) manualOptions(current.code) else OPTIONS
+                val edge = shape.edges()[side]
+                val edgeLen = edge.left.lengthTo(edge.right)
+                val options = if (manual) manualOptions(current.code) else optionsForEdge(edgeLen, baseBox.widthMm, h)
+                val wideDir = if (manual) 0 else wideAngleSlideDirection(shape, side)
                 val span = if (side == 0 && !manual && viewRight(num) != null) shape.doubleSectionSpan() else null
                 val candidates = options.map { o ->
                     setHorizontal(shape, side, o.code)
@@ -143,9 +153,11 @@ object DimensionPlacer {
                     setVertical(shape, side, if (o.flip) flipVertical(origVertical) else origVertical)
                     // 書き出しと同じ文字の向き (区間を置いた用紙の右) で判定する (ADR 0011)
                     val s = shape.dimensionSpec(side, viewRight(num))
+                    val rawSlidePenalty = minOf(kotlin.math.abs(o.slide) * preferences.slidePerStep, preferences.flag * 0.5)
+                    val wideBias = if (wideDir != 0 && o.slide * wideDir > 0) -0.15 * minOf(kotlin.math.abs(o.slide), 4) else 0.0
                     val base = when (o.code) { 0 -> preferences.center; 1, 2 -> preferences.slide; else -> preferences.flag } +
                         (if (o.flip) preferences.flip else 0.0) +
-                        kotlin.math.abs(o.slide) * preferences.slidePerStep
+                        (rawSlidePenalty + wideBias).coerceAtLeast(0.0)
                     // 親辺の反対端まで出すと、短い A 辺の所属が読み取りにくい。
                     val distant = span != null && when (o.code) {
                         DimensionLayout.OUTERRIGHT -> span.end.lengthTo(shape.point[0]) > h
@@ -162,12 +174,19 @@ object DimensionPlacer {
                 setLift(shape, side, current.lift)
                 setSlide(shape, side, current.slide)
                 setVertical(shape, side, origVertical)
-                val edge = shape.edges()[side]
                 val paired = span?.let { "dim:${shape.parentnumber}:${it.side}" }
-                items += LabelPlacer.Item("dim:$num:$side", candidates, options.indexOf(current).coerceAtLeast(0),
-                    listOf(edge.left to edge.right), pairedLeaderId = paired, fixedFlags = fixedFlags[num])
-                optionsOf += options
-                keys += Triple(shape, num, side)
+                annotations += DimensionAnnotation(
+                    id = "dim:$num:$side",
+                    shape = shape,
+                    num = num,
+                    side = side,
+                    options = options,
+                    initialIndex = options.indexOf(current).coerceAtLeast(0),
+                    candidates = candidates,
+                    edge = edge.left to edge.right,
+                    pairedLeaderId = paired,
+                    fixedFlags = fixedFlags[num],
+                )
             }
             triangles += PlacementScene.TriangleContext(
                 num = num,
@@ -182,12 +201,32 @@ object DimensionPlacer {
             )
         }
 
-        val circleItems = escaped.map { (num, t) ->
-            val options = circleOptions(t, radius, list)
-            items += LabelPlacer.Item("circle:$num", options.map { it.second }, 0, t.edges().map { it.left to it.right }, fixedFlags = fixedFlags[num])
-            Triple(num, t, options.map { it.first })
+        for ((num, t) in pointNumbers) {
+            val isCramped = !t.containsPoint(t.pointnumber) ||
+                ownClearance(t, t.pointnumber, radius) < -h * 0.02 ||
+                !fixedFlags[num]?.queryCircle(t.pointnumber, radius).isNullOrEmpty()
+            val circleOpts = if (isCramped) {
+                circleOptions(t, radius, list)
+            } else {
+                val stay = Pair<PointXY, DoubleArray?>(t.pointnumber, null) to
+                    LabelPlacer.Candidate(LabelBox(t.pointnumber, radius * 2, radius * 2), emptyList(), 0.0)
+                val nudges = insideOptions(t, radius).take(3).map { p ->
+                    Pair<PointXY, DoubleArray?>(p, null) to
+                        LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.8)
+                }
+                listOf(stay) + nudges
+            }
+            annotations += CircleAnnotation(
+                id = "circle:$num",
+                num = num,
+                shape = t,
+                places = circleOpts.map { it.first },
+                candidates = circleOpts.map { it.second },
+                fixedFlags = fixedFlags[num],
+            )
         }
 
+        val items = annotations.map { it.toPlacerItem() }
         val obstacles = LabelPlacer.Obstacles(segments, circles, boxes)
         building?.let { ExportWork.active?.add(ExportWork.DIM_CANDIDATES, it) }
         val result = solver?.let {
@@ -201,29 +240,9 @@ object DimensionPlacer {
                 println("EXPLAIN $id chosen=${chosen[i]} " + LabelPlacer.candidateCosts(items, obstacles, h, chosen, i, weights))
             }
         }
-        val dimMoves = keys.indices.mapNotNull { i ->
-            val (shape, num, side) = keys[i]
-            val from = horizontal(shape, side)
-            val to = optionsOf[i][chosen[i]]
-            val dm = result?.directMoves?.get("dim:$num:$side")
-            val toCode = dm?.code ?: to.code
-            val toLift = dm?.lift ?: to.lift
-            val toSlide = dm?.slide ?: to.slide
-            val origVert = vertical(shape, side)
-            val nextVert = dm?.vertical ?: if (dm?.flip == true || (dm == null && to.flip)) flipVertical(origVert) else null
-            if (from == toCode && lift(shape, side) == toLift && slide(shape, side) == toSlide && nextVert == null) null
-            else Move(num, side, from, toCode, toLift, toSlide, vertical = nextVert)
+        return annotations.mapIndexedNotNull { i, ann ->
+            ann.toMove(chosen[i], result?.directMoves?.get(ann.id))
         }
-        val circleMoves = circleItems.mapIndexedNotNull { k, (num, _, places) ->
-            val dm = result?.directMoves?.get("circle:$num")
-            if (dm?.circle != null) {
-                Move(num, SIDE_CIRCLE, 0, 0, circle = dm.circle, tip = dm.tip)
-            } else {
-                val c = chosen[keys.size + k]
-                if (c == 0) null else Move(num, SIDE_CIRCLE, 0, 0, circle = places[c].first, tip = places[c].second)
-            }
-        }
-        return dimMoves + circleMoves
     }
 
     fun apply(list: EditList<out CycleShape>, moves: List<Move>) {
@@ -428,15 +447,15 @@ object DimensionPlacer {
     private fun boxOf(text: String, h: Double, verticalDxf: Int, angle: Double, anchor: PointXY) =
         TextFootprint.box(text, h, alignH = 1, alignV = verticalDxf, angleDeg = angle, anchor = anchor)
 
-    private fun horizontal(t: Triangle, side: Int) = when (side) { 0 -> t.dimHorizontal.a; 1 -> t.dimHorizontal.b; else -> t.dimHorizontal.c }
+    internal fun horizontal(t: Triangle, side: Int) = when (side) { 0 -> t.dimHorizontal.a; 1 -> t.dimHorizontal.b; else -> t.dimHorizontal.c }
 
-    private fun slide(t: Triangle, side: Int) = when (side) { 0 -> t.dimSlide.a; 1 -> t.dimSlide.b; else -> t.dimSlide.c }
+    internal fun slide(t: Triangle, side: Int) = when (side) { 0 -> t.dimSlide.a; 1 -> t.dimSlide.b; else -> t.dimSlide.c }
 
     private fun setSlide(t: Triangle, side: Int, value: Int) {
         when (side) { 0 -> t.dimSlide.a = value; 1 -> t.dimSlide.b = value; else -> t.dimSlide.c = value }
     }
 
-    private fun lift(t: Triangle, side: Int) = when (side) { 0 -> t.dimLift.a; 1 -> t.dimLift.b; else -> t.dimLift.c }
+    internal fun lift(t: Triangle, side: Int) = when (side) { 0 -> t.dimLift.a; 1 -> t.dimLift.b; else -> t.dimLift.c }
 
     private fun setLift(t: Triangle, side: Int, value: Int) {
         when (side) { 0 -> t.dimLift.a = value; 1 -> t.dimLift.b = value; else -> t.dimLift.c = value }
@@ -446,13 +465,13 @@ object DimensionPlacer {
         when (side) { 0 -> t.dimHorizontal.a = value; 1 -> t.dimHorizontal.b = value; else -> t.dimHorizontal.c = value }
     }
 
-    private fun vertical(t: Triangle, side: Int) = when (side) { 0 -> t.dim.vertical.a; 1 -> t.dim.vertical.b; else -> t.dim.vertical.c }
+    internal fun vertical(t: Triangle, side: Int) = when (side) { 0 -> t.dim.vertical.a; 1 -> t.dim.vertical.b; else -> t.dim.vertical.c }
 
     private fun setVertical(t: Triangle, side: Int, value: Int) {
         when (side) { 0 -> t.dim.vertical.a = value; 1 -> t.dim.vertical.b = value; else -> t.dim.vertical.c = value }
     }
 
-    private fun flipVertical(v: Int) = when (v) {
+    internal fun flipVertical(v: Int) = when (v) {
         DimensionLayout.LOWER -> DimensionLayout.UPPER
         DimensionLayout.UPPER -> DimensionLayout.LOWER
         else -> v

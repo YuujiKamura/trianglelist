@@ -112,11 +112,13 @@ object LabelPlacer {
                 if (!changed) return@repeat
             }
         }
+        var dirty = items.indices.toMutableList()
         repeat(maxPasses) {
             work?.let { it.placerPasses++ }
             val sweep = work?.mark()
-            var changed = false
-            for (i in items.indices) {
+            val nextDirty = linkedSetOf<Int>()
+            for (i in dirty) {
+                if (items[i].candidates.size <= 1) continue
                 val current = chosen[i]
                 var best = current
                 var bestCost = ctx.localCost(i, current, chosen)
@@ -127,18 +129,26 @@ object LabelPlacer {
                     val cost = ctx.localCost(i, c, chosen)
                     if (cost < bestCost - 1e-9) { best = c; bestCost = cost }
                 }
-                if (best != current) { chosen[i] = best; changed = true }
+                if (best != current) {
+                    chosen[i] = best
+                    nextDirty += i
+                    for (n in ctx.neighbors[i]) nextDirty += n
+                }
             }
             sweep?.let { work.add(ExportWork.PLACER_SWEEP, it) }
-            if (!changed) {
+            if (nextDirty.isEmpty()) {
                 val improving = work?.mark()
                 val p = ctx.improvePairs(chosen)
                 val c = ctx.improveChains(chosen)
                 val k = ctx.improveClusters(chosen)
                 improving?.let { work.add(ExportWork.PLACER_IMPROVE, it) }
-                if (p || c || k) return@repeat
+                if (p || c || k) {
+                    dirty = items.indices.toMutableList()
+                    return@repeat
+                }
                 return chosen
             }
+            dirty = nextDirty.toMutableList()
         }
         return chosen
     }
@@ -474,7 +484,14 @@ object LabelPlacer {
                 val r = box.boundingRadiusMm
                 for (ref in grid.query(box.center.x - r, box.center.y - r, box.center.x + r, box.center.y + r).distinct()) {
                     sum += when (ref.kind) {
-                        0 -> { val s = segments[ref.index]; if (isOwn(item, s)) 0.0 else overlap(box.penetrationDepthSegment(s.first, s.second), w.edgeOverlap) }
+                        0 -> {
+                            val s = segments[ref.index]
+                            if (isOwn(item, s)) 0.0
+                            else {
+                                val hit = overlap(box.penetrationDepthSegment(s.first, s.second), w.edgeOverlap)
+                                if (hit > 0.0) hit else narrowWedgeClearancePenalty(item, box, s)
+                            }
+                        }
                         1 -> { val (c, rad) = circles[ref.index]; overlap(box.penetrationDepthCircle(c, rad), w.circleOverlap, 1e-9) }
                         else -> overlap(box.penetrationDepth(boxes[ref.index]), w.labelOverlap, 1e-9)
                     }
@@ -496,6 +513,15 @@ object LabelPlacer {
         /** 文字が辺に接するのは正常 (touch まで許す)。文字どうし・丸とは少しでも重なれば当たり (limit = 0)。 */
         private fun overlap(depth: Double?, weight: Double, limit: Double = touch): Double =
             if (depth == null || depth <= limit) 0.0 else weight * (1.0 + depth / h) + w.perHit
+
+        /** 鋭角の狭い隙間に押し込まれた寸法文字が他辺へ接近 (< 0.2*h) しているときの軽い混雑ペナルティ。 */
+        private fun narrowWedgeClearancePenalty(item: Item, box: LabelBox, seg: Pair<PointXY, PointXY>): Double {
+            if (item.id.startsWith("circle:")) return 0.0
+            val pad = h * 0.2
+            val padded = LabelBox(box.center, box.widthMm + 2 * pad, box.heightMm + 2 * pad, box.rotationDeg)
+            val d = padded.penetrationDepthSegment(seg.first, seg.second) ?: return 0.0
+            return if (d > 1e-9) 1.5 * (d / pad).coerceIn(0.0, 1.0) else 0.0
+        }
 
         private fun deep(depth: Double?): Boolean = depth != null && depth > touch
 
