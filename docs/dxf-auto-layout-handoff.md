@@ -2,6 +2,10 @@
 
 ## 現在地
 
+### 2026-12-17 7.86 (1380) Play Console 公開と次期 UI 検証基盤計画
+
+Codex（5h 上限到達）から引き取り、AICAD の 331 対応（`4b549c6`）を確定後、番号丸の先端→円周の実長制限を復旧し、`SolverProfile` 既定との整合・現場CSV（消防署前／交差点部）のレンダリング確認を実施。`:common:desktopTest`（667件）・`:app:testDevDebugUnitTest`（405件）・Lint 通過後に `7.86 (1380)` を `main` へ反映し、GitHub Actions `android-release.yml`（run `50035825793`）で free/full 両方の production 公開を完了した。外部 CAD 実機表示は未確認。次はスマホ版 UI 操作をエミュレータなしで数秒検証するための計画（`docs/mobile-ui-desktop-harness-plan.md`）へ進む。
+
 ### 2026-12-17 既定ビューポートの他帯表示を修正
 
 DXFで帯ごとに注記・輪郭・塗りの画層を分け、他帯の画層を非表示に指定。AICAD側でDXFの331を解決して描画に反映。現場CSVの同じ詳細ページをGhosttyで比較し、他帯の文字・線・塗りの混入が消えた。TriangleList関連34件と実データ出力、AICADのレイアウト回帰テストが成功。別CADでの表示は未確認。次は番号丸の実際の引出線長を候補評価に反映する。
