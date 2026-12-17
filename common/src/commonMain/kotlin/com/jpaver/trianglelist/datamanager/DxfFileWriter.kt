@@ -1062,8 +1062,19 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         }
                     }
                 }
+                val stationLabels = buildList {
+                    for (index in indices) {
+                        sokutenPrims(triangles[index], textscale_, BLUE, 1, 1)
+                            .mapTo(this) { routeOutline(it.place(angle, origin)) }
+                        for (i in childrenByOwner[index].orEmpty()) {
+                            sokutenPrims(children[i], textscale_, BLUE, 1, 1).mapTo(this) {
+                                routeOutline(it.place(0.0, triangleShift).place(angle, origin))
+                            }
+                        }
+                    }
+                }
                 RouteDeductionFlags.place(flags, road, occupied, width, textscale_, RED, seams,
-                    labels = emptyList(), exposed = exposed)
+                    labels = stationLabels, exposed = exposed)
             }
         }
         fun buildScene(indices: IntRange, angle: Double): BandScene {

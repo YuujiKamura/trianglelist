@@ -296,7 +296,7 @@ open class DrawingFileWriter {
      * 負のとき 180 度反転していた。後者は「測点番号が増える向き」に頭を向ける挙動で、
      * 「図形の進行方向」という仕様とは別物のため落とした。
      */
-    private fun sokutenPrims(
+    protected fun sokutenPrims(
         tri: Triangle,
         ts: Float,
         color: Int,
