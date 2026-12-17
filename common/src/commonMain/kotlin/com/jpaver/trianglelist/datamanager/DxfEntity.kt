@@ -104,7 +104,8 @@ class DxfEntity(
         writer: Appendable,
         array: ArrayList<PointXY>,
         color: Int,
-        sixtytwo: Int
+        sixtytwo: Int,
+        layer: String = "C-COL-COL1",
     ) {
         val handle = handleGen.new()
 
@@ -116,7 +117,7 @@ class DxfEntity(
             100
             AcDbEntity
             8
-            C-COL-COL1
+            $layer
             62
             $sixtytwo
             420

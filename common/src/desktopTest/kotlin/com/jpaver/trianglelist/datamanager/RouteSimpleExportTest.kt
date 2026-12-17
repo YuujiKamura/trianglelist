@@ -57,11 +57,11 @@ class RouteSimpleExportTest {
     /** 三角形ごとに、全頂点が切り抜きの内側に入る帯の番号。 */
     private fun shownBands(writer: DxfFileWriter): List<List<Int>> {
         val route = writer.lastRoute!!
-        val den = route.plan.scaleDen
         val bands = route.plan.sheets.flatMap { it.bands }
         return writer.lastRouteVertices.map { triangle ->
             bands.indices.filter { b ->
                 val band = bands[b]
+                val den = band.viewHeight / band.paperHeight
                 val angle = band.twistAngleDeg
                 val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000).rotate(origin, angle)
                 triangle.all { v ->
@@ -113,9 +113,9 @@ class RouteSimpleExportTest {
                 assertTrue(band.paperCenterY - band.paperHeight / 2 >= usable.bottom - 1e-6, "$name band $b bottom")
                 assertTrue(band.paperCenterY + band.paperHeight / 2 <= usable.top + 1e-6, "$name band $b top")
             }
-            // 配置は帯ごとに 1 回 (切り直した帯の分だけ増える)
-            assertTrue(writer.routeSceneBuilds <= bands.size + writer.routeResplits,
-                "$name scene ${writer.routeSceneBuilds} > ${bands.size} + ${writer.routeResplits}")
+            // 配置は帯ごとに 1 回 (切り直した帯 + 単枠試行の分だけ増える)
+            assertTrue(writer.routeSceneBuilds <= bands.size + writer.routeResplits + 2,
+                "$name scene ${writer.routeSceneBuilds} > ${bands.size} + ${writer.routeResplits} + 2")
             // 三角形の欠けと二重表示
             val shown = shownCounts(writer)
             val missing = shown.count { it == 0 }

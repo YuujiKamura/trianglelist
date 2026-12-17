@@ -56,6 +56,13 @@ object PaperLayoutPlanner {
 
     internal val STANDARD_SCALES = listOf(50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 1000.0, 2000.0)
 
+    /** 外形だけで収まらない縮尺を除外する。幅・高さはモデルmm、利用可能寸法は紙面mm。 */
+    internal fun minimumDen(widthMm: Double, heightMm: Double, availableW: Double, availableH: Double) =
+        max(widthMm / availableW, heightMm / availableH)
+
+    internal fun singleSheetScales(minDen: Double, maxDen: Double = Double.POSITIVE_INFINITY) =
+        STANDARD_SCALES.filter { it >= minDen && it <= maxDen }
+
     /**
      * @param modelPointsMm モデル空間の全頂点（mm 単位）。空の場合は用紙中央1枚を返す。
      * @param paper 出力用紙（mm 単位）。
@@ -179,7 +186,7 @@ object PaperLayoutPlanner {
         val bandGapMm = conventions.legacyBandGapMm
         val safeTwoBandH = (safeAboveTitleH - bandGapMm) / 2.0
         val fullTwoBandH = (usableH - bandGapMm) / 2.0
-        val geomDen = max(widthU / max(10.0, usableW - 4.0), heightV / max(10.0, usableH - 4.0))
+        val geomDen = minimumDen(widthU, heightV, max(10.0, usableW - 4.0), max(10.0, usableH - 4.0))
         val singleDen = if (useAlignedAxis) max(spanU / usableW, spanV / safeAboveTitleH) else geomDen
         val limit = conventions.routeScaleLimit
         val corridorScales = (listOf(200.0).filter { it < limit } + limit)
@@ -203,7 +210,7 @@ object PaperLayoutPlanner {
 
         if (!useAlignedAxis) {
             // 紙面有効領域内で、表題欄を避けて実フットプリント（図形＋全注記）が収まる最大の標準縮尺（最小分母）を選ぶ
-            val candidates = (listOf(scaleDen) + STANDARD_SCALES.filter { it > scaleDen }).distinct()
+            val candidates = (listOf(scaleDen) + singleSheetScales(scaleDen)).distinct()
             for (den in candidates) {
                 val placed = placeLabels(den)
                 val footprints = (modelPointsMm.map(::listOf) + placed.geometryOutlinesMm + placed.labelOutlinesMm)

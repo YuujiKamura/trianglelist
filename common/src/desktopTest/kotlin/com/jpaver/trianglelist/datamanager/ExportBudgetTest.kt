@@ -150,15 +150,15 @@ class ExportBudgetTest {
             for (m in measures) {
                 val w = m.work
                 val name = "$kind n=${m.n}"
-                // 配置 (scene) は帯ごとに 1 回、切り直した帯の分だけ増える
-                if (w.sceneBuilds > m.bands + w.resplits) failures += "$name scene ${w.sceneBuilds} > 帯 ${m.bands} + 切り直し ${w.resplits}"
-                // 三角形の図形は、帯を決め直すたび (最初 + 切り直しの回数) に 1 回まで
-                if (w.shapeBuilds > m.n * (1 + w.resplitRounds)) failures += "$name 図形 ${w.shapeBuilds} > ${m.n} × ${1 + w.resplitRounds}"
-                // 旗は控除ごとに、その控除を持つ帯の scene で 1 回
+                // 配置 (scene) は帯ごとに 1 回、切り直した帯 + 単枠試行(最大2回)の分だけ増える
+                if (w.sceneBuilds > m.bands + w.resplits + 2) failures += "$name scene ${w.sceneBuilds} > 帯 ${m.bands} + 切り直し ${w.resplits} + 2"
+                // 三角形の図形は、帯を決め直すたび (最初 + 切り直し + 単枠試行) に 1 回まで
+                if (w.shapeBuilds > m.n * (3 + w.resplitRounds)) failures += "$name 図形 ${w.shapeBuilds} > ${m.n} × ${3 + w.resplitRounds}"
+                // 旗は控除ごとに、その控除を持つ帯の scene で 1 回 (単枠試行分を含む)
                 val deductions = (m.n + 9) / 10
-                if (w.flagPlacements > deductions * (1 + w.resplitRounds)) failures += "$name 旗 ${w.flagPlacements} > $deductions"
-                // サインは帯ごとに 測る 1 回 + 書く 1 回
-                if (w.signCalls > 2 * (m.bands + w.resplits)) failures += "$name サイン ${w.signCalls} > 2 × ${m.bands + w.resplits}"
+                if (w.flagPlacements > deductions * (3 + w.resplitRounds)) failures += "$name 旗 ${w.flagPlacements} > $deductions"
+                // サインは帯ごとに 測る 1 回 + 書く 1 回 (単枠試行分を含む)
+                if (w.signCalls > 2 * (m.bands + w.resplits + 2)) failures += "$name サイン ${w.signCalls} > 2 × ${m.bands + w.resplits + 2}"
             }
             val (work, memory) = worstGrowth(measures)
             text.append("$kind SIMPLE 伸び: 仕事量 ${"%.2f".format(work)} 倍、割り当て ${"%.2f".format(memory)} 倍 (n を 2 倍にしたとき)\n")

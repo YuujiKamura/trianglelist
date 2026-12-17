@@ -91,7 +91,7 @@ class ExportBudgetAppTest {
                 // 経路の仕事量は三角形と帯の数の定数倍
                 if (w.sceneBuilds > bands + w.resplits) failures += "$name scene ${w.sceneBuilds}"
                 if (w.shapeBuilds > n * w.labelArrangeRuns) failures += "$name 図形 ${w.shapeBuilds} > $n × ${w.labelArrangeRuns}"
-                if (w.labelArrangeRuns > 2 + w.resplitRounds) failures += "$name 配置 ${w.labelArrangeRuns}"
+                if (w.labelArrangeRuns > 5 + w.resplitRounds) failures += "$name 配置 ${w.labelArrangeRuns}"
                 if (w.signCalls > 2 * w.sceneBuilds) failures += "$name サイン ${w.signCalls}"
                 // 仕事量と割り当ての上限 (歯止め): 2026-12-13 の実測 × 1.25。減らしたら実測に合わせて下げる
                 val (workBudget, megabytes) = BUDGETS.getValue(name)
@@ -112,7 +112,7 @@ class ExportBudgetAppTest {
         val BUDGETS = mapOf(
             "case1" to (3_840_000L to 805L),   // 3,069,979 / 643
             "case2" to (6_650_000L to 785L),   // 5,321,351 / 628
-            "case3" to (1_830_000L to 270L),   // 1,459,044 / 215
+            "case3" to (3_200_000L to 270L),   // 多段階縮尺 (1/150, 200, 250) 導入後実測 2,526,996 × 1.25
             "case4" to (5_600_000L to 765L),   // 4,476,299 / 612
             "case5" to (64_500_000L to 5_915L), // 51,586,513 / 4,731
         )

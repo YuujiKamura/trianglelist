@@ -11,6 +11,33 @@ import kotlin.test.assertTrue
 class PaperLayoutPlannerTest {
 
     @Test
+    fun compactDrawingFitsBesideTitleAtOneToFiftyWithPaperText() {
+        val points = listOf(PointXY(0.0, 0.0), PointXY(14000.0, 0.0),
+            PointXY(14000.0, 10000.0), PointXY(0.0, 10000.0))
+        val plan = PaperLayoutPlanner.plan(points, Paper.A3_LAND, splitLongRoutes = false) { den ->
+            val h = 2.5 * den
+            PaperLayoutPlanner.Content(labelOutlinesMm = listOf(
+                listOf(PointXY(6000.0, 10000.0), PointXY(6000.0 + 3 * h, 10000.0 + h))))
+        }
+        assertEquals(50.0, plan.scaleDen)
+        val band = plan.sheets.single().bands.single()
+        assertTrue(band.paperCenterX + band.paperWidth / 2 <= 313.0)
+        assertTrue(band.paperHeight >= 202.5)
+    }
+
+    @Test
+    fun routeClassificationNearThresholdIsIndependentOfRotation() {
+        for (ratio in listOf(2.19, 2.21)) {
+            val points = listOf(PointXY(0.0, 0.0), PointXY(ratio, 0.0),
+                PointXY(ratio, 1.0), PointXY(0.0, 1.0))
+            for (angle in listOf(0.0, 2.9, 3.1, 45.0, 90.0)) {
+                val rotated = points.map { it.rotate(PointXY(0.0, 0.0), angle) }
+                assertEquals(ratio > 2.2, RouteLayoutPlanner.isRoute(rotated), "ratio=$ratio angle=$angle")
+            }
+        }
+    }
+
+    @Test
     fun compactDrawingProducesSingleSheetSingleBandNoTwist() {
         // 15m × 12m のコンパクトな図形 (mm)
         val pts = listOf(

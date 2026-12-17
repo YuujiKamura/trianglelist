@@ -353,10 +353,21 @@ object DimensionPlacer {
             val tip = tipPoint(w)
             val inOther = others.any { it.containsPoint(p) }
             val inside = t.containsPoint(p)
+            val leaderEnd = p.offset(tip, radius)
+            val leaderLen = if (inside) 0.0 else tip.lengthTo(leaderEnd)
+            val prof = SolverProfilePolicy.active
+            val maxRatio = prof.maxLeaderRadiusRatio
+            val leaderOverPenalty = if (!inside && maxRatio > 0.0 && leaderLen > radius * maxRatio) {
+                (leaderLen - radius * maxRatio) / radius * 8.0 + 12.0
+            } else 0.0
+            val leaderLenCost = if (!inside && prof.leaderLengthWeight > 0.0) {
+                (leaderLen / radius) * prof.leaderLengthWeight
+            } else 0.0
             return (p to w) to LabelPlacer.Candidate(
                 LabelBox(p, radius * 2, radius * 2),
-                if (inside) emptyList() else listOf(tip to p.offset(tip, radius)),
+                if (inside) emptyList() else listOf(tip to leaderEnd),
                 preference + (if (inOther) 4.0 else 0.0) + (if (w != null) 0.3 else 0.0) +
+                    leaderLenCost + leaderOverPenalty +
                     // 自分の辺は箱ではなく丸で測る (LabelPlacer は自分の辺を数えない)
                     (if (ownClearance(t, p, radius) < -radius * 0.04) OWN_EDGE_PENALTY else 0.0),
             )

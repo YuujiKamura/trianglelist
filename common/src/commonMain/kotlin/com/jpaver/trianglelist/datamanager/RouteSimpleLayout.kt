@@ -7,8 +7,8 @@ import kotlin.math.atan2
 /**
  * 路線の割り付け「簡易」(DrawingConventions.routePacking = SIMPLE)。
  *
- * 大きい方から小さい方へ一方通行で決める: 縮尺 (routeScale) → 切れ目と向き (routeCuts) → 用紙 (routeSheets)。
- * 用紙への段組みは配置済みの外形を使い、縮尺・切れ目・注記を決め直さない。
+ * 最短辺と高さから各三角形の分母上限を決め、帯内で最も厳しい上限で収まる限り隣を加える。
+ * 上限が混在する場合、区間をまたぐ末尾統合やページ詰めのための再縮尺を行わない。
  * 配置の張り出しは、頂点の外形に足す余白 inkMarginMm で見込む。
  */
 internal object RouteSimpleLayout {
@@ -65,8 +65,8 @@ internal object RouteSimpleLayout {
         range.map { triangleBox(vertices[it], angle, marginMm, den) }.reduce(::grow)
 
     /**
-     * 段1: 頂点だけで縮尺を決める。路線全体が 1 帯で収まる標準の縮尺があればそれ、無ければ上限 (1/250)。
-     * 指定があれば上限で抑えて使う。どの場合も、三角形 1 つが単独で収まらなければ標準の縮尺を 1 段ずつ粗くする。
+     * 頂点と余白から路線全体または連続区間の初期縮尺を見積もる。
+     * 通常上限の区間だけは、大きな単体が収まるまで分母を増やす。
      */
     fun routeScale(
         vertices: List<List<PointXY>>,
@@ -74,8 +74,8 @@ internal object RouteSimpleLayout {
         conventions: DrawingConventions,
         inkMarginMm: Double,
         requestedDen: Double? = null,
+        limit: Double = conventions.effectiveRouteScaleLimit(vertices),
     ): Double {
-        val limit = conventions.effectiveRouteScaleLimit(vertices)
         val whole = vertices.indices
         val wholeAngle = bandAngle(vertices, whole)
         val start = requestedDen?.coerceAtMost(limit)
@@ -84,6 +84,12 @@ internal object RouteSimpleLayout {
             ?: limit
         fun eachFits(den: Double) = vertices.all { fits(triangleBox(it, principalAngle(it), inkMarginMm, den), area) }
         fun coarser(den: Double) = PaperLayoutPlanner.STANDARD_SCALES.firstOrNull { it > den } ?: (den * 2)
+        // 短辺・高さに由来する上限は余白見積もりで緩めない。実測しても単体で
+        // 収まらない場合は出力側で明示的に失敗させる。
+        if (limit < conventions.routeScaleLimit) {
+            return (listOf(start) + PaperLayoutPlanner.singleSheetScales(start, limit))
+                .firstOrNull(::eachFits) ?: limit
+        }
         return generateSequence(start, ::coarser).first(::eachFits)
     }
 
@@ -111,6 +117,39 @@ internal object RouteSimpleLayout {
             else Cutting(cutting.bands + cutting.current, bandOf(index..index))
         }
         return last.bands + last.current
+    }
+
+    /** 分類は縮尺の制約。区分が変わっても、同じ帯で読める限り番号順に伸ばす。 */
+    fun groupedCuts(
+        vertices: List<List<PointXY>>, limits: List<Double>, area: PaperLayoutPlanner.PaperRect,
+        margin: Double, conventions: DrawingConventions,
+    ): List<Pair<Band, Double>> = buildList {
+        fun fitsRange(range: IntRange, limit: Double): Boolean {
+            val angle = bandAngle(vertices, range)
+            return fits(bandBox(vertices, range, angle, margin, limit), area)
+        }
+        var first = 0
+        while (first < vertices.size) {
+            var limit = limits[first]
+            var end = first + 1
+            while (end < vertices.size) {
+                val nextLimit = minOf(limit, limits[end])
+                if (!fitsRange(first..end, nextLimit)) break
+                limit = nextLimit
+                end++
+            }
+            // 最後に1個だけ残るなら、直前の三角形と組にできるか調べる。
+            if (end == vertices.lastIndex && end - first >= 3 &&
+                fitsRange(end - 1..end, minOf(limits[end - 1], limits[end]))) {
+                end--
+                limit = (first until end).minOf { limits[it] }
+            }
+            val group = vertices.subList(first, end)
+            val den = routeScale(group, area, conventions, margin, limit = limit)
+            val indices = first until end
+            add(Band(indices, bandAngle(vertices, indices)) to den)
+            first = end
+        }
     }
 
     /** 配置のあとで用紙からはみ出した帯を、番号の真ん中で 2 つに切り直す。向きは段2 と同じ規則で求め直す。 */
@@ -141,26 +180,46 @@ internal object RouteSimpleLayout {
     /** 帯を配置まで済ませて測った外形 (モデルの m、帯の向きで回した座標)。bounds は図形と注記、ink は境目サインも含む。 */
     data class Measured(val band: Band, val bounds: PaperBox, val ink: PaperBox, val scaleDen: Double? = null)
 
+    /** 主軸を優先し、同じ縮尺で原方向も試す。いずれも始点から終点へ読む向きを保つ。 */
+    fun singleBandCandidates(
+        vertices: List<List<PointXY>>, area: PaperLayoutPlanner.PaperRect, maxDen: Double,
+    ): List<Pair<Double, Band>> {
+        val range = vertices.indices
+        val points = vertices.flatten()
+        val angles = listOf(bandAngle(vertices, range), forward(vertices, range, 0.0)).distinct()
+        val minimum = angles.associateWith { angle ->
+            val box = rotateBounds(points, angle)
+            PaperLayoutPlanner.minimumDen(box.width * 1000, box.height * 1000,
+                area.right - area.left, area.top - area.bottom)
+        }
+        return PaperLayoutPlanner.singleSheetScales(minimum.values.min(), maxDen).flatMap { den ->
+            angles.filter { minimum.getValue(it) <= den }.map { den to Band(range, it) }
+        }
+    }
+
     fun bandPaperSize(ink: PaperBox, den: Double): Pair<Double, Double> {
         val pad = RouteLayoutPlanner.bandPaddingMm
         return (ink.width * 1000 / den + pad) to (ink.height * 1000 / den + pad)
     }
 
-    /**
-     * 切り身ごとの縮尺を可変にし、別ページへ溢れた小さな切り身 (きれっぱし) を
-     * 許容上限 (conventions.routeScaleLimit) の範囲で粗い縮尺へ下げて前ページに収める。
-     */
+    /** ページ数削減のための再縮尺候補。単体が収まらない場合の初期縮尺の救済とは分ける。 */
+    fun packingScales(limit: Double, baseDen: Double, conventions: DrawingConventions): List<Double> {
+        if (conventions.singleBandPerSheet) return emptyList()
+        return PaperLayoutPlanner.STANDARD_SCALES.filter { it > baseDen && it <= limit }
+    }
+
+    /** 前ページに収まる最も大きな縮尺を許容候補から選ぶ。 */
     fun fitBandsToSheets(
         measured: List<Measured>,
         baseDen: Double,
         usable: PaperLayoutPlanner.PaperRect,
         conventions: DrawingConventions,
+        packingScales: List<Double>,
     ): List<Measured> {
         if (conventions.singleBandPerSheet || measured.size <= 1) return measured.map { it.copy(scaleDen = it.scaleDen ?: baseDen) }
         val availW = usable.right - usable.left
         val availH = usable.top - usable.bottom
         val gap = conventions.bandGapMm
-        val maxDen = conventions.routeScaleLimit
         val work = measured.map { it.copy(scaleDen = it.scaleDen ?: baseDen) }.toMutableList()
 
         fun fitsOnSheet(usedH: Double, m: Measured, den: Double): Boolean {
@@ -183,8 +242,7 @@ internal object RouteSimpleLayout {
                 continue
             }
             // 溢れた帯 m を粗い縮尺にして前ページに入るか試す
-            val candidates = PaperLayoutPlanner.STANDARD_SCALES.filter { it > curDen && it <= maxDen }
-            val fittedDen = candidates.firstOrNull { cand -> fitsOnSheet(sheetUsed, m, cand) }
+            val fittedDen = packingScales.firstOrNull { cand -> cand > curDen && fitsOnSheet(sheetUsed, m, cand) }
             if (fittedDen != null) {
                 work[i] = m.copy(scaleDen = fittedDen)
                 val (_, newH) = bandPaperSize(m.ink, fittedDen)

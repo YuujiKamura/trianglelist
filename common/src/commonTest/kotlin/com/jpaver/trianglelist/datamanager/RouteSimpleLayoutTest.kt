@@ -134,7 +134,7 @@ class RouteSimpleLayoutTest {
 
     @Test
     fun routeScaleStopsAtTheRouteLimitAndCoarsensOnlyForATriangleThatCannotFit() {
-        val longRoute = route(Kind.STRAIGHT, 400, 1.0)
+        val longRoute = route(Kind.STRAIGHT, 400, 3.0, step = 4.0)
         assertEquals(250.0, RouteSimpleLayout.routeScale(longRoute, area, conventions, 0.0))
         val shortRoute = route(Kind.STRAIGHT, 6, 1.0)
         val den = RouteSimpleLayout.routeScale(shortRoute, area, conventions, 0.0)
@@ -289,7 +289,8 @@ class RouteSimpleLayoutTest {
             RouteSimpleLayout.Measured(Band(0..4, 0.0), PaperBox(0.0, 20.0, 0.0, h1Model), PaperBox(0.0, 20.0, 0.0, h1Model)),
             RouteSimpleLayout.Measured(Band(5..7, 0.0), PaperBox(0.0, 10.0, 0.0, h2Model), PaperBox(0.0, 10.0, 0.0, h2Model)),
         )
-        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, baseDen, area, conventions)
+        val scales = RouteSimpleLayout.packingScales(conventions.routeScaleLimit, baseDen, conventions)
+        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, baseDen, area, conventions, scales)
         assertEquals(baseDen, fitted[0].scaleDen)
         assertTrue((fitted[1].scaleDen ?: 0.0) > baseDen, "spilled fragment should use coarser scale: ${fitted[1].scaleDen}")
         assertTrue((fitted[1].scaleDen ?: 0.0) <= conventions.routeScaleLimit)
@@ -299,6 +300,26 @@ class RouteSimpleLayoutTest {
         val (b1, b2) = result.plan.sheets.single().bands
         assertEquals(b1.paperHeight * baseDen, b1.viewHeight, eps)
         assertEquals(b2.paperHeight * fitted[1].scaleDen!!, b2.viewHeight, eps)
+    }
+
+    @Test
+    fun denseRouteKeepsScaleWhenLastBandCouldBeShrunk() {
+        val vertices = List(8) { i ->
+            val x = i * 10.0
+            listOf(PointXY(x, 0.0), PointXY(x + 10.0, 0.0), PointXY(x, 0.5))
+        }
+        val den = RouteSimpleLayout.routeScale(vertices, area, conventions, 0.0)
+        assertEquals(150.0, den)
+        val measured = listOf(0.70, 0.35).mapIndexed { i, fraction ->
+            val h = ((area.top - area.bottom) * fraction - RouteLayoutPlanner.bandPaddingMm) * den / 1000
+            val box = PaperBox(0.0, 20.0, 0.0, h)
+            RouteSimpleLayout.Measured(Band(i * 4 until i * 4 + 4, 0.0), box, box)
+        }
+        val scales = RouteSimpleLayout.packingScales(conventions.effectiveRouteScaleLimit(vertices), den, conventions)
+        assertTrue(scales.isEmpty())
+        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, den, area, conventions, scales)
+        assertEquals(listOf(den, den), fitted.map { it.scaleDen })
+        assertEquals(2, RouteSimpleLayout.routePlan(den, Paper.A3_LAND, area, conventions, fitted).plan.sheets.size)
     }
 
     @Test
@@ -313,9 +334,39 @@ class RouteSimpleLayoutTest {
             RouteSimpleLayout.Measured(Band(0..4, 0.0), PaperBox(0.0, 20.0, 0.0, h1Model), PaperBox(0.0, 20.0, 0.0, h1Model)),
             RouteSimpleLayout.Measured(Band(5..7, 0.0), PaperBox(0.0, 10.0, 0.0, h2Model), PaperBox(0.0, 10.0, 0.0, h2Model)),
         )
-        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, baseDen, area, conventions)
+        val scales = RouteSimpleLayout.packingScales(conventions.routeScaleLimit, baseDen, conventions)
+        val fitted = RouteSimpleLayout.fitBandsToSheets(measured, baseDen, area, conventions, scales)
         assertEquals(listOf(baseDen, baseDen), fitted.map { it.scaleDen })
         val result = RouteSimpleLayout.routePlan(baseDen, Paper.A3_LAND, area, conventions, fitted)
         assertEquals(2, result.plan.sheets.size)
+    }
+    @Test
+    fun classifyBeforeCuttingAndKeepOneShortEdgeLocal() {
+        fun triangle(w: Double) = listOf(PointXY(0.0, 0.0), PointXY(10.0, 0.0), PointXY(0.0, w))
+        val policy = conventions.copy(routeScaleLimit = 300.0)
+        val widths = listOf(1.0, 1.001, 1.5, 1.501, 2.0, 2.001)
+        assertEquals(listOf(150.0, 200.0, 200.0, 250.0, 250.0, 300.0),
+            policy.routeScaleLimits(widths.map(::triangle)))
+        val flat = listOf(PointXY(0.0, 0.0), PointXY(10.0, 0.0), PointXY(5.0, 0.26))
+        assertEquals(100.0, policy.effectiveRouteScaleLimit(listOf(flat)))
+        val vertices = route(Kind.STRAIGHT, 80, 3.0, 5.0).toMutableList()
+        vertices[0] = triangle(1.0)
+        val limits = conventions.routeScaleLimits(vertices)
+        assertEquals(150.0, limits.min())
+        val groups = RouteSimpleLayout.groupedCuts(vertices, limits, area, 0.0, conventions)
+        assertEquals(vertices.indices.toList(), groups.flatMap { it.first.indices.toList() })
+        assertTrue(groups.first().first.indices.count() > 1)
+        assertTrue(groups.first().second <= 150.0)
+        assertTrue(groups.drop(1).any { it.second == 250.0 })
+    }
+
+    @Test
+    fun alternatingScaleLimitsDoNotForceBreaksAndLastTriangleGetsANeighbour() {
+        val vertices = route(Kind.STRAIGHT, 11, 3.0, 10.0)
+        val limits = List(vertices.size) { if (it % 2 == 0) 150.0 else 250.0 }
+        val groups = RouteSimpleLayout.groupedCuts(vertices, limits, area, 0.0, conventions)
+        assertEquals(vertices.indices.toList(), groups.flatMap { it.first.indices.toList() })
+        assertEquals(2, groups.size)
+        assertTrue(groups.all { (band, den) -> band.indices.count() >= 2 && den <= 150.0 })
     }
 }

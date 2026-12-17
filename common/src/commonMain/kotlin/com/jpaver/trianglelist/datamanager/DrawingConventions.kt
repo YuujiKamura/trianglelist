@@ -8,9 +8,9 @@ data class DrawingConventions(
     val minimumDimensionTextMm: Float = 1.8f,
     val routeScaleLimit: Double = 250.0,
     val denseRouteScaleLimit: Double = 150.0,
-    val denseEdgeThresholdM: Double = 0.85,
-    val denseEdgeMinCount: Int = 3,
-    val denseEdgeMinRatio: Double = 0.20,
+    val denseEdgeThresholdM: Double = 1.0,
+    val mediumRouteScaleLimit: Double = 200.0,
+    val largeRouteScaleLimit: Double = 250.0,
     val routeAspectRatio: Double = 2.2,
     val maxSheets: Int = 100,
     val layoutMode: RouteLayoutMode = RouteLayoutMode.VIEWPORT,
@@ -46,24 +46,32 @@ data class DrawingConventions(
 ) {
     fun routeInkMarginMm(dimensionTextPaperMm: Double): Double = dimensionTextPaperMm * routeInkMarginFactor
 
-    /** 短辺が密集する路線では文字が重なりやすいため、帯分割を増やしてでも縮尺上限を 1/150 に抑える。 */
-    fun effectiveRouteScaleLimit(vertices: List<List<PointXY>>): Double {
-        if (vertices.isEmpty()) return routeScaleLimit
-        var shortCount = 0
-        for (tri in vertices) {
-            if (tri.size < 2) continue
-            var minEdge = Double.POSITIVE_INFINITY
-            for (i in tri.indices) {
-                val a = tri[i]
-                val b = tri[(i + 1) % tri.size]
-                val len = hypot(b.x - a.x, b.y - a.y)
-                if (len < minEdge) minEdge = len
+    /** 各三角形の分母上限。最短辺で分類し、面積から求めた最小高さが文字高を下回る縮尺も除く。 */
+    internal fun routeScaleLimits(vertices: List<List<PointXY>>, textMm: Double = dimensionTextMm.toDouble()) =
+        vertices.map { tri ->
+            if (tri.size < 3) return@map routeScaleLimit
+            val (a, b, c) = tri
+            val ab = hypot(b.x - a.x, b.y - a.y)
+            val bc = hypot(c.x - b.x, c.y - b.y)
+            val ca = hypot(a.x - c.x, a.y - c.y)
+            val shortest = minOf(ab, bc, ca)
+            val twiceArea = kotlin.math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+            val height = twiceArea / maxOf(ab, bc, ca, 1e-12)
+            // 回転・座標変換による境界上の丸め誤差を吸収する。
+            val edgeLimit = when {
+                shortest <= denseEdgeThresholdM + 1e-6 -> denseRouteScaleLimit
+                shortest <= 1.5 + 1e-6 -> mediumRouteScaleLimit
+                shortest <= 2.0 + 1e-6 -> largeRouteScaleLimit
+                else -> routeScaleLimit
             }
-            if (minEdge <= denseEdgeThresholdM) shortCount++
+            val limit = minOf(edgeLimit, routeScaleLimit)
+            if (height * 1000 >= textMm * limit) limit else
+                PaperLayoutPlanner.STANDARD_SCALES.lastOrNull { it <= limit && textMm * it <= height * 1000 }
+                    ?: PaperLayoutPlanner.STANDARD_SCALES.first()
         }
-        val dense = shortCount >= denseEdgeMinCount && shortCount.toDouble() / vertices.size >= denseEdgeMinRatio
-        return if (dense) minOf(routeScaleLimit, denseRouteScaleLimit) else routeScaleLimit
-    }
+
+    fun effectiveRouteScaleLimit(vertices: List<List<PointXY>>): Double =
+        routeScaleLimits(vertices).minOrNull() ?: routeScaleLimit
 
     companion object {
         val STANDARD = DrawingConventions()

@@ -345,4 +345,22 @@ class DimensionPlacerTest {
             assertTrue(lifted.isEmpty(), "$name 付近 浮かし過ぎ: $lifted")
         }
     }
+
+    @Test
+    fun 番号丸の引出線は先端から円周までの実長制限に従う() {
+        val ts = 0.5f
+        val r = ts * 0.85
+        val list = route(listOf(0.5f, 0.5f, 0.5f), 8f, 0f)
+        val shapes = edit(list)
+        LabelArrangeReset.reset(shapes)
+        LabelArrange.run(shapes, ts, enabled = true)
+        for (i in 1..shapes.size()) {
+            val t = shapes.get(i) as Triangle
+            if (t.containsPoint(t.pointnumber)) continue
+            val (tip, end) = t.pointNumberLeader(r)
+            val len = tip.lengthTo(end)
+            assertTrue(len <= r * SolverProfilePolicy.active.maxLeaderRadiusRatio + 1e-6,
+                "丸${t.mynumber} の引出線長 $len > 上限 ${r * SolverProfilePolicy.active.maxLeaderRadiusRatio}")
+        }
+    }
 }

@@ -13,6 +13,70 @@ import kotlin.test.assertTrue
 
 class DxfPaperSpaceAutoLayoutTest {
     @Test
+    fun shortFirstEdgeSharesItsBandWithNeighbours() {
+        val route = buildLeaningRouteList(16, 180f, firstWidth = 1f)
+        val dxf = DxfFileWriter(trilist_ = route).apply {
+            writer = StringBuilder()
+            routeLayoutMode = RouteLayoutMode.FILLET
+        }
+        dxf.save()
+        val bands = dxf.lastLayoutPlan!!.sheets.single().bands
+        assertEquals(2, bands.size)
+        assertEquals((0..15).toList(), dxf.lastRoutePlacements.flatMap { it.toList() })
+        assertTrue(dxf.lastRoutePlacements.all { it.count() >= 2 })
+        assertTrue(bands.first().viewHeight / bands.first().paperHeight <= 150.0 + 1e-6)
+    }
+
+    @Test
+    fun oneShortEdgeOnlyRestrictsItsOwnExportedBand() {
+        val route = buildLeaningRouteList(40, 180f, firstWidth = 1f)
+        val dxf = DxfFileWriter(trilist_ = route).apply { writer = StringBuilder() }
+        dxf.save()
+        val bands = dxf.lastLayoutPlan!!.sheets.flatMap { it.bands }
+        val limits = DrawingConventions.STANDARD.routeScaleLimits(dxf.lastRouteVertices)
+        assertEquals(1, limits.count { it <= 150.0 })
+        assertEquals(limits.indices.toList(), dxf.lastRoutePlacements.flatMap { it.toList() })
+        assertEquals(dxf.lastRoutePlacements.size, bands.size)
+        for ((range, band) in dxf.lastRoutePlacements.zip(bands)) {
+            val den = band.viewHeight / band.paperHeight
+            assertTrue(den >= 50.0 - 1e-6 && den <= range.minOf { limits[it] } + 1e-6, "$range 1/$den")
+        }
+        assertTrue(bands.any { it.viewHeight / it.paperHeight > 200.0 + 1e-6 })
+    }
+
+    @Test
+    fun denseRouteKeepsReadableScaleOnEveryExportedBand() {
+        // 通常上限に戻すと、20mmでは末尾統合で1/250、70mmでは帯詰めで1/200になる。
+        for (gap in listOf(20.0, 70.0)) {
+            val dxf = DxfFileWriter(
+                trilist_ = buildRouteList(44, width = 0.7f),
+                conventions = DrawingConventions(bandGapMm = gap),
+            ).apply { writer = StringBuilder() }
+            dxf.save()
+            val plan = dxf.lastLayoutPlan!!
+            assertEquals(150.0, plan.scaleDen)
+            val bands = plan.sheets.flatMap { it.bands }
+            assertTrue(bands.size > 1)
+            for (band in bands) assertEquals(150.0, band.viewHeight / band.paperHeight, 1e-6, "gap=$gap")
+        }
+    }
+
+    @Test
+    fun shortRouteFitsAtOneToFiftyWithMeasuredAnnotations() {
+        for (angle in listOf(0f, 35f)) {
+            val route = buildRouteList(4, segLen = 8.6f)
+            route.rotate(PointXY(0f, 0f), angle, 1)
+            val dxf = DxfFileWriter(trilist_ = route).apply { writer = StringBuilder() }
+            dxf.save()
+            val plan = dxf.lastLayoutPlan!!
+            assertEquals(50.0, plan.scaleDen)
+            val band = plan.sheets.single().bands.single()
+            assertEquals(50.0, band.viewHeight / band.paperHeight, 1e-6)
+            assertEquals(0.125, dxf.textscale_.toDouble(), 1e-6)
+        }
+    }
+
+    @Test
     fun aSingleBandIncludesTheFramedStartAndEndSignsInItsViewport() {
         val output = StringBuilder()
         val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 8)).apply {
@@ -515,10 +579,10 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     /** 幅が少しずつ変わり、境目の辺が左右どちらにも数度傾く路線 (実例の本線と同じ作り) */
-    private fun buildLeaningRouteList(segmentCount: Int, startAngle: Float, segLen: Float = 10f): TriangleList {
+    private fun buildLeaningRouteList(segmentCount: Int, startAngle: Float, segLen: Float = 10f, firstWidth: Float? = null): TriangleList {
         fun width(i: Int) = 3.45f + 0.6f * (((i * 7) % 5) - 2) / 2f
         val list = TriangleList()
-        var w = width(0)
+        var w = firstWidth ?: width(0)
         list.add(Triangle(w, segLen, kotlin.math.hypot(segLen.toDouble(), w.toDouble()).toFloat(),
             com.example.trilib.PointXY(0f, 0f), startAngle), true)
         for (i in 1 until segmentCount) {
