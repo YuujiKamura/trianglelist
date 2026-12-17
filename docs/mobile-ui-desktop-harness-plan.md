@@ -7,6 +7,10 @@
 
 ## 背景と現状
 
+### Desktop プレビューの起動
+
+`.\gradlew.bat :desktop:runMobilePreview` で共有 Compose の試作画面を起動する。画面のボタンとローカル操作の `toggle` は同じ切り替え処理を呼ぶ。起動時に出力されるポートへ TCP で一行送ると、`state` で状態確認、`title <text>` で表示文字変更、`capture` で PNG 保存ができる。接続先は `127.0.0.1`。PNG はタスクの作業ディレクトリにある `build/mobile-preview/screen.png` に保存される。
+
 - `common/build.gradle.kts` ではすでに `org.jetbrains.compose` / `composeCompiler` が `androidJvm` と `jvm("desktop")` に限定して有効化されている（`wasmJs` へ Skiko を入れない設計）。
 - 一方で UI 本体（`app/src/main/java/com/jpaver/trianglelist/MainActivity.kt` 158KB、`MyView.kt` 47KB）は Android 固有の View / Activity に残っており、`desktop/src/main/kotlin/Main.kt`（71KB）とは別系統になっている。
 - 計算・DXF 出力・自動配置側は `commonMain` 切り出し済みのため `LiveModelCP` でリビルドなし・数十ミリ秒の検証が可能になった。次はスマホ UI 側にも同じ検証速度を持たせる。

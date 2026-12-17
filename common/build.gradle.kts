@@ -66,7 +66,9 @@ kotlin {
                 implementation(kotlin("test"))
             }
         }
-        val androidMain by getting {
+        val commonMain by getting
+        val jvmMain by creating {
+            dependsOn(commonMain)
             dependencies {
                 implementation(compose.runtime)
                 implementation(compose.foundation)
@@ -75,15 +77,8 @@ kotlin {
                 implementation(compose.material3)
             }
         }
-        val desktopMain by getting {
-            dependencies {
-                implementation(compose.runtime)
-                implementation(compose.foundation)
-                implementation(compose.material)
-                implementation(compose.ui)
-                implementation(compose.material3)
-            }
-        }
+        val androidMain by getting { dependsOn(jvmMain) }
+        val desktopMain by getting { dependsOn(jvmMain) }
     }
 }
 

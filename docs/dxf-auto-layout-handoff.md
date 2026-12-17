@@ -2,6 +2,10 @@
 
 ## 現在地
 
+### 2026-12-17 スマホUI検証基盤の引き継ぎ
+
+AGYのログとブランチで7.86の公開記録と次期計画のコミットを確認。AndroidとDesktopの共有Compose画面とDesktop起動タスクを追加。Desktop、Android、Wasmをコンパイルし、Desktopでローカル操作による状態変更と412×915のPNG描画を確認。既存Android画面との接続、座標によるタップ操作、実機と外部CADでの確認は未実施。次は保存・共有など既存の画面を一つ共有し、同じ操作手順で比較する。
+
 ### 2026-12-17 7.86 (1380) Play Console 公開と次期 UI 検証基盤計画
 
 Codex（5h 上限到達）から引き取り、AICAD の 331 対応（`4b549c6`）を確定後、番号丸の先端→円周の実長制限を復旧し、`SolverProfile` 既定との整合・現場CSV（消防署前／交差点部）のレンダリング確認を実施。`:common:desktopTest`（667件）・`:app:testDevDebugUnitTest`（405件）・Lint 通過後に `7.86 (1380)` を `main` へ反映し、GitHub Actions `android-release.yml`（run `50035825793`）で free/full 両方の production 公開を完了した。外部 CAD 実機表示は未確認。次はスマホ版 UI 操作をエミュレータなしで数秒検証するための計画（`docs/mobile-ui-desktop-harness-plan.md`）へ進む。

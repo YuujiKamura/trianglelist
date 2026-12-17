@@ -74,6 +74,13 @@ tasks.register("dumpRuntimeClasspath") {
     }
 }
 
+tasks.register<JavaExec>("runMobilePreview") {
+    group = "application"
+    description = "Open the mobile UI preview"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("MobilePreviewMainKt")
+}
+
 // テストモード用のカスタムタスク
 tasks.register<JavaExec>("runTest") {
     group = "application"
