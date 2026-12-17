@@ -42,6 +42,11 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.jpaver.trianglelist.preview.AndroidAutoLayoutPreview
+import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
+import com.jpaver.trianglelist.preview.createAutoLayoutCompareView
 import androidx.core.content.FileProvider.getUriForFile
 import androidx.core.content.edit
 import androidx.core.net.toUri
@@ -884,152 +889,83 @@ class MainActivity : AppCompatActivity(),
         passPreview: DxfPreviewRenderer.PreviewResult,
     ) {
         val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥3,000")
-        val dialogView = layoutInflater.inflate(R.layout.dialog_autolayout_pass, null)
-
-        val tabFree = dialogView.findViewById<android.widget.LinearLayout>(R.id.tab_free_edition)
-        val tabPass = dialogView.findViewById<android.widget.LinearLayout>(R.id.tab_pass_edition)
-        val tabFreeTitle = dialogView.findViewById<TextView>(R.id.tab_free_title)
-        val tabFreeSub = dialogView.findViewById<TextView>(R.id.tab_free_sub)
-        val tabPassTitle = dialogView.findViewById<TextView>(R.id.tab_pass_title)
-        val tabPassSub = dialogView.findViewById<TextView>(R.id.tab_pass_sub)
-        tabFreeSub.text = if (freePreview.sheetCount > 1) {
-            getString(R.string.autolayout_tab_free_sheets, freePreview.sheetCount)
-        } else {
-            getString(R.string.autolayout_tab_free_sub)
-        }
-        tabPassTitle.text = getString(R.string.autolayout_tab_pass_price, price30d)
-        tabPassSub.text = if (freePreview.sheetCount > passPreview.sheetCount) {
-            getString(R.string.autolayout_tab_pass_compact, freePreview.sheetCount, passPreview.sheetCount)
-        } else {
-            getString(R.string.autolayout_tab_pass_arrange)
-        }
-
-        val previewImage = dialogView.findViewById<android.widget.ImageView>(R.id.pass_preview_image)
-        val previewLoading = dialogView.findViewById<View>(R.id.pass_preview_loading)
-        val previewMeta = dialogView.findViewById<TextView>(R.id.pass_preview_meta)
-        val pageNav = dialogView.findViewById<View>(R.id.pass_page_nav)
-        val btnPagePrev = dialogView.findViewById<TextView>(R.id.btn_page_prev)
-        val btnPageNext = dialogView.findViewById<TextView>(R.id.btn_page_next)
-        val pageIndicator = dialogView.findViewById<TextView>(R.id.pass_page_indicator)
-        val primaryAction = dialogView.findViewById<TextView>(R.id.btn_primary_action)
-        val actionNote = dialogView.findViewById<TextView>(R.id.pass_action_note)
-        val fullEditionLink = dialogView.findViewById<View>(R.id.btn_full_edition_link)
-        val recoveryLink = dialogView.findViewById<View>(R.id.btn_pass_recovery)
-        previewLoading.visibility = View.GONE
-
-        var selectedPassMode = false
-        var freePageIndex = freePreview.defaultPageIndex
-        var passPageIndex = passPreview.defaultPageIndex
-
-        fun renderTabState() {
-            if (selectedPassMode) {
-                tabPass.setBackgroundResource(R.drawable.bg_pass_card_recommended)
-                tabPassTitle.setTextColor(android.graphics.Color.parseColor("#0B57D0"))
-                tabPassSub.setTextColor(android.graphics.Color.parseColor("#1A73E8"))
-                tabFree.setBackgroundResource(R.drawable.bg_pass_card_normal)
-                tabFreeTitle.setTextColor(android.graphics.Color.parseColor("#44474E"))
-                tabFreeSub.setTextColor(android.graphics.Color.parseColor("#747775"))
-
-                primaryAction.setBackgroundResource(R.drawable.bg_pass_primary_button)
-                primaryAction.setTextColor(android.graphics.Color.WHITE)
-                primaryAction.text = getString(R.string.autolayout_action_pass, price30d)
-                actionNote.setText(R.string.autolayout_pass_note_no_autorenew)
+        val freeData = AndroidAutoLayoutPreview(
+            bitmaps = freePreview.bitmaps,
+            sheetCount = freePreview.sheetCount,
+            bandCount = freePreview.bandCount,
+            scaleLabel = freePreview.scaleLabel,
+            defaultPageIndex = freePreview.defaultPageIndex,
+        )
+        val passData = AndroidAutoLayoutPreview(
+            bitmaps = passPreview.bitmaps,
+            sheetCount = passPreview.sheetCount,
+            bandCount = passPreview.bandCount,
+            scaleLabel = passPreview.scaleLabel,
+            defaultPageIndex = passPreview.defaultPageIndex,
+        )
+        val uiStrings = AutoLayoutCompareStrings(
+            dialogTitle = getString(R.string.autolayout_pass_title),
+            freeTabTitle = getString(R.string.autolayout_tab_free),
+            freeTabSub = if (freePreview.sheetCount > 1) {
+                getString(R.string.autolayout_tab_free_sheets, freePreview.sheetCount)
             } else {
-                tabFree.setBackgroundResource(R.drawable.bg_pass_card_recommended)
-                tabFreeTitle.setTextColor(android.graphics.Color.parseColor("#0B57D0"))
-                tabFreeSub.setTextColor(android.graphics.Color.parseColor("#1A73E8"))
-                tabPass.setBackgroundResource(R.drawable.bg_pass_card_normal)
-                tabPassTitle.setTextColor(android.graphics.Color.parseColor("#44474E"))
-                tabPassSub.setTextColor(android.graphics.Color.parseColor("#747775"))
-
-                primaryAction.setBackgroundResource(R.drawable.bg_pass_card_normal)
-                primaryAction.setTextColor(android.graphics.Color.parseColor("#1A73E8"))
-                primaryAction.setText(R.string.autolayout_action_free)
-                actionNote.setText(R.string.autolayout_pass_note_free)
-            }
-
-            val current = if (selectedPassMode) passPreview else freePreview
-            val pageIdx = (if (selectedPassMode) passPageIndex else freePageIndex)
-                .coerceIn(0, current.bitmaps.lastIndex.coerceAtLeast(0))
-            current.bitmaps.getOrNull(pageIdx)?.let { previewImage.setImageBitmap(it) }
-            previewMeta.text = if (current.sheetCount > 1) {
-                "A3 全${current.sheetCount}枚 / ${current.scaleLabel}"
+                getString(R.string.autolayout_tab_free_sub)
+            },
+            passTabTitle = getString(R.string.autolayout_tab_pass_price, price30d),
+            passTabSub = if (freePreview.sheetCount > passPreview.sheetCount) {
+                getString(R.string.autolayout_tab_pass_compact, freePreview.sheetCount, passPreview.sheetCount)
             } else {
-                "A3 全1枚 / ${current.scaleLabel}"
-            }
-            if (current.bitmaps.size > 1) {
-                pageNav.visibility = View.VISIBLE
-                val label = if (current.defaultPageIndex == 1 && pageIdx == 0) "割付図 (1/${current.bitmaps.size})"
-                else "${pageIdx + 1} / ${current.bitmaps.size} 枚目"
-                pageIndicator.text = label
-                btnPagePrev.alpha = if (pageIdx > 0) 1f else 0.3f
-                btnPageNext.alpha = if (pageIdx < current.bitmaps.lastIndex) 1f else 0.3f
-            } else {
-                pageNav.visibility = View.GONE
-            }
-        }
+                getString(R.string.autolayout_tab_pass_arrange)
+            },
+            passActionLabel = getString(R.string.autolayout_action_pass, price30d),
+            freeActionLabel = getString(R.string.autolayout_action_free),
+            passNote = getString(R.string.autolayout_pass_note_no_autorenew),
+            freeNote = getString(R.string.autolayout_pass_note_free),
+            fullEditionLink = getString(R.string.autolayout_pass_full_link),
+            recoveryLink = getString(R.string.autolayout_pass_recovery_link),
+        )
 
-        btnPagePrev.setOnClickListener {
-            if (selectedPassMode) {
-                if (passPageIndex > 0) passPageIndex--
-            } else {
-                if (freePageIndex > 0) freePageIndex--
-            }
-            renderTabState()
-        }
-        btnPageNext.setOnClickListener {
-            val maxIdx = (if (selectedPassMode) passPreview else freePreview).bitmaps.lastIndex
-            if (selectedPassMode) {
-                if (passPageIndex < maxIdx) passPageIndex++
-            } else {
-                if (freePageIndex < maxIdx) freePageIndex++
-            }
-            renderTabState()
-        }
-
-        renderTabState()
-
-        val dialog = AlertDialog.Builder(this)
-            .setView(dialogView)
+        var dialog: AlertDialog? = null
+        val composeView = createAutoLayoutCompareView(
+            context = this,
+            freePreview = freeData,
+            passPreview = passData,
+            strings = uiStrings,
+            onPrimaryAction = { isPass ->
+                dialog?.dismiss()
+                if (isPass) {
+                    pendingExportAfterPurchase = PendingExportRequest(fileExtension, title, fileType, mimeType)
+                    launchPassPurchase(AutoLayoutPassStore.PRODUCT_30D)
+                } else {
+                    pendingExportAfterPurchase = null
+                    setAutoArrangeEnabled(false)
+                    showExportDialog(fileExtension, title, fileType, mimeType)
+                }
+            },
+            onOpenFullEdition = {
+                val pkg = "com.paver.myapplication"
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
+                } catch (_: ActivityNotFoundException) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
+                }
+            },
+            onOpenRecovery = {
+                showPassRecoveryDialog {
+                    pendingExportAfterPurchase = null
+                    setAutoArrangeEnabled(true)
+                    dialog?.dismiss()
+                    showExportDialog(fileExtension, title, fileType, mimeType)
+                }
+            },
+        )
+        dialog = AlertDialog.Builder(this)
+            .setView(composeView)
             .create()
-
-        tabFree.setOnClickListener {
-            selectedPassMode = false
-            renderTabState()
+        dialog.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
         }
-        tabPass.setOnClickListener {
-            selectedPassMode = true
-            renderTabState()
-        }
-        primaryAction.setOnClickListener {
-            dialog.dismiss()
-            if (selectedPassMode) {
-                pendingExportAfterPurchase = PendingExportRequest(fileExtension, title, fileType, mimeType)
-                launchPassPurchase(AutoLayoutPassStore.PRODUCT_30D)
-            } else {
-                pendingExportAfterPurchase = null
-                setAutoArrangeEnabled(false)
-                showExportDialog(fileExtension, title, fileType, mimeType)
-            }
-        }
-
-        fullEditionLink.setOnClickListener {
-            val pkg = "com.paver.myapplication"
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
-            } catch (_: android.content.ActivityNotFoundException) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
-            }
-        }
-        recoveryLink.setOnClickListener {
-            showPassRecoveryDialog {
-                pendingExportAfterPurchase = null
-                setAutoArrangeEnabled(true)
-                dialog.dismiss()
-                showExportDialog(fileExtension, title, fileType, mimeType)
-            }
-        }
-
         dialog.show()
     }
 

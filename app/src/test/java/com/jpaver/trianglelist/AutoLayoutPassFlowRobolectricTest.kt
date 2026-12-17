@@ -8,8 +8,11 @@ import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.view.View
 import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
@@ -30,6 +34,9 @@ import org.robolectric.shadows.ShadowToast
 
 @RunWith(AndroidJUnit4::class)
 class AutoLayoutPassFlowRobolectricTest {
+
+    @get:Rule
+    val composeTestRule = createEmptyComposeRule()
 
     private fun waitForDialog(predicate: (AlertDialog) -> Boolean): AlertDialog {
         val deadline = System.currentTimeMillis() + 5_000L
@@ -64,14 +71,13 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
 
-            val passDialog = waitForDialog { it.findViewById<View?>(R.id.btn_primary_action) != null }
-            val primaryBtn = passDialog.findViewById<TextView>(R.id.btn_primary_action)
-            assertEquals(
-                InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.autolayout_action_free),
-                primaryBtn.text.toString(),
-            )
-
-            primaryBtn.performClick()
+            waitForDialog { it.isShowing }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_primary_action")
+                .assertTextContains(
+                    InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.autolayout_action_free)
+                )
+                .performClick()
             val exportDialog = waitForDialog { shadowOf(it).title.toString().contains("Export DXF") }
             assertTrue(exportDialog.isShowing)
             assertFalse(LabelArrangePolicy.enabled)
@@ -90,14 +96,15 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
 
-            val passDialog = waitForDialog { it.findViewById<View?>(R.id.tab_pass_edition) != null }
-            val tabPass = passDialog.findViewById<LinearLayout>(R.id.tab_pass_edition)
-            val primaryBtn = passDialog.findViewById<TextView>(R.id.btn_primary_action)
-            tabPass.performClick()
-            assertTrue(primaryBtn.text.toString().contains("30日間パス"))
+            val passDialog = waitForDialog { it.isShowing }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("tab_pass_edition").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_primary_action").assertTextContains("30日間パス", substring = true)
 
             // 購入ボタン押下 → 決済シート起動後に購入完了コールバックが返った想定
-            primaryBtn.performClick()
+            composeTestRule.onNodeWithTag("btn_primary_action").performClick()
+            composeTestRule.waitForIdle()
             assertFalse(passDialog.isShowing)
             assertEquals(AutoLayoutPassStore.PRODUCT_30D, launchedProductId)
 
@@ -121,10 +128,12 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
 
-            val passDialog = waitForDialog { it.findViewById<View?>(R.id.tab_pass_edition) != null }
-            passDialog.findViewById<LinearLayout>(R.id.tab_pass_edition).performClick()
+            waitForDialog { it.isShowing }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("tab_pass_edition").performClick()
+            composeTestRule.waitForIdle()
             // 実 BillingManager (未接続/商品未取得) にそのまま流し、onPurchaseError 発火を確認
-            passDialog.findViewById<TextView>(R.id.btn_primary_action).performClick()
+            composeTestRule.onNodeWithTag("btn_primary_action").performClick()
             ShadowLooper.idleMainLooper()
 
             act.autoLayoutPassStore.grantPass(AutoLayoutPassStore.PRODUCT_30D, "tok_later_restore")
@@ -146,8 +155,10 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
 
-            val passDialog = waitForDialog { it.findViewById<View?>(R.id.btn_pass_recovery) != null }
-            passDialog.findViewById<View>(R.id.btn_pass_recovery).performClick()
+            waitForDialog { it.isShowing }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_pass_recovery").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
 
             val recoveryDialog = waitForDialog {
                 shadowOf(it).title.toString() == act.getString(R.string.autolayout_pass_recovery_title)
@@ -195,8 +206,13 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
 
-            val passDialog = waitForDialog { it.findViewById<View?>(R.id.btn_full_edition_link) != null }
-            passDialog.findViewById<View>(R.id.btn_full_edition_link).performClick()
+            waitForDialog { it.isShowing }
+            composeTestRule.waitForIdle()
+            while (shadowOf(act).nextStartedActivity != null) {
+                // drain startup permission intents
+            }
+            composeTestRule.onNodeWithTag("btn_full_edition_link").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
             ShadowLooper.idleMainLooper()
 
             val started = shadowOf(act).nextStartedActivity

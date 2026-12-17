@@ -144,6 +144,7 @@ dependencies {
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.7.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.60.0")
     implementation(project(":common"))
     // implementation(project(":core"))  // 一時的にコメントアウト (lint警告確認用)
