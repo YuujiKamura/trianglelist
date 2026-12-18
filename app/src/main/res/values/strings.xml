@@ -194,4 +194,17 @@
     <string name="autolayout_pass_recovery_hint">パスコード (例: 30-261231-XXXXXXXX)</string>
     <string name="autolayout_pass_recovery_apply">承認</string>
     <string name="autolayout_pass_recovery_invalid">パスコードが無効または期限切れです</string>
+    <string name="project_output_settings">現場設定</string>
+    <string name="project_output_full_message">完全版では、表題、出力形式、ファイル名の先頭に付ける文字を現場ごとに保存し、別の図面に適用できます。</string>
+    <string name="project_output_open_full">完全版を見る</string>
+    <string name="project_output_store_unavailable">Google Play を開けませんでした</string>
+    <string name="project_output_save_current">現在の設定を保存</string>
+    <string name="project_output_empty">保存した現場設定はありません。</string>
+    <string name="project_output_name">現場設定の名前</string>
+    <string name="project_output_prefix">ファイル名の先頭に付ける文字（任意）</string>
+    <string name="project_output_name_error">1〜50文字で名前を入力してください</string>
+    <string name="project_output_prefix_error">ファイル名に使える文字で24文字以内にしてください</string>
+    <string name="project_output_replace">「%1$s」の設定を上書きしますか？</string>
+    <string name="project_output_delete">設定を削除</string>
+    <string name="project_output_delete_confirm">「%1$s」の設定を削除しますか？</string>
 </resources>

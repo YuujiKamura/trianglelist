@@ -74,6 +74,7 @@ class PaperOutputState(form: PaperOutputForm, formats: Set<String>) {
     /** 紙面のページ。null は作成中。 */
     var pages by mutableStateOf<List<ImageBitmap>?>(null)
     var summary by mutableStateOf("")
+    var filenamePrefix by mutableStateOf("")
 }
 
 data class PaperOutputStrings(
@@ -94,6 +95,7 @@ data class PaperOutputStrings(
     val share: String = "共有",
     val save: String = "保存",
     val cancel: String = "閉じる",
+    val projectSettings: String = "現場設定",
 )
 
 @Composable
@@ -105,6 +107,7 @@ fun PaperOutputScreen(
     onShare: (Set<String>) -> Unit,
     onSave: (Set<String>) -> Unit,
     onCancel: () -> Unit,
+    onProjectSettings: (() -> Unit)? = null,
 ) {
     var page by remember { mutableStateOf(0) }
     fun update(f: PaperOutputForm) {
@@ -119,7 +122,12 @@ fun PaperOutputScreen(
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 // 入力は縦に流し、閲覧・共有・保存のボタンは小さい画面でも常に見える下端に置く
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Text(strings.title, style = MaterialTheme.typography.h6)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.h6)
+                        if (onProjectSettings != null) {
+                            TextButton(onClick = onProjectSettings) { Text(strings.projectSettings) }
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     val pages = state.pages
                     if (pages == null) {

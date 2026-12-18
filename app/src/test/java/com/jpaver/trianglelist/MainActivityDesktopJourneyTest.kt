@@ -11,13 +11,7 @@ import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
@@ -199,7 +193,7 @@ class MainActivityDesktopJourneyTest {
     """.trimIndent()
 
     @Test
-    fun opensDrawingAndPagesThroughTheAndroidExportPreview() {
+    fun opensDrawingAndSavesFromAndroidExportPreview() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
         val csv = File(app.cacheDir, "preview-journey.csv")
@@ -209,8 +203,6 @@ class MainActivityDesktopJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                val prefs = activity.getSharedPreferences("desktop_journey", 0)
-                activity.autoLayoutPassStore = AutoLayoutPassStore(prefs, isFullEdition = false)
                 activity.setAutoArrangeEnabled(true)
                 activity.onOptionsItemSelected(RoboMenuItem(R.id.action_load_csv))
                 val shadow = shadowOf(activity)
@@ -232,7 +224,7 @@ class MainActivityDesktopJourneyTest {
             scenario.onActivity { triangleCount = it.trianglelist.size() }
             onView(isRoot()).captureRoboImage(File(artifacts, "01-drawing.png").path)
 
-            // 図面出力ダイアログは連続の質問なしにすぐ開く。保存を押すと無料版とパス版の比較が出る。
+            // 図面出力ダイアログを開き、紙面プレビューから保存先の選択へ進む。
             // ネイティブ描画の Robolectric では入力欄 (OutlinedTextField) のある画面で Compose が落ち着かない
             // (2026-12-18 確認、単体の OutlinedTextField だけでも同じ)。このダイアログは Compose の待ち合わせを使わずに操作する。
             lateinit var saveLabel: String
@@ -254,29 +246,19 @@ class MainActivityDesktopJourneyTest {
                 val root = checkNotNull(form.window).decorView
                 root.captureRoboImage(File(artifacts, "02a-output-form.png").path)
                 check(clickComposeButton(root, saveLabel)) { "保存ボタンが押せない" }
-                // 比較のダイアログを Compose で操作するので、入力欄のある図面出力ダイアログは閉じておく
-                form.dismiss()
             }
-            val previewDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-            // 先に「プレビュー準備中」の進行ダイアログが出るので、比較プレビューのタブが現れるまで待つ。
-            fun previewShown() = runCatching {
-                compose.onAllNodesWithTag("tab_free_edition").fetchSemanticsNodes().isNotEmpty()
-            }.getOrDefault(false)
-            while (!previewShown() && System.nanoTime() < previewDeadline) {
+            val saveDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            var saveOpened = false
+            while (!saveOpened && System.nanoTime() < saveDeadline) {
                 looper.idleFor(32, TimeUnit.MILLISECONDS)
-                Thread.sleep(20)
+                scenario.onActivity { activity ->
+                    saveOpened = generateSequence { shadowOf(activity).nextStartedActivityForResult }
+                        .any { it.intent.action == Intent.ACTION_CREATE_DOCUMENT }
+                }
+                if (!saveOpened) Thread.sleep(20)
             }
-            compose.onNodeWithTag("tab_free_edition").assertExists()
-            onView(isRoot()).inRoot(isDialog()).captureRoboImage(File(artifacts, "02-export-preview.png").path)
-            compose.onNodeWithText("次へ ▶").assertIsEnabled().performClick()
-            compose.waitForIdle()
-            compose.onNode(hasText("3 /", substring = true)).assertExists()
-            onView(isRoot()).inRoot(isDialog()).captureRoboImage(File(artifacts, "03-next-page.png").path)
-            compose.onNodeWithTag("tab_pass_edition").performClick()
-            compose.waitForIdle()
-            onView(isRoot()).inRoot(isDialog()).captureRoboImage(File(artifacts, "04-pass-preview.png").path)
+            assertTrue("図面出力から保存先の選択が開かない", saveOpened)
 
-            scenario.onActivity { ShadowAlertDialog.getLatestDialog().dismiss() }
             scenario.recreate()
             scenario.onActivity { activity ->
                 assertTrue("The recreated view was not attached", activity.isViewAttached)

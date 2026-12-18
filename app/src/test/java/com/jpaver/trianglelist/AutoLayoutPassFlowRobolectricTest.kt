@@ -1,14 +1,9 @@
 package com.jpaver.trianglelist
 
-import android.app.AlertDialog
-import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.view.View
 import android.widget.EditText
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,10 +11,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
@@ -33,10 +26,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.shadows.ShadowToast
 
 @RunWith(AndroidJUnit4::class)
 class AutoLayoutPassFlowRobolectricTest {
@@ -44,23 +35,11 @@ class AutoLayoutPassFlowRobolectricTest {
     @get:Rule
     val composeTestRule = createEmptyComposeRule()
 
-    private fun waitForDialog(predicate: (AlertDialog) -> Boolean): AlertDialog {
-        val deadline = System.currentTimeMillis() + 5_000L
-        while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-            val d = ShadowAlertDialog.getLatestDialog() as? AlertDialog
-            if (d != null && d.isShowing && predicate(d)) return d
-            Thread.sleep(20)
-        }
-        val latest = ShadowAlertDialog.getLatestDialog() as? AlertDialog
-        throw AssertionError("Expected dialog did not appear; latest=${latest?.let { shadowOf(it).title }} showing=${latest?.isShowing}")
-    }
-
     /**
      * 図面出力ダイアログ (連続の質問はなく、開くとすぐ入力と形式が並ぶ) で保存を押す。
-     * 押した時の値で関門を通るので、パスが無ければ続いて比較が出る。
+     * 押した時の値で紙面を確定する。
      */
-    private fun answerGateQuestions(act: MainActivity) {
+    private fun pressSave(act: MainActivity) {
         ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
@@ -82,16 +61,14 @@ class AutoLayoutPassFlowRobolectricTest {
         return false
     }
 
-    /** 操作の前の自動配置の設定。課金の操作でこれが変わらないことを確かめる。 */
+    /** 操作の前の自動配置の設定。出力操作でこれが変わらないことを確かめる。 */
     private var arrangeBefore = true
 
-    private fun setupFreeUserWithSplitRoute(activity: MainActivity, arrange: Boolean = true) {
-        val prefs = activity.getSharedPreferences("flow_test_${System.nanoTime()}", Context.MODE_PRIVATE)
-        activity.autoLayoutPassStore = AutoLayoutPassStore(prefs, isFullEdition = false)
+    private fun setupSplitRoute(activity: MainActivity, arrange: Boolean = true) {
         activity.setAutoArrangeEnabled(arrange)
         arrangeBefore = arrange
 
-        // 複数路線バンドに分かれ、フリー(1枚1路線)とパス(複数バンド詰め込み)で差が出るデータを用意
+        // 複数の切り身に分かれる図面を用意
         val list = TriangleList()
         for (i in 1..6) {
             list.add(Triangle(10f, 10f, 10f, PointXY(i * 30f, i * 30f), 0f))
@@ -100,30 +77,17 @@ class AutoLayoutPassFlowRobolectricTest {
     }
 
     @Test
-    fun freeSelection_keepsAutoArrangeSettingAndOpensExportDialog() {
-        lateinit var preparing: android.app.Dialog
+    fun splitRoute_usesUnrestrictedLayoutAndOpensExportDialog() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                setupFreeUserWithSplitRoute(activity)
+                setupSplitRoute(activity)
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
             lateinit var act: MainActivity
             scenario.onActivity { act = it }
-            answerGateQuestions(act)
-            preparing = checkNotNull(ShadowDialog.getLatestDialog())
-            assertTrue(preparing.isShowing)
-            assertEquals(act.getString(R.string.drawing_preparing_preview),
-                preparing.findViewById<android.widget.TextView>(android.R.id.message).text.toString())
-
-            waitForCompare()
-            assertFalse(preparing.isShowing)
-            composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("btn_primary_action")
-                .assertTextContains(
-                    InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.autolayout_action_free)
-                )
-                .performClick()
-            assertTrue("無料版を選んだあと保存先の選択が開かない", saveScreenOpened(act))
+            pressSave(act)
+            assertTrue("複数の切り身がある図面でも保存先の選択が開く", saveScreenOpened(act))
+            assertFalse(checkNotNull(act.passedPaperGate()).singleBandPerSheet)
             // 関門を通ったら、編集画面の文字サイズと配置は紙面と同じ (段階 3)
             val layout = checkNotNull(act.paperLayoutOfGate())
             assertEquals(layout.screenTextSize, act.screenTextScale(), 1e-4f)
@@ -133,12 +97,12 @@ class AutoLayoutPassFlowRobolectricTest {
                 assertEquals("三角形 $num の寸法の配置が紙面と違う", listOf(p.horizontal, p.vertical, p.lift, p.slide, p.autoFlipped),
                     listOf(mine.horizontal, mine.vertical, mine.lift, mine.slide, mine.autoFlipped))
             }
-            // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
+            // 出力しても自動配置の設定は維持する。
             assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
             // 関門を通ったので、図面を変えなければ別の形式でも質問を挟まずに保存先の選択へ進む
             scenario.onActivity { it.launchIntentBasedOnFileType("SFC", "*/*", ".sfc") }
             assertTrue("関門を通ったのに SFC で質問をやり直した", saveScreenOpened(act))
-            assertEquals("関門のあと紙面を作り直した", 2, act.paperLayouts.computed)
+            assertEquals("関門のあと紙面を作り直した", 1, act.paperLayouts.computed)
             // 図面を変えると関門を通り直す
             scenario.onActivity {
                 it.trianglelist.add(Triangle(10f, 10f, 10f, PointXY(300f, 300f), 0f))
@@ -150,11 +114,11 @@ class AutoLayoutPassFlowRobolectricTest {
     }
 
     /** 画面の出力ボタンで図面出力ダイアログを開き、紙面のページができるまで待つ (関門はまだ通らない)。 */
-    private fun openOutputDialogAsFree(scenario: ActivityScenario<MainActivity>, formats: Set<String>): MainActivity {
+    private fun openOutputDialog(scenario: ActivityScenario<MainActivity>, formats: Set<String>): MainActivity {
         lateinit var act: MainActivity
         scenario.onActivity { activity ->
             act = activity
-            setupFreeUserWithSplitRoute(activity)
+            setupSplitRoute(activity)
             java.io.File(activity.filesDir, activity.SHAREFILENAME).writeText(
                 activity.fileTypes.joinToString("\n") { (it.removePrefix(".").uppercase() in formats).toString() })
             assertTrue(activity.findViewById<View>(R.id.fab_output).performClick())
@@ -171,30 +135,6 @@ class AutoLayoutPassFlowRobolectricTest {
             Thread.sleep(50)
         }
         composeTestRule.onNodeWithTag("paper_output_page").assertExists()
-    }
-
-    /** 無料版とパス版の比較が出るまで待つ。 */
-    private fun waitForCompare() {
-        val deadline = System.currentTimeMillis() + 30_000L
-        while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (runCatching { composeTestRule.onNodeWithTag("btn_primary_action").assertExists() }.isSuccess) break
-            Thread.sleep(50)
-        }
-        composeTestRule.onNodeWithTag("btn_primary_action").assertExists()
-        composeTestRule.waitForIdle()
-    }
-
-    /** 比較で無料版を選ぶ (比較が出るまで待つ)。 */
-    private fun chooseFree() {
-        val deadline = System.currentTimeMillis() + 30_000L
-        while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (runCatching { composeTestRule.onNodeWithTag("btn_primary_action").performClick() }.isSuccess) break
-            Thread.sleep(50)
-        }
-        composeTestRule.waitForIdle()
-        ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** 次に開いた保存先の選択画面 (CREATE_DOCUMENT) の題 (ファイル名)。 */
@@ -216,9 +156,8 @@ class AutoLayoutPassFlowRobolectricTest {
     @Test
     fun outputDialog_savesEachSelectedFormatInTurn() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val act = openOutputDialogAsFree(scenario, setOf("DXF", "SFC"))
+            val act = openOutputDialog(scenario, setOf("DXF", "SFC"))
             composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
-            chooseFree()
             val first = checkNotNull(nextSaveScreen(act)) { "保存先の選択が開かない" }
             assertTrue(first.getStringExtra(Intent.EXTRA_TITLE)!!.endsWith(".dxf"))
             val out = java.io.File(act.cacheDir, "first.dxf").apply { createNewFile() }
@@ -237,9 +176,8 @@ class AutoLayoutPassFlowRobolectricTest {
     @Test
     fun passingTheGateAgain_keepsThePaperTextSize() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
-            answerGateQuestions(act)
-            chooseFree()
+            val act = openOutputDialog(scenario, setOf("DXF"))
+            pressSave(act)
             assertNotNull("保存先の選択が開かない", nextSaveScreen(act))
             val decided = checkNotNull(act.passedPaperGate()).textSizeMm
             assertNotNull(decided)
@@ -249,11 +187,10 @@ class AutoLayoutPassFlowRobolectricTest {
                 assertNull(it.passedPaperGate())
                 it.openPaperOutput()
             }
-            answerGateQuestions(act)
+            pressSave(act)
             val deadline = System.currentTimeMillis() + 30_000L
             while (act.passedPaperGate() == null && System.currentTimeMillis() < deadline) {
                 ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-                runCatching { composeTestRule.onNodeWithTag("btn_primary_action").performClick() }
                 Thread.sleep(50)
             }
             assertEquals(decided!!, checkNotNull(act.passedPaperGate()).textSizeMm!!, 1e-4f)
@@ -267,13 +204,12 @@ class AutoLayoutPassFlowRobolectricTest {
     @Test
     fun outputForm_valuesGoIntoThePaper() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val act = openOutputDialog(scenario, setOf("DXF"))
             composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("5")
             composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick()
             composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("出力フォーム工事")
             composeTestRule.onNodeWithTag("paper_output_route").performTextReplacement("出力フォーム路線")
-            answerGateQuestions(act)
-            chooseFree()
+            pressSave(act)
             val save = checkNotNull(nextSaveScreen(act)) { "保存先の選択が開かない" }
             val p = checkNotNull(act.passedPaperGate())
             assertEquals(5, p.startNumber)
@@ -291,7 +227,7 @@ class AutoLayoutPassFlowRobolectricTest {
     @Test
     fun outputForm_invalidStartNumberDisablesTheActions() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val act = openOutputDialog(scenario, setOf("DXF"))
             val save = composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save))
             save.assertIsEnabled()
             for (bad in listOf("", "0")) {
@@ -304,16 +240,15 @@ class AutoLayoutPassFlowRobolectricTest {
         }
     }
 
-    /** 値を変えると紙面のページを描き直すまで待つ (作成中の表示を経て、新しいページが出る)。 */
-    private fun waitForRedraw(act: MainActivity) {
+    private fun redrawAfter(act: MainActivity, change: () -> Unit) {
         val state = checkNotNull(act.paperOutputState)
-        var cleared = false
+        val oldPages = checkNotNull(state.pages)
+        change()
         val deadline = System.currentTimeMillis() + 30_000L
         while (System.currentTimeMillis() < deadline) {
-            // 打ち終わりを待つ遅延 (500 ms) をメインルーパーの時計で進める
             ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (state.pages == null) cleared = true
-            if (cleared && state.pages != null) return
+            val updated = state.pages
+            if (updated != null && updated !== oldPages) return
             Thread.sleep(20)
         }
         throw AssertionError("紙面のページを描き直さない")
@@ -328,31 +263,30 @@ class AutoLayoutPassFlowRobolectricTest {
     @Test
     fun outputForm_titlesAndStartNumberOnlyRewrite() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val act = openOutputDialog(scenario, setOf("DXF"))
             val before = act.paperLayouts.computed
-            composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("別の工事")
-            waitForRedraw(act)
+            redrawAfter(act) { composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("別の工事") }
+
             assertEquals("図面名を変えただけで紙面を作り直した", before, act.paperLayouts.computed)
 
-            composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("7")
-            waitForRedraw(act)
+            redrawAfter(act) { composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("7") }
+
             assertEquals("開始番号を変えただけで紙面を作り直した", before, act.paperLayouts.computed)
 
-            // 保存すると、変えた図面名と番号で紙面が書かれる (作り直しはパス版との比較の分だけ)
-            answerGateQuestions(act)
-            chooseFree()
+            // 保存すると、変えた図面名と番号で紙面が書かれる (配置済み紙面を再利用する)
+            pressSave(act)
             assertNotNull(nextSaveScreen(act))
             val dxf = checkNotNull(act.paperLayoutOfGate()).dxf.replace("\r\n", "\n")
             assertTrue("別の工事" in dxf)
             assertTrue("番号丸が 7 から始まらない", "\n1\n7\n" in dxf)
             assertEquals(7, checkNotNull(act.passedPaperGate()).startNumber)
 
-            // 関門を通ったあと開始番号だけを変えて保存: 比較は出ず、そのまま保存先の選択へ
+            // 関門を通ったあと開始番号だけを変えて保存: 配置済み紙面のまま保存先の選択へ
             scenario.onActivity { assertTrue(it.findViewById<View>(R.id.fab_output).performClick()) }
             waitForPages()
             val computed = act.paperLayouts.computed
-            composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("9")
-            waitForRedraw(act)
+            redrawAfter(act) { composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("9") }
+
             composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
             assertNotNull("開始番号だけを変えたのに保存へ進まない", nextSaveScreen(act))
             assertEquals(9, checkNotNull(act.passedPaperGate()).startNumber)
@@ -365,34 +299,56 @@ class AutoLayoutPassFlowRobolectricTest {
     @Test
     fun outputForm_reverseRebuilds() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val act = openOutputDialog(scenario, setOf("DXF"))
             val before = act.paperLayouts.computed
-            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick()
-            waitForRedraw(act)
+            redrawAfter(act) { composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick() }
+
             assertEquals("逆順を変えたのに紙面を作り直していない", before + 1, act.paperLayouts.computed)
         }
     }
 
-    /** 同じ図面で比較プレビューを開き直しても、紙面レイアウトは作り直さない (無料版とパス版の 2 つだけ)。 */
     @Test
-    fun reopeningPreview_reusesHeldPaperLayouts() {
+    fun reopeningPreview_reusesHeldPaperLayout() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var act: MainActivity
-            scenario.onActivity { activity ->
-                act = activity
-                setupFreeUserWithSplitRoute(activity)
-                activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
+            val act = openOutputDialog(scenario, setOf("DXF"))
+            assertEquals(1, act.paperLayouts.computed)
+            scenario.onActivity {
+                closeAllDialogs()
+                it.openPaperOutput("DXF")
             }
-            answerGateQuestions(act)
-            waitForCompare()
-            assertEquals("最初のプレビューで無料版とパス版を作る", 2, act.paperLayouts.computed)
-            // 比較と図面出力ダイアログを閉じて、同じ図面でもう一度
-            scenario.onActivity { closeAllDialogs() }
+            waitForPages()
+            assertEquals(1, act.paperLayouts.computed)
+        }
+    }
 
-            scenario.onActivity { it.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf") }
-            answerGateQuestions(act)
-            waitForCompare()
-            assertEquals("開き直しで紙面レイアウトを作り直した", 2, act.paperLayouts.computed)
+    @Test
+    fun applyingSavedProjectSettings_updatesFormatsTitlesAndSuggestedFilename() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialog(scenario, setOf("DXF"))
+            val state = checkNotNull(act.paperOutputState)
+            val original = state.form
+            val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(act)
+            val preset = ProjectOutputPreset("舗装工事", "舗装工事", "市道", "施工会社", setOf("SFC"), "提出用")
+            scenario.onActivity {
+                ProjectOutputSettings(prefs).save(preset)
+                assertEquals(listOf(preset), ProjectOutputSettings(prefs).presets())
+            }
+            composeTestRule.onNodeWithText(act.getString(R.string.project_output_settings)).performClick()
+            scenario.onActivity {
+                val picker = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+                picker.listView.performItemClick(null, 0, 0)
+            }
+            assertEquals(original.copy(project = "舗装工事", route = "市道", contractor = "施工会社"), state.form)
+            assertEquals(setOf("SFC"), state.formats)
+            pressSave(act)
+            val result = checkNotNull(nextSaveScreen(act)).getStringExtra(Intent.EXTRA_TITLE).orEmpty()
+            assertTrue(result.startsWith("提出用_"))
+            assertTrue(result.endsWith("市道.sfc"))
+            scenario.onActivity {
+                val store = ProjectOutputSettings(prefs)
+                store.delete(preset.name)
+                assertTrue(store.presets().isEmpty())
+            }
         }
     }
 
@@ -401,157 +357,4 @@ class AutoLayoutPassFlowRobolectricTest {
         ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
-    @Test
-    fun passPurchaseCompletion_keepsAutoArrangeSettingAndResumesPendingExportDialog() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var act: MainActivity
-            var launchedProductId: String? = null
-            scenario.onActivity { activity ->
-                act = activity
-                setupFreeUserWithSplitRoute(activity, arrange = false)
-                activity.launchPassPurchase = { productId -> launchedProductId = productId }
-                activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
-            }
-            answerGateQuestions(act)
-
-            waitForCompare()
-            val passDialog = checkNotNull(ShadowDialog.getLatestDialog())
-            composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("tab_pass_edition").performClick()
-            composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("btn_primary_action").assertTextContains("30日間パス", substring = true)
-
-            // 購入ボタン押下 → 決済シート起動後に購入完了コールバックが返った想定
-            composeTestRule.onNodeWithTag("btn_primary_action").performClick()
-            composeTestRule.waitForIdle()
-            assertFalse(passDialog.isShowing)
-            assertEquals(AutoLayoutPassStore.PRODUCT_30D, launchedProductId)
-
-            act.autoLayoutPassStore.grantPass(AutoLayoutPassStore.PRODUCT_30D, "tok_flow_test")
-            act.handlePassGranted()
-
-            assertTrue("購入のあと保存先の選択に進まない", saveScreenOpened(act))
-            assertEquals(false, act.passedPaperGate()?.singleBandPerSheet)
-            // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
-            assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
-            assertTrue(act.autoLayoutPassStore.hasActivePass())
-        }
-    }
-
-    @Test
-    fun purchaseError_clearsPendingExportSoLaterGrantDoesNotReopenStaleDialog() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var act: MainActivity
-            scenario.onActivity { activity ->
-                act = activity
-                setupFreeUserWithSplitRoute(activity)
-                activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
-            }
-            answerGateQuestions(act)
-            waitForCompare()
-            composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("tab_pass_edition").performClick()
-            composeTestRule.waitForIdle()
-            // 実 BillingManager (未接続/商品未取得) にそのまま流し、onPurchaseError 発火を確認
-            composeTestRule.onNodeWithTag("btn_primary_action").performClick()
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-
-            act.autoLayoutPassStore.grantPass(AutoLayoutPassStore.PRODUCT_30D, "tok_later_restore")
-            act.handlePassGranted()
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-
-            // 失敗した購入の続きは、あとで復元されても走らない (保存先の選択も関門の通過も起きない)
-            assertNull(act.passedPaperGate())
-            assertFalse(saveScreenOpened(act))
-        }
-    }
-
-    @Test
-    fun recoveryCodeFlow_rejectsInvalidThenGrantsValidAndOpensExportDialog() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var act: MainActivity
-            scenario.onActivity { activity ->
-                act = activity
-                setupFreeUserWithSplitRoute(activity, arrange = false)
-                activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
-            }
-            answerGateQuestions(act)
-            waitForCompare()
-            composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("btn_pass_recovery").performScrollTo().performClick()
-            composeTestRule.waitForIdle()
-
-            val recoveryDialog = waitForDialog {
-                shadowOf(it).title.toString() == act.getString(R.string.autolayout_pass_recovery_title)
-            }
-            val edit = findFirstEditText(recoveryDialog.window?.decorView)
-            assertNotNull(edit)
-
-            // 無効コードは拒否されダイアログが残る
-            edit!!.setText("30-261231-DEADBEEF")
-            recoveryDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-            assertTrue(recoveryDialog.isShowing)
-            assertEquals(act.getString(R.string.autolayout_pass_recovery_invalid), ShadowToast.getTextOfLatestToast())
-
-            // 正当な端末ID向けコードは即時復元され、エクスポートダイアログへ進む
-            val validCode = PassRecoveryCode.issue(PassRecoveryCode.deviceId(act), 30, "291231")
-            edit.setText(validCode)
-            recoveryDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-
-            assertTrue("復元のあと保存先の選択に進まない", saveScreenOpened(act))
-            assertTrue(act.autoLayoutPassStore.hasActivePass())
-            // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
-            assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
-        }
-    }
-
-    @Test
-    fun fullEditionLink_launchesPlayStoreIntent() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        shadowOf(context.packageManager).addResolveInfoForIntent(
-            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.paver.myapplication")),
-            ResolveInfo().apply {
-                activityInfo = ActivityInfo().apply {
-                    packageName = "com.android.vending"
-                    name = "com.android.vending.AssetBrowserActivity"
-                }
-            },
-        )
-
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var act: MainActivity
-            scenario.onActivity { activity ->
-                act = activity
-                setupFreeUserWithSplitRoute(activity)
-                activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
-            }
-            answerGateQuestions(act)
-            waitForCompare()
-            composeTestRule.waitForIdle()
-            while (shadowOf(act).nextStartedActivity != null) {
-                // drain startup permission intents
-            }
-            composeTestRule.onNodeWithTag("btn_full_edition_link").performScrollTo().performClick()
-            composeTestRule.waitForIdle()
-            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
-
-            val started = shadowOf(act).nextStartedActivity
-            assertNotNull(started)
-            assertEquals(Intent.ACTION_VIEW, started.action)
-            assertEquals("market://details?id=com.paver.myapplication", started.dataString)
-        }
-    }
-
-    private fun findFirstEditText(root: View?): EditText? {
-        if (root == null) return null
-        if (root is EditText) return root
-        if (root is android.view.ViewGroup) {
-            for (i in 0 until root.childCount) {
-                val found = findFirstEditText(root.getChildAt(i))
-                if (found != null) return found
-            }
-        }
-        return null
-    }
 }

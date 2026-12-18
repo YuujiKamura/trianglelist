@@ -133,10 +133,6 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
         val open = checkNotNull(nextScreen(shadow)) { "CSV の選択画面が開かない" }
         shadow.receiveResult(open.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(csv)))
         idleMain()
-        activity.autoLayoutPassStore = AutoLayoutPassStore(
-            activity.getSharedPreferences("resp_${System.nanoTime()}", android.content.Context.MODE_PRIVATE),
-            isFullEdition = true,
-        )
     }
 
     private fun waitFor(timeoutMs: Long, done: () -> Boolean) {

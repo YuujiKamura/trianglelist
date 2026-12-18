@@ -42,9 +42,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.jpaver.trianglelist.preview.AndroidAutoLayoutPreview
-import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
-import com.jpaver.trianglelist.preview.createAutoLayoutCompareView
 import com.jpaver.trianglelist.preview.PaperOutput
 import com.jpaver.trianglelist.preview.showPages
 import com.jpaver.trianglelist.preview.shareFileExtensions
@@ -109,13 +106,6 @@ class MainActivity : AppCompatActivity(),
     private lateinit var bindingMain: ActivityMainBinding
 
 
-    internal lateinit var autoLayoutPassStore: AutoLayoutPassStore
-    internal lateinit var billingManager: BillingManager
-    internal var launchPassPurchase: (String) -> Unit = { productId ->
-        billingManager.launchPurchase(this, productId)
-    }
-    /** パスの購入を待っている関門の続き (購入が済んだら呼ぶ)。 */
-    private var pendingExportAfterPurchase: (() -> Unit)? = null
     private lateinit var myview: MyView
 
     lateinit var fab_replace: FloatingActionButton
@@ -422,18 +412,6 @@ class MainActivity : AppCompatActivity(),
         myDeductionList = DeductionList()
 
         fabController()
-        autoLayoutPassStore = AutoLayoutPassStore(prefSetting)
-        billingManager = BillingManager(
-            context = this,
-            passStore = autoLayoutPassStore,
-            onPassGranted = { handlePassGranted() },
-            onPurchaseError = { msg ->
-                runOnUiThread {
-                    pendingExportAfterPurchase = null
-                    showToast(msg)
-                }
-            },
-        ).also { it.startConnection() }
 
     }
     override fun onAttachedToWindow() {
@@ -621,11 +599,6 @@ class MainActivity : AppCompatActivity(),
         super.onStop()
     }
 
-    override fun onDestroy() {
-        if (::billingManager.isInitialized) billingManager.endConnection()
-        super.onDestroy()
-    }
-
     override fun onResume() {
         super.onResume()
         isViewAttached = true
@@ -762,15 +735,6 @@ class MainActivity : AppCompatActivity(),
         createNew()
     }
 
-    internal fun handlePassGranted() {
-        runOnUiThread {
-            showToast(getString(R.string.autolayout_pass_granted, autoLayoutPassStore.remainingDaysCeil()))
-            val pending = pendingExportAfterPurchase
-            pendingExportAfterPurchase = null
-            if (pending != null && !isFinishing && !isDestroyed) pending()
-        }
-    }
-
     internal fun setAutoArrangeEnabled(enabled: Boolean) {
         com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = enabled
         prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, enabled) }
@@ -884,75 +848,41 @@ class MainActivity : AppCompatActivity(),
      */
     private fun resolvePaperParams(
         f: com.jpaver.trianglelist.datamanager.PaperOutputForm,
-        singleBandPerSheet: Boolean,
     ): com.jpaver.trianglelist.datamanager.PaperGateParams? {
-        val asked = f.params(singleBandPerSheet) ?: return null
+        val asked = f.params(singleBandPerSheet = false) ?: return null
         val withFallback = asked.copy(textSizeMm = asked.textSizeMm ?: paperGate.decidedTextSizeMm)
         return withFallback.copy(textSizeMm = drawingSnapshot(withFallback).paperTextMm)
     }
 
     /**
      * フォームの値で関門を通してから [then] を呼ぶ。同じ値で通っていればすぐ呼ぶ。
-     * パスが無ければ、無料版とパス版の紙面を比べてから (パス版と変わらない図面は比べずに) 通す。
      */
     private fun passPaperGateWith(f: com.jpaver.trianglelist.datamanager.PaperOutputForm, then: () -> Unit) {
         if (layoutPreviewInProgress) return
         applyPaperOutputForm(f)
-        val hasPass = autoLayoutPassStore.hasActivePass()
-        val free = resolvePaperParams(f, singleBandPerSheet = true) ?: return
-        val pass = free.copy(singleBandPerSheet = false)
-        val passed = passedPaperGate()
-        if (passed != null && (passed.sameLayout(pass) || (!hasPass && passed.sameLayout(free)))) {
-            // 開始番号だけが違う時は関門を通ったまま番号を持ち替える (紙面は同じ、比較も出し直さない)
-            paperGate.renumber(free.startNumber)
-            then(); return
+        val params = resolvePaperParams(f) ?: return
+        if (passedPaperGate()?.sameLayout(params) == true) {
+            paperGate.renumber(params.startNumber)
+            then()
+            return
         }
-        val freeSnap = drawingSnapshot(free)
-        val passSnap = drawingSnapshot(pass)
+        val snap = drawingSnapshot(params)
         layoutPreviewInProgress = true
         lifecycleScope.launch {
-            class Built(
-                val freeRes: DxfPreviewRenderer.PreviewResult?, val passRes: DxfPreviewRenderer.PreviewResult?,
-                val freeLayout: com.jpaver.trianglelist.datamanager.PaperLayout?,
-                val passLayout: com.jpaver.trianglelist.datamanager.PaperLayout?,
-            )
-            val built = try {
+            val layout = try {
                 withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        // 鍵も裏で作っておく (図面全体を CSV にするので重い)
-                        freeSnap.paperKey; passSnap.paperKey
-                        // 紙面はすべて裏で作る。作れない図面 (割り付けの上限など) は null にして、メインスレッドで作り直さない
-                        val passLayout = runCatching { heldPaperLayout(passSnap) }.getOrNull()
-                        if (hasPass) Built(null, null, null, passLayout)
-                        else Built(
-                            buildLayoutPreview(freeSnap), buildLayoutPreview(passSnap),
-                            runCatching { heldPaperLayout(freeSnap) }.getOrNull(), passLayout,
-                        )
+                        snap.paperKey
+                        runCatching { heldPaperLayout(snap) }.getOrNull()
                     }
                 }
             } finally {
                 layoutPreviewInProgress = false
             }
             if (isFinishing || isDestroyed) return@launch
-            val freeRes = built.freeRes
-            val passRes = built.passRes
-            fun through(params: com.jpaver.trianglelist.datamanager.PaperGateParams, snap: DrawingSnapshot) {
-                paperGate.pass(params, snap.paperKey)
-                (if (params.singleBandPerSheet) built.freeLayout else built.passLayout)?.let(::calibrateScreenToPaper)
-                then()
-            }
-            when {
-                hasPass -> through(pass, passSnap)
-                freeRes == null || passRes == null ||
-                    (passRes.sheetCount <= 1 && passRes.bandCount <= 1 && passRes.entitiesSignature == freeRes.entitiesSignature) ->
-                    // パス版と変わらない図面は比較を出さない
-                    through(free, freeSnap)
-                else -> showAutoLayoutPassDialog(
-                    freeRes, passRes,
-                    onFree = { through(free, freeSnap) },
-                    onPass = { through(pass, passSnap) },
-                )
-            }
+            paperGate.pass(params, snap.paperKey)
+            layout?.let(::calibrateScreenToPaper)
+            then()
         }
     }
 
@@ -982,7 +912,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     /** 保存を続けて行う形式 (保存先の選択を 1 つずつ開く)。 */
-    private val pendingSaves = ArrayDeque<String>()
+    private val pendingSaves = ArrayDeque<Pair<String, String>>()
 
     /** 開いている図面出力ダイアログ (テスト用)。 */
     internal var paperOutputState: com.jpaver.trianglelist.preview.PaperOutputState? = null
@@ -1027,7 +957,7 @@ class MainActivity : AppCompatActivity(),
                 kotlinx.coroutines.delay(delayMs)
                 // 打った図面名は紙面の表題欄に出るので、作り直す前に図面へ写す
                 applyPaperOutputForm(f)
-                val params = resolvePaperParams(f, singleBandPerSheet = !autoLayoutPassStore.hasActivePass()) ?: return@launch
+                val params = resolvePaperParams(f) ?: return@launch
                 val snap = drawingSnapshot(params)
                 state.showPages(null)
                 val started = android.os.SystemClock.elapsedRealtime()
@@ -1071,7 +1001,7 @@ class MainActivity : AppCompatActivity(),
             },
             onShare = { selected ->
                 act(selected) { p ->
-                    val files = PaperOutput.formats.filter { it in selected }.map { strDateRosenname(".${it.lowercase()}") }
+                    val files = PaperOutput.formats.filter { it in selected }.map { outputFilename(".${it.lowercase()}", state.filenamePrefix) }
                     shareFiles.clear(); shareFiles.addAll(files)
                     withShareUris(files, p.textSizeMm, ::launchShareChooser)
                 }
@@ -1079,11 +1009,20 @@ class MainActivity : AppCompatActivity(),
             onSave = { selected ->
                 act(selected) {
                     pendingSaves.clear()
-                    pendingSaves.addAll(PaperOutput.formats.filter { it in selected })
-                    saveThroughPaperGate(pendingSaves.removeFirst())
+                    pendingSaves.addAll(PaperOutput.formats.filter { it in selected }.map { it to state.filenamePrefix })
+                    val (format, prefix) = pendingSaves.removeFirst()
+                    saveThroughPaperGate(format, prefix)
                 }
             },
             onCancel = { dialog.dismiss() },
+            onProjectSettings = {
+                showProjectOutputSettings(state) { preset ->
+                    state.form = preset.applyTo(state.form)
+                    state.formats = preset.formats
+                    state.filenamePrefix = preset.filenamePrefix
+                    refreshPages(delayMs = 0)
+                }
+            },
         ))
         // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
         dialog.window?.decorView?.let { decor ->
@@ -1102,10 +1041,10 @@ class MainActivity : AppCompatActivity(),
     }
 
     /** 関門を通っていればその設定ですぐ保存先を選ばせ、通っていなければ図面出力ダイアログを開く。 */
-    internal fun saveThroughPaperGate(format: String) {
+    internal fun saveThroughPaperGate(format: String, prefix: String = "") {
         val p = passedPaperGate() ?: return openPaperOutput(format)
         applyPaperGate(p)
-        if (format == "PDF") { launchIntentToSavePdf(); return }
+        if (format == "PDF") { launchIntentToSavePdf(prefix); return }
         val ext = ".${format.lowercase()}"
         fileType = format
         filename = createFileName(ext)
@@ -1114,177 +1053,9 @@ class MainActivity : AppCompatActivity(),
             "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             else -> "*/*"
         }
-        saveContent.launch(Pair(mime, strDateRosenname(ext)))
+        saveContent.launch(Pair(mime, outputFilename(ext, prefix)))
     }
     // endregion
-
-    private fun showAutoLayoutPassDialog(
-        freePreview: DxfPreviewRenderer.PreviewResult,
-        passPreview: DxfPreviewRenderer.PreviewResult,
-        onFree: () -> Unit,
-        onPass: () -> Unit,
-    ) {
-        val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥3,000")
-        val freeData = AndroidAutoLayoutPreview(
-            bitmaps = freePreview.bitmaps,
-            sheetCount = freePreview.sheetCount,
-            bandCount = freePreview.bandCount,
-            scaleLabel = freePreview.scaleLabel,
-            defaultPageIndex = freePreview.defaultPageIndex,
-        )
-        val passData = AndroidAutoLayoutPreview(
-            bitmaps = passPreview.bitmaps,
-            sheetCount = passPreview.sheetCount,
-            bandCount = passPreview.bandCount,
-            scaleLabel = passPreview.scaleLabel,
-            defaultPageIndex = passPreview.defaultPageIndex,
-        )
-        val uiStrings = AutoLayoutCompareStrings(
-            dialogTitle = getString(R.string.autolayout_pass_title),
-            freeTabTitle = getString(R.string.autolayout_tab_free),
-            freeTabSub = if (freePreview.sheetCount > 1) {
-                getString(R.string.autolayout_tab_free_sheets, freePreview.sheetCount)
-            } else {
-                getString(R.string.autolayout_tab_free_sub)
-            },
-            passTabTitle = getString(R.string.autolayout_tab_pass_price, price30d),
-            passTabSub = if (freePreview.sheetCount > passPreview.sheetCount) {
-                getString(R.string.autolayout_tab_pass_compact, freePreview.sheetCount, passPreview.sheetCount)
-            } else {
-                getString(R.string.autolayout_tab_pass_arrange)
-            },
-            passActionLabel = getString(R.string.autolayout_action_pass, price30d),
-            freeActionLabel = getString(R.string.autolayout_action_free),
-            passNote = getString(R.string.autolayout_pass_note_no_autorenew),
-            freeNote = getString(R.string.autolayout_pass_note_free),
-            fullEditionLink = getString(R.string.autolayout_pass_full_link),
-            recoveryLink = getString(R.string.autolayout_pass_recovery_link),
-        )
-
-        var dialog: AlertDialog? = null
-        val composeView = createAutoLayoutCompareView(
-            context = this,
-            freePreview = freeData,
-            passPreview = passData,
-            strings = uiStrings,
-            onPrimaryAction = { isPass ->
-                dialog?.dismiss()
-                if (isPass) {
-                    pendingExportAfterPurchase = onPass
-                    launchPassPurchase(AutoLayoutPassStore.PRODUCT_30D)
-                } else {
-                    pendingExportAfterPurchase = null
-                    onFree()
-                }
-            },
-            onOpenFullEdition = {
-                val pkg = "com.paver.myapplication"
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
-                } catch (_: ActivityNotFoundException) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
-                }
-            },
-            onOpenRecovery = {
-                showPassRecoveryDialog {
-                    pendingExportAfterPurchase = null
-                    dialog?.dismiss()
-                    onPass()
-                }
-            },
-        )
-        dialog = AlertDialog.Builder(this)
-            .setView(composeView)
-            .create()
-        dialog.window?.decorView?.let { decor ->
-            decor.setViewTreeLifecycleOwner(this)
-            decor.setViewTreeSavedStateRegistryOwner(this)
-        }
-        dialog.show()
-    }
-
-    private fun showPassRecoveryDialog(onRestored: () -> Unit) {
-        val deviceId = PassRecoveryCode.deviceId(this)
-        val dp = resources.displayMetrics.density
-        val pad = (20 * dp).toInt()
-        val container = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, (8 * dp).toInt())
-        }
-        val msg = TextView(this).apply {
-            setText(R.string.autolayout_pass_recovery_message)
-            textSize = 13f
-            setPadding(0, 0, 0, (12 * dp).toInt())
-        }
-        val idRow = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, (12 * dp).toInt())
-        }
-        val idView = TextView(this).apply {
-            text = getString(R.string.autolayout_pass_recovery_device_id, deviceId)
-            textSize = 14f
-            setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val copyBtn = TextView(this).apply {
-            setText(R.string.autolayout_pass_recovery_copy)
-            setTextColor(android.graphics.Color.parseColor("#1A73E8"))
-            textSize = 13f
-            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
-            setOnClickListener {
-                val cm = getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("deviceId", deviceId))
-                showToast(getString(R.string.autolayout_pass_recovery_copied))
-            }
-        }
-        idRow.addView(idView)
-        idRow.addView(copyBtn)
-
-        val input = EditText(this).apply {
-            setHint(R.string.autolayout_pass_recovery_hint)
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-        }
-        container.addView(msg)
-        container.addView(idRow)
-        container.addView(input)
-
-        val recoveryDialog = AlertDialog.Builder(this)
-            .setTitle(R.string.autolayout_pass_recovery_title)
-            .setView(container)
-            .setPositiveButton(R.string.autolayout_pass_recovery_apply, null)
-            .setNeutralButton(R.string.autolayout_pass_recovery_restore, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-
-        recoveryDialog.setOnShowListener {
-            recoveryDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val verified = PassRecoveryCode.verify(input.text.toString(), deviceId)
-                if (verified != null && autoLayoutPassStore.grantRecoveryPass(verified.days, verified.normalized)) {
-                    showToast(getString(R.string.autolayout_pass_recovery_restored, autoLayoutPassStore.remainingDaysCeil()))
-                    recoveryDialog.dismiss()
-                    onRestored()
-                } else {
-                    showToast(getString(R.string.autolayout_pass_recovery_invalid))
-                }
-            }
-            recoveryDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                billingManager.restorePurchases { restored ->
-                    runOnUiThread {
-                        if (restored || autoLayoutPassStore.hasActivePass()) {
-                            showToast(getString(R.string.autolayout_pass_recovery_restored, autoLayoutPassStore.remainingDaysCeil()))
-                            recoveryDialog.dismiss()
-                            onRestored()
-                        } else {
-                            showToast(getString(R.string.autolayout_pass_recovery_none))
-                        }
-                    }
-                }
-            }
-        }
-        recoveryDialog.show()
-    }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
@@ -1342,25 +1113,9 @@ class MainActivity : AppCompatActivity(),
 
 
 
-    private fun launchIntentToSavePdf() {
-        fileType =
-            "PDF"
-        Intent(
-            Intent.ACTION_CREATE_DOCUMENT
-        ).apply {
-            addCategory(
-                Intent.CATEGORY_OPENABLE
-            )
-            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            type =
-                "application/pdf"
-            putExtra(
-                Intent.EXTRA_TITLE,
-                strDateRosenname(".pdf")
-            )
-
-        }
-        saveContent.launch( Pair( "application/pdf", strDateRosenname(".pdf") ) )
+    private fun launchIntentToSavePdf(prefix: String = "") {
+        fileType = "PDF"
+        saveContent.launch(Pair("application/pdf", outputFilename(".pdf", prefix)))
     }
 
     //endregion File Intent
@@ -2860,7 +2615,7 @@ class MainActivity : AppCompatActivity(),
         setTitles()
         // 図面出力で複数の形式を選んだ時は次の保存先を開く (取り消したらそこで止める)
         if (uri == null) pendingSaves.clear()
-        else pendingSaves.removeFirstOrNull()?.let { next -> saveThroughPaperGate(next) }
+        else pendingSaves.removeFirstOrNull()?.let { (next, prefix) -> saveThroughPaperGate(next, prefix) }
     }
 
     //endregion
@@ -2918,6 +2673,9 @@ class MainActivity : AppCompatActivity(),
     private fun createFileName(filePrefix: String): String {
         return "$rosenname ${LocalDate.now()} $filePrefix"
     }
+
+    private fun outputFilename(extension: String, prefix: String): String =
+        if (prefix.isEmpty()) strDateRosenname(extension) else "${prefix}_${strDateRosenname(extension)}"
 
     private fun strDateRosenname(fileprefix: String): String {
         return LocalDate.now().monthValue.toString() + "." + LocalDate.now().dayOfMonth.toString() + " " + rosenname + fileprefix
@@ -3193,7 +2951,7 @@ class MainActivity : AppCompatActivity(),
                     trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
                     koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
                     filename, myview.drawingTextScale(), textSizeMm, myview.isDebug_,
-                    singleBandPerSheet = passedPaperGate()?.singleBandPerSheet ?: !autoLayoutPassStore.hasActivePass(),
+                    singleBandPerSheet = false,
                 )
             },
             createWriter = createWriter,
