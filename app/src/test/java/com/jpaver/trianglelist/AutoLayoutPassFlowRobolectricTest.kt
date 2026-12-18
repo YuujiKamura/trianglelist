@@ -51,10 +51,14 @@ class AutoLayoutPassFlowRobolectricTest {
         throw AssertionError("Expected dialog did not appear; latest=${latest?.let { shadowOf(it).title }} showing=${latest?.isShowing}")
     }
 
-    private fun setupFreeUserWithSplitRoute(activity: MainActivity) {
+    /** 操作の前の自動配置の設定。課金の操作でこれが変わらないことを確かめる。 */
+    private var arrangeBefore = true
+
+    private fun setupFreeUserWithSplitRoute(activity: MainActivity, arrange: Boolean = true) {
         val prefs = activity.getSharedPreferences("flow_test_${System.nanoTime()}", Context.MODE_PRIVATE)
         activity.autoLayoutPassStore = AutoLayoutPassStore(prefs, isFullEdition = false)
-        activity.setAutoArrangeEnabled(true)
+        activity.setAutoArrangeEnabled(arrange)
+        arrangeBefore = arrange
 
         // 複数路線バンドに分かれ、フリー(1枚1路線)とパス(複数バンド詰め込み)で差が出るデータを用意
         val list = TriangleList()
@@ -65,7 +69,7 @@ class AutoLayoutPassFlowRobolectricTest {
     }
 
     @Test
-    fun freeSelection_disablesAutoArrangeAndOpensExportDialog() {
+    fun freeSelection_keepsAutoArrangeSettingAndOpensExportDialog() {
         lateinit var preparing: android.app.Dialog
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -87,18 +91,43 @@ class AutoLayoutPassFlowRobolectricTest {
                 .performClick()
             val exportDialog = waitForDialog { shadowOf(it).title.toString().contains("Export DXF") }
             assertTrue(exportDialog.isShowing)
-            assertFalse(LabelArrangePolicy.enabled)
+            // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
+            assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
+        }
+    }
+
+    /** 同じ図面で比較プレビューを開き直しても、紙面レイアウトは作り直さない (無料版とパス版の 2 つだけ)。 */
+    @Test
+    fun reopeningPreview_reusesHeldPaperLayouts() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { activity ->
+                act = activity
+                setupFreeUserWithSplitRoute(activity)
+                activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
+            }
+            val preparing = act.getString(R.string.drawing_preparing_preview)
+            fun isPreview(d: AlertDialog) = d.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() != preparing
+            val first = waitForDialog(::isPreview)
+            composeTestRule.waitForIdle()
+            assertEquals("最初のプレビューで無料版とパス版を作る", 2, act.paperLayouts.computed)
+            scenario.onActivity { first.dismiss() }
+
+            scenario.onActivity { it.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf") }
+            waitForDialog { isPreview(it) && it !== first }
+            composeTestRule.waitForIdle()
+            assertEquals("開き直しで紙面レイアウトを作り直した", 2, act.paperLayouts.computed)
         }
     }
 
     @Test
-    fun passPurchaseCompletion_enablesAutoArrangeAndResumesPendingExportDialog() {
+    fun passPurchaseCompletion_keepsAutoArrangeSettingAndResumesPendingExportDialog() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var act: MainActivity
             var launchedProductId: String? = null
             scenario.onActivity { activity ->
                 act = activity
-                setupFreeUserWithSplitRoute(activity)
+                setupFreeUserWithSplitRoute(activity, arrange = false)
                 activity.launchPassPurchase = { productId -> launchedProductId = productId }
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
@@ -120,7 +149,8 @@ class AutoLayoutPassFlowRobolectricTest {
 
             val exportDialog = waitForDialog { shadowOf(it).title.toString().contains("Export DXF") }
             assertTrue(exportDialog.isShowing)
-            assertTrue(LabelArrangePolicy.enabled)
+            // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
+            assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
             assertTrue(act.autoLayoutPassStore.hasActivePass())
         }
     }
@@ -158,7 +188,7 @@ class AutoLayoutPassFlowRobolectricTest {
             lateinit var act: MainActivity
             scenario.onActivity { activity ->
                 act = activity
-                setupFreeUserWithSplitRoute(activity)
+                setupFreeUserWithSplitRoute(activity, arrange = false)
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
 
@@ -188,7 +218,8 @@ class AutoLayoutPassFlowRobolectricTest {
             val exportDialog = waitForDialog { shadowOf(it).title.toString().contains("Export DXF") }
             assertTrue(exportDialog.isShowing)
             assertTrue(act.autoLayoutPassStore.hasActivePass())
-            assertTrue(LabelArrangePolicy.enabled)
+            // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
+            assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
         }
     }
 

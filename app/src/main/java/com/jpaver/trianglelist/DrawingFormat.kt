@@ -92,4 +92,15 @@ internal class DrawingSnapshot(
         }
 
     private fun TitleParamStr.duplicate() = TitleParamStr(type, n, name, a, b, c, pn, pl)
+
+    private fun TitleParamStr.describe() = listOf(type, n, name, a, b, c, pn, pl).joinToString("|")
+
+    /** 紙面レイアウトの鍵。同じ鍵なら DXF の中身も配置も同じ (PaperLayout.keyOf)。 */
+    val paperKey: String by lazy {
+        val params = listOf(
+            project, route, contractor, number, startNumber, reverse, filename, textScale, textSizeMm,
+            debug, singleBandPerSheet, info, triangleTitle.describe(), deductionTitle.describe(),
+        ).joinToString("\u001f")
+        com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)
+    }
 }

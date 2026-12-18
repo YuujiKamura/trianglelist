@@ -1,0 +1,142 @@
+package com.jpaver.trianglelist.datamanager
+
+import com.example.trilib.PointXY
+import com.jpaver.trianglelist.editmodel.DeductionList
+import com.jpaver.trianglelist.editmodel.DimAligns
+import com.jpaver.trianglelist.editmodel.Triangle
+import com.jpaver.trianglelist.editmodel.TriangleList
+import com.jpaver.trianglelist.label.LabelArrangeReset
+
+/**
+ * 1 つの三角形の寸法・番号丸の配置。番号丸の位置は三角形の 3 頂点に対する重心座標で持つので、
+ * 書き出しで図形を動かしても図面の三角形へそのまま写せる。
+ */
+data class LabelPlacement(
+    val horizontal: DimAligns,
+    val vertical: DimAligns,
+    val lift: DimAligns,
+    val slide: DimAligns,
+    val autoFlipped: List<Boolean>,
+    val number: List<Double>,
+    val numberEscaped: Boolean,
+    val numberAutoAligned: Boolean,
+    val leaderTip: List<Double>?,
+) {
+    fun applyTo(t: Triangle) {
+        t.dimHorizontal = horizontal.copy()
+        t.dimVertical = vertical.copy()
+        t.dimLift = lift.copy()
+        t.dimSlide = slide.copy()
+        autoFlipped.forEachIndexed { side, f -> t.dim.flag.getOrNull(side)?.isAutoFlipped = f }
+        if (!t.pointNumber.flag.isMovedByUser) {
+            val (a, b, c) = corners(t)
+            t.pointnumber = PointXY(
+                number[0] * a.x + number[1] * b.x + number[2] * c.x,
+                number[0] * a.y + number[1] * b.y + number[2] * c.y,
+            )
+            t.pointNumber.flag.isEscaped = numberEscaped
+            t.pointNumber.flag.isAutoAligned = numberAutoAligned
+            t.pointNumberLeaderTip = leaderTip?.toDoubleArray()
+        }
+    }
+
+    companion object {
+        private fun corners(t: Triangle) = Triple(t.point[0], t.pointAB, t.pointBC)
+
+        fun of(t: Triangle): LabelPlacement {
+            val (a, b, c) = corners(t)
+            val p = t.pointnumber
+            val det = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
+            val u = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / det
+            val v = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / det
+            fun r(x: Double) = kotlin.math.round(x * 1e9) / 1e9
+            return LabelPlacement(
+                t.dimHorizontal.copy(), t.dimVertical.copy(), t.dimLift.copy(), t.dimSlide.copy(),
+                (0..2).map { t.dim.flag.getOrNull(it)?.isAutoFlipped == true },
+                listOf(r(u), r(v), r(1 - u - v)),
+                t.pointNumber.flag.isEscaped, t.pointNumber.flag.isAutoAligned,
+                t.pointNumberLeaderTip?.toList(),
+            )
+        }
+    }
+}
+
+/**
+ * 紙面のレイアウト: 縮尺・紙面の文字サイズ・割り付け・各ページ・配置を 1 回の書き出しで求めて保持する
+ * (2026-12-18 ユーザー「dxfプレビューの度にレイアウト生成が走っているが、内部保持されるべき」)。
+ * [key] は結果を左右する入力 ([keyOf]) で、同じ鍵なら同じ結果になる。
+ */
+class PaperLayout(
+    val key: String,
+    val scaleDen: Double?,
+    val textSize: Float,
+    val plan: PaperLayoutPlanner.PaperLayoutPlan?,
+    val dxf: String,
+    val sheets: Map<Int, String>,
+    val placements: Map<Int, LabelPlacement>,
+) {
+    /** 配置を図面へ写す (手で動かした番号丸はそのまま)。画面を紙面に合わせるのに使う。 */
+    fun applyPlacements(list: TriangleList) {
+        for ((num, p) in placements) if (num in 1..list.size()) p.applyTo(list.getBy(num))
+    }
+
+    companion object {
+        /** [writer] で 1 回だけ書き出し、ページと配置を受け取って保持する。 */
+        fun compute(key: String, writer: DxfFileWriter): PaperLayout {
+            val sheets = mutableMapOf<Int, String>()
+            val chained = writer.previewSheet
+            writer.previewSheet = { n, content -> sheets[n] = content; chained?.invoke(n, content) }
+            val out = StringBuilder()
+            writer.writer = out
+            writer.save()
+            return PaperLayout(
+                key = key,
+                scaleDen = writer.lastLayoutPlan?.scaleDen,
+                textSize = writer.textscale_,
+                plan = writer.lastLayoutPlan,
+                dxf = out.toString(),
+                sheets = sheets.entries.sortedBy { it.key }.associate { it.key to it.value },
+                placements = writer.lastArrangedTriangles.withIndex().associate { (i, t) -> i + 1 to LabelPlacement.of(t) },
+            )
+        }
+
+        /**
+         * 結果を左右する入力の鍵。図形・控除・手で動かした配置と [params] (名前・文字サイズ・割り付けの条件など) を含み、
+         * 自動の配置は含めない (自動の配置は書き出しで巻き戻して置き直すので結果に効かない)。
+         */
+        fun keyOf(list: TriangleList, deductions: DeductionList, params: String): String {
+            val normalized = list.clone().also { LabelArrangeReset.reset(it) }
+            val doc = CsvCodec.bakeDeductions(deductions, CsvCodec.bake(normalized, CsvCodec.parse("")), 1f)
+            return params + "\n" + CsvCodec.serialize(doc)
+        }
+    }
+}
+
+/**
+ * 最近の紙面レイアウトを [capacity] 件まで持つ (課金の比較では無料版とパス版の 2 つを同時に使う)。
+ * 鍵が同じなら計算し直さない。
+ */
+class PaperLayoutStore(private val capacity: Int = 2) {
+    private val recent = ArrayDeque<PaperLayout>()
+
+    /** 計算した回数 (保持が効いているかの確認用)。 */
+    var computed = 0
+        private set
+
+    fun get(key: String, compute: () -> PaperLayout): PaperLayout {
+        recent.firstOrNull { it.key == key }?.let { hit ->
+            recent.remove(hit)
+            recent.addFirst(hit)
+            return hit
+        }
+        computed++
+        return compute().also {
+            recent.addFirst(it)
+            while (recent.size > capacity) recent.removeLast()
+        }
+    }
+
+    fun invalidate() {
+        recent.clear()
+    }
+}

@@ -786,7 +786,6 @@ class MainActivity : AppCompatActivity(),
 
     internal fun handlePassGranted() {
         runOnUiThread {
-            setAutoArrangeEnabled(true)
             showToast(getString(R.string.autolayout_pass_granted, autoLayoutPassStore.remainingDaysCeil()))
             val pending = pendingExportAfterPurchase
             pendingExportAfterPurchase = null
@@ -810,7 +809,8 @@ class MainActivity : AppCompatActivity(),
                 launchCreateDocumentIntent(fileType, mimeType, fileExtension)
             }
             "DXF", "SFC" -> {
-                if (com.jpaver.trianglelist.label.LabelArrangePolicy.enabled && !autoLayoutPassStore.hasActivePass()) {
+                // 無料版とパス版の差は1枚に置ける切り身の数だけなので、自動配置の設定によらず比較を出す (2026-12-18)
+                if (!autoLayoutPassStore.hasActivePass()) {
                     prepareAndMaybeShowAutoLayoutPassDialog(fileExtension, "Export $fileType", fileType, mimeType)
                 } else {
                     showExportDialog(fileExtension, "Export $fileType", fileType, mimeType)
@@ -823,25 +823,33 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun buildLayoutPreview(snap: DrawingSnapshot, arrangeEnabled: Boolean): DxfPreviewRenderer.PreviewResult? {
-        val prev = com.jpaver.trianglelist.label.LabelArrangePolicy.enabled
-        return try {
-            com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = arrangeEnabled
-            val sheetMap = sortedMapOf<Int, String>()
-            val writer = snap.writer(DrawingFormat.DXF).apply {
-                previewSheet = { number, content ->
-                    sheetMap[number] = content
-                }
+    /** 紙面レイアウトの保持。比較プレビュー・保存・共有・閲覧が同じ結果を使い、図面が変わった時だけ作り直す。 */
+    internal val paperLayouts = com.jpaver.trianglelist.datamanager.PaperLayoutStore()
+
+    private fun heldPaperLayout(snap: DrawingSnapshot): com.jpaver.trianglelist.datamanager.PaperLayout =
+        synchronized(paperLayouts) {
+            paperLayouts.get(snap.paperKey) {
+                com.jpaver.trianglelist.datamanager.PaperLayout.compute(snap.paperKey, snap.writer(DrawingFormat.DXF))
             }
-            val buf = java.io.StringWriter()
-            writer.writer = java.io.BufferedWriter(buf)
-            writer.save()
+        }
+
+    private fun writeHeldDxf(layout: com.jpaver.trianglelist.datamanager.PaperLayout, out: OutputStream) {
+        val buffer = out.bufferedWriter(charset("windows-31j"))
+        buffer.write(layout.dxf)
+        buffer.flush()
+    }
+
+    // 自動配置の設定は書き換えない (裏のスレッドから共有の設定を変えると画面側と競合する。DXF は常に配置する)
+    private fun buildLayoutPreview(snap: DrawingSnapshot): DxfPreviewRenderer.PreviewResult? {
+        return try {
+            val layout = heldPaperLayout(snap)
+            val sheetMap = layout.sheets
             if (sheetMap.isEmpty()) return null
-            val sheets = writer.lastLayoutPlan?.sheets.orEmpty()
+            val sheets = layout.plan?.sheets.orEmpty()
             val bandCount = sheets.sumOf { it.bands.size }
             val hasOverviewFirst = sheets.firstOrNull()?.bands?.isEmpty() == true && sheetMap.size > 1
             val defaultIdx = if (hasOverviewFirst) 1 else 0
-            val den = writer.lastLayoutPlan?.scaleDen?.toInt()
+            val den = layout.scaleDen?.toInt()
             val scaleStr = if (den != null && den > 0) "1:$den" else "自動"
             DxfPreviewRenderer.renderSheets(
                 sheetDxfs = sheetMap.values.toList(),
@@ -851,8 +859,6 @@ class MainActivity : AppCompatActivity(),
             )
         } catch (_: Exception) {
             null
-        } finally {
-            com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = prev
         }
     }
 
@@ -875,8 +881,7 @@ class MainActivity : AppCompatActivity(),
             val (freeRes, passRes) = try {
                 withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        buildLayoutPreview(snapshotForFree, arrangeEnabled = false) to
-                            buildLayoutPreview(snapshotForPass, arrangeEnabled = true)
+                        buildLayoutPreview(snapshotForFree) to buildLayoutPreview(snapshotForPass)
                     }
                 }
             } finally {
@@ -951,7 +956,6 @@ class MainActivity : AppCompatActivity(),
                     launchPassPurchase(AutoLayoutPassStore.PRODUCT_30D)
                 } else {
                     pendingExportAfterPurchase = null
-                    setAutoArrangeEnabled(false)
                     showExportDialog(fileExtension, title, fileType, mimeType)
                 }
             },
@@ -966,7 +970,6 @@ class MainActivity : AppCompatActivity(),
             onOpenRecovery = {
                 showPassRecoveryDialog {
                     pendingExportAfterPurchase = null
-                    setAutoArrangeEnabled(true)
                     dialog?.dismiss()
                     showExportDialog(fileExtension, title, fileType, mimeType)
                 }
@@ -2953,18 +2956,16 @@ class MainActivity : AppCompatActivity(),
         chooseDxfTextSize { mm ->
             lifecycleScope.launch {
                 val pages = mutableListOf<String>()
-                val preview = DrawingFormat("DXF", { drawing ->
-                    DrawingFormat.DXF.createWriter(drawing).apply {
-                        previewSheet = { number, content ->
-                            val name = "preview-paper-mm-$number.dxf"
-                            openFileOutput(name, MODE_PRIVATE).bufferedWriter(charset("windows-31j")).use {
-                                it.write(content)
-                            }
-                            pages.add(name)
-                        }
+                // 保持した紙面レイアウトのページを書き出して開く (同じ図面なら計算し直さない)
+                val ready = exportWith("DXF", mm, ::heldPaperLayout, { layout, out ->
+                    for ((number, content) in layout.sheets) {
+                        val name = "preview-paper-mm-$number.dxf"
+                        openFileOutput(name, MODE_PRIVATE).bufferedWriter(charset("windows-31j")).use { it.write(content) }
+                        pages.add(name)
                     }
-                }, DrawingFormat.DXF.write)
-                if (!exportDrawing(preview, mm, { openFileOutput(PRIVATE_FILENAME_DXF, MODE_PRIVATE) }, {})) return@launch
+                    writeHeldDxf(layout, out)
+                }, { openFileOutput(PRIVATE_FILENAME_DXF, MODE_PRIVATE) }, {})
+                if (!ready) return@launch
                 fun open(name: String) {
                     LocalFileViewer(this@MainActivity).viewPrepared(name, ::getAppLocalFile, "application/dxf")
                 }
@@ -3254,9 +3255,21 @@ class MainActivity : AppCompatActivity(),
         textSizeMm: Float?,
         open: () -> OutputStream?,
         deleteOnFailure: () -> Unit,
+    ): Boolean =
+        // DXF は保持した紙面レイアウトから書く (同じ図面なら比較プレビューの計算をそのまま使う)
+        if (format === DrawingFormat.DXF) exportWith(format.name, textSizeMm, ::heldPaperLayout, ::writeHeldDxf, open, deleteOnFailure)
+        else exportWith(format.name, textSizeMm, { it.writer(format) }, format.write, open, deleteOnFailure)
+
+    private suspend fun <T> exportWith(
+        formatName: String,
+        textSizeMm: Float?,
+        createWriter: (DrawingSnapshot) -> T,
+        write: (T, OutputStream) -> Unit,
+        open: () -> OutputStream?,
+        deleteOnFailure: () -> Unit,
     ): Boolean {
         val progress = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setMessage(getString(R.string.drawing_exporting, format.name))
+            .setMessage(getString(R.string.drawing_exporting, formatName))
             .setView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 isIndeterminate = true
                 setPadding(32, 32, 32, 32)
@@ -3278,9 +3291,9 @@ class MainActivity : AppCompatActivity(),
                     singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
                 )
             },
-            createWriter = { it.writer(format) },
+            createWriter = createWriter,
             open = open,
-            write = format.write,
+            write = write,
             deleteOnFailure = deleteOnFailure,
             progress = { showing ->
                 if (showing) {
@@ -3293,7 +3306,7 @@ class MainActivity : AppCompatActivity(),
                 }
             },
         )
-        return checkDrawingExport(result, format.name)
+        return checkDrawingExport(result, formatName)
     }
 
     private fun checkDrawingExport(result: ExportResult, format: String): Boolean {

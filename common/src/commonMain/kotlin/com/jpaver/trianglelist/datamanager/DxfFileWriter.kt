@@ -93,6 +93,10 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     var lastLayoutPlan: PaperLayoutPlanner.PaperLayoutPlan? = null
         private set
 
+    /** save() で配置を確定した三角形 (番号順、図面の番号 1.. と同じ並び)。PaperLayout が配置を写すのに使う。 */
+    var lastArrangedTriangles: List<com.jpaver.trianglelist.editmodel.Triangle> = emptyList()
+        private set
+
     /** 路線の書き出しで帯の配置 (scene) を作った回数。SIMPLE は帯の数 + 切り直した数を超えない。 */
     internal var routeSceneBuilds = 0
         private set
@@ -170,6 +174,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             trilistNumbered = trilistNumbered.resetNumReverse()
             myDXFDedList.reverse()
         }
+        lastArrangedTriangles = trilistNumbered.trilist.toList()
         work.add(ExportWork.COPY, copied)
 
         val shapes = trilist_.trilist + traps_ + trapTris_
