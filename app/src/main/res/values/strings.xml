@@ -138,6 +138,7 @@
     <string name="dxf_text_size_app">アプリ設定 (%1$.1f mm)</string>
     <string name="drawing_saved">%1$s を保存しました</string>
     <string name="drawing_exporting">%1$s を書き出しています…</string>
+    <string name="drawing_preparing_preview">図面のプレビューを作成しています…</string>
     <string name="drawing_export_failed">%1$s を書き出せませんでした: %2$s</string>
     <string name="drawing_export_out_of_memory">図面が大きすぎて端末のメモリが足りません</string>
     <string name="triangle_added" translatable="false">Add Triangle</string>

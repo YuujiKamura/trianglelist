@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowToast
 
@@ -65,13 +66,19 @@ class AutoLayoutPassFlowRobolectricTest {
 
     @Test
     fun freeSelection_disablesAutoArrangeAndOpensExportDialog() {
+        lateinit var preparing: android.app.Dialog
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 setupFreeUserWithSplitRoute(activity)
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
+                preparing = checkNotNull(ShadowDialog.getLatestDialog())
+                assertTrue(preparing.isShowing)
+                assertEquals(activity.getString(R.string.drawing_preparing_preview),
+                    preparing.findViewById<android.widget.TextView>(android.R.id.message).text.toString())
             }
 
             waitForDialog { it.isShowing }
+            assertFalse(preparing.isShowing)
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("btn_primary_action")
                 .assertTextContains(

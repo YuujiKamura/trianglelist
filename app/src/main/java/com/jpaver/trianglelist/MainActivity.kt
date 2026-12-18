@@ -853,7 +853,10 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
+    private var layoutPreviewInProgress = false
+
     private fun prepareAndMaybeShowAutoLayoutPassDialog(fileExtension: String, title: String, fileType: String, mimeType: String) {
+        if (layoutPreviewInProgress) return
         val snapshotForFree = DrawingSnapshot(
             trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
             koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
@@ -864,10 +867,17 @@ class MainActivity : AppCompatActivity(),
             koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
             filename, myview.drawingTextScale(), null, myview.isDebug_, singleBandPerSheet = false,
         )
+        layoutPreviewInProgress = true
         lifecycleScope.launch {
-            val (freeRes, passRes) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                buildLayoutPreview(snapshotForFree, arrangeEnabled = false) to
-                    buildLayoutPreview(snapshotForPass, arrangeEnabled = true)
+            val (freeRes, passRes) = try {
+                withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        buildLayoutPreview(snapshotForFree, arrangeEnabled = false) to
+                            buildLayoutPreview(snapshotForPass, arrangeEnabled = true)
+                    }
+                }
+            } finally {
+                layoutPreviewInProgress = false
             }
             if (isFinishing || isDestroyed) return@launch
             val hasDiff = passRes != null && freeRes != null &&
@@ -2974,9 +2984,25 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun viewXlsx(){
-       //ClipCsv(this).copyCSVToClipboard(::writeCSV )
         val PRIVATE_FILENAME_XLSX = "privateTrilist.xlsx"
-        LocalFileViewer(this).view(::saveXlsxToPrivate, PRIVATE_FILENAME_XLSX, ::getAppLocalFile,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        lifecycleScope.launch {
+            val ready = withDrawingProgress(getString(R.string.drawing_exporting, "XLSX")) {
+                drawingExport.export(
+                    snapshot = { Triple(trianglelist.clone(), myDeductionList.clone(), rosenname) },
+                    createWriter = { it },
+                    open = { openFileOutput(PRIVATE_FILENAME_XLSX, MODE_PRIVATE) },
+                    write = { (triangles, deductions, route), out ->
+                        XlsxWriter().write(out, triangles, deductions, route)
+                    },
+                    deleteOnFailure = { deleteFile(PRIVATE_FILENAME_XLSX) },
+                    progress = {},
+                )
+            }
+            if (checkDrawingExport(ready, "XLSX")) {
+                LocalFileViewer(this@MainActivity).viewPrepared(PRIVATE_FILENAME_XLSX, ::getAppLocalFile,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            }
+        }
     }
 
     private fun deletePrivateFile(fileName: String) {
@@ -3202,6 +3228,34 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
+    private suspend fun <T> withDrawingProgress(message: String, work: suspend () -> T): T {
+        val content = android.widget.FrameLayout(this).apply {
+            val inset = (24 * resources.displayMetrics.density).toInt()
+            setPadding(inset, inset, inset, inset)
+            addView(android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+            }, android.widget.FrameLayout.LayoutParams(-1, -2))
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(message)
+            .setView(content)
+            .setCancelable(false)
+            .create()
+        val closeOnDestroy = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+                if (dialog.isShowing) dialog.dismiss()
+            }
+        }
+        lifecycle.addObserver(closeOnDestroy)
+        return try {
+            dialog.show()
+            work()
+        } finally {
+            lifecycle.removeObserver(closeOnDestroy)
+            if (dialog.isShowing && !isDestroyed) dialog.dismiss()
+        }
+    }
+
     private suspend fun <W : com.jpaver.trianglelist.datamanager.DrawingFileWriter> exportDrawing(
         format: DrawingFormat<W>,
         textSizeMm: Float?,
@@ -3210,7 +3264,10 @@ class MainActivity : AppCompatActivity(),
     ): Boolean {
         val progress = androidx.appcompat.app.AlertDialog.Builder(this)
             .setMessage(getString(R.string.drawing_exporting, format.name))
-            .setView(android.widget.ProgressBar(this).apply { isIndeterminate = true; setPadding(0, 32, 0, 32) })
+            .setView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+                setPadding(32, 32, 32, 32)
+            })
             .setCancelable(false)
             .create()
         // 書き出し中に画面が作り直されたら (ダークモード切替など)、窓が外される前に閉じる。
@@ -3243,6 +3300,10 @@ class MainActivity : AppCompatActivity(),
                 }
             },
         )
+        return checkDrawingExport(result, format.name)
+    }
+
+    private fun checkDrawingExport(result: ExportResult, format: String): Boolean {
         val error = when (result) {
             ExportResult.Success -> return true
             ExportResult.OutOfMemory -> getString(R.string.drawing_export_out_of_memory)
@@ -3252,7 +3313,7 @@ class MainActivity : AppCompatActivity(),
             }
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setMessage(getString(R.string.drawing_export_failed, format.name, error))
+            .setMessage(getString(R.string.drawing_export_failed, format, error))
             .setPositiveButton(android.R.string.ok, null)
             .show()
         return false
