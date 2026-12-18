@@ -86,7 +86,10 @@ class LabelArrangeToggleScenarioTest {
                 assertTrue(LabelArrangePolicy.enabled)
                 assertNotEquals("ON で自動配置が変化しない", standard, labels(view.trianglelist))
                 assertNotEquals("ON で図面モデルの配置が変化しない", modelBefore, labels(model))
-                val resetModel = model.clone().also(LabelArrangeReset::reset)
+                val resetModel = model.clone().also {
+                    LabelArrangeReset.reset(it)
+                    LabelArrangeReset.applyLegacyHorizontal(it)
+                }
 
                 assertTrue(activity.onOptionsItemSelected(RoboMenuItem(R.id.action_auto_arrange)))
                 assertFalse(LabelArrangePolicy.enabled)

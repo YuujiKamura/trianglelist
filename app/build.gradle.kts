@@ -108,6 +108,9 @@ android {
             all {
                 // Roborazzi 推奨: スクリーンショットの描画精度を上げる
                 it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
+                // 既定 512MB では、書き出しを最後まで走らせる Robolectric テストの後でヒープが尽き、
+                // 後続の画面起動テストが連鎖して落ちる (2026-12-18 dev 版で再現)。
+                it.maxHeapSize = "2g"
             }
         }
     }

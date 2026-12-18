@@ -59,14 +59,17 @@ class LabelArrangePolicyTest {
     }
 
     @Test
-    fun `OFF なら 1 つも動かさない`() {
+    fun `OFF はフル自動配置をせず従来の寄せのみ適用する`() {
         val list = chain()
-        val before = placement(list)
+        val expected = list.clone().also {
+            LabelArrangeReset.reset(it)
+            LabelArrangeReset.applyLegacyHorizontal(it)
+        }
 
         LabelArrangePolicy.enabled = false
         list.arrangeLabelsForDrawing()
 
-        assertEquals(before, placement(list), "OFF なのに配置が動いた")
+        assertEquals(placement(expected), placement(list), "OFF で従来の寄せ以外の配置が動いた")
     }
 
     @Test
@@ -87,7 +90,10 @@ class LabelArrangePolicyTest {
         val list = chain()
         LabelArrangePolicy.enabled = true
         list.arrangeLabelsForDrawing(3.5f)
-        val standard = list.clone().also(LabelArrangeReset::reset)
+        val standard = list.clone().also {
+            LabelArrangeReset.reset(it)
+            LabelArrangeReset.applyLegacyHorizontal(it)
+        }
         assertNotEquals(placement(standard), placement(list), "ON なのに自動配置されていない")
 
         LabelArrangePolicy.enabled = false
@@ -108,7 +114,10 @@ class LabelArrangePolicyTest {
 
         LabelArrangePolicy.enabled = true
         list.arrangeLabelsForDrawing(3.5f)
-        val standard = list.clone().also(LabelArrangeReset::reset)
+        val standard = list.clone().also {
+            LabelArrangeReset.reset(it)
+            LabelArrangeReset.applyLegacyHorizontal(it)
+        }
         LabelArrangePolicy.enabled = false
         list.arrangeLabelsForDrawing(3.5f)
 

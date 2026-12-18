@@ -16,7 +16,7 @@ package com.jpaver.trianglelist.label
  * どれか 1 つ書き換え忘れて「画面だけ効いている」ような食い違いが生まれる。
  */
 object LabelArrangePolicy {
-    var enabled: Boolean = false
+    var enabled: Boolean = true
 }
 
 /**
@@ -44,15 +44,33 @@ object LabelArrangeReset {
             if (!tri.dim.flag.getOrNull(0)?.isMovedByUser.let { it == true }) tri.dimHorizontal.a = 0
             if (!tri.dim.flag.getOrNull(1)?.isMovedByUser.let { it == true }) tri.dimHorizontal.b = 0
             if (!tri.dim.flag.getOrNull(2)?.isMovedByUser.let { it == true }) tri.dimHorizontal.c = 0
+            for (side in 0..2) {
+                val f = tri.dim.flag.getOrNull(side) ?: continue
+                if (!f.isMovedByUser && f.isAutoFlipped) {
+                    when (side) {
+                        0 -> tri.dimVertical.a = DimensionPlacer.flipVertical(tri.dimVertical.a)
+                        1 -> tri.dimVertical.b = DimensionPlacer.flipVertical(tri.dimVertical.b)
+                        2 -> tri.dimVertical.c = DimensionPlacer.flipVertical(tri.dimVertical.c)
+                    }
+                    f.isAutoFlipped = false
+                }
+            }
             if (!tri.dim.flagS.isMovedByUser) tri.dimHorizontal.s = 0
             tri.dimLift = com.jpaver.trianglelist.editmodel.DimAligns(0, 0, 0, 0)
             tri.dimSlide = com.jpaver.trianglelist.editmodel.DimAligns(0, 0, 0, 0)
-            if (!tri.pointNumber.flag.isMovedByUser) tri.pointNumberLeaderTip = null
-            if (!tri.pointNumber.flag.isMovedByUser && tri.pointNumber.flag.isEscaped) {
+            if (!tri.pointNumber.flag.isMovedByUser) {
+                tri.pointNumberLeaderTip = null
                 tri.pointNumber.flag.isEscaped = false
                 tri.pointNumber.flag.isAutoAligned = false
                 tri.pointnumber = tri.pointNumber.autoAlign(tri)
             }
+        }
+    }
+
+    fun applyLegacyHorizontal(list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>) {
+        list.forEachItem { shape ->
+            val tri = shape as? com.jpaver.trianglelist.editmodel.Triangle ?: return@forEachItem
+            tri.dim.applyAutoHorizontalByAngle()
         }
     }
 }
@@ -84,7 +102,10 @@ object LabelArrange {
     ) {
         if (textSize <= 0f) return
         LabelArrangeReset.reset(list)
-        if (!enabled) return
+        if (!enabled) {
+            LabelArrangeReset.applyLegacyHorizontal(list)
+            return
+        }
         val number = com.jpaver.trianglelist.datamanager.ExportWork.timeActive(
             com.jpaver.trianglelist.datamanager.ExportWork.NUMBER_ESCAPE) { NumberCircleEscape.solve(list, textSize) }
         NumberCircleEscape.apply(list, number)

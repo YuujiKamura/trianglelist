@@ -2,7 +2,11 @@ package com.jpaver.trianglelist.editmodel
 
 import com.jpaver.trianglelist.viewmodel.Cloneable
 
-data class Flags(var isMovedByUser: Boolean = false, var isAutoAligned: Boolean = false)
+data class Flags(
+    var isMovedByUser: Boolean = false,
+    var isAutoAligned: Boolean = false,
+    var isAutoFlipped: Boolean = false,
+)
 data class DimAligns(var a: Int = 1, var b: Int = 1, var c: Int = 1, var s: Int = 0)
 
 class Dims(val triangle: Triangle) : Cloneable<Dims> {
@@ -86,6 +90,10 @@ class Dims(val triangle: Triangle) : Cloneable<Dims> {
     // どっちをみて右？三角形の内側？
     val OUTERRIGHT = 3
     val OUTERLEFT  = 4
+
+    internal fun applyAutoHorizontalByAngle() {
+        autoDimHorizontalByAngle()
+    }
 
     /**
      * 接続の手動操作が入っていたらスキップ、

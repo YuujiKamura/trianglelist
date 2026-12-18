@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -232,7 +233,11 @@ class MainActivityDesktopJourneyTest {
 
             scenario.onActivity { it.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf)) }
             val previewDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-            while (ShadowAlertDialog.getLatestDialog()?.isShowing != true && System.nanoTime() < previewDeadline) {
+            // 先に「プレビュー準備中」の進行ダイアログが出るので、比較プレビューのタブが現れるまで待つ。
+            fun previewShown() = runCatching {
+                compose.onAllNodesWithTag("tab_free_edition").fetchSemanticsNodes().isNotEmpty()
+            }.getOrDefault(false)
+            while (!previewShown() && System.nanoTime() < previewDeadline) {
                 looper.idle()
                 Thread.sleep(20)
             }

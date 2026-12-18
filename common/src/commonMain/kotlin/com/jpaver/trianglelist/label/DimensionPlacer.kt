@@ -146,17 +146,19 @@ object DimensionPlacer {
                 val options = if (manual) manualOptions(current.code) else optionsForEdge(edgeLen, baseBox.widthMm, h)
                 val wideDir = if (manual) 0 else wideAngleSlideDirection(shape, side)
                 val span = if (side == 0 && !manual && viewRight(num) != null) shape.doubleSectionSpan() else null
+                val baseVertical = shape.dim.autoDimVertical(side)
                 val candidates = options.map { o ->
+                    val candVertical = if (o.flip) flipVertical(origVertical) else origVertical
                     setHorizontal(shape, side, o.code)
                     setLift(shape, side, o.lift)
                     setSlide(shape, side, o.slide)
-                    setVertical(shape, side, if (o.flip) flipVertical(origVertical) else origVertical)
+                    setVertical(shape, side, candVertical)
                     // 書き出しと同じ文字の向き (区間を置いた用紙の右) で判定する (ADR 0011)
                     val s = shape.dimensionSpec(side, viewRight(num))
                     val rawSlidePenalty = minOf(kotlin.math.abs(o.slide) * preferences.slidePerStep, preferences.flag * 0.5)
                     val wideBias = if (wideDir != 0 && o.slide * wideDir > 0) -0.15 * minOf(kotlin.math.abs(o.slide), 4) else 0.0
                     val base = when (o.code) { 0 -> preferences.center; 1, 2 -> preferences.slide; else -> preferences.flag } +
-                        (if (o.flip) preferences.flip else 0.0) +
+                        (if (candVertical != baseVertical) preferences.flip else 0.0) +
                         (rawSlidePenalty + wideBias).coerceAtLeast(0.0)
                     // 親辺の反対端まで出すと、短い A 辺の所属が読み取りにくい。
                     val distant = span != null && when (o.code) {
@@ -251,9 +253,20 @@ object DimensionPlacer {
             if (shape !is Triangle) return@forEachItemIndexed
             for (side in 0..2) byKey[num to side]?.let {
                 setHorizontal(shape, side, it.to); setLift(shape, side, it.lift); setSlide(shape, side, it.slide)
-                it.vertical?.let { v -> setVertical(shape, side, v) }
+                it.vertical?.let { v ->
+                    if (v != vertical(shape, side)) {
+                        setVertical(shape, side, v)
+                        shape.dim.flag[side].isAutoFlipped = !shape.dim.flag[side].isAutoFlipped
+                    }
+                }
             }
-            byKey[num to SIDE_CIRCLE]?.let { m -> m.circle?.let { shape.pointnumber = it }; shape.pointNumberLeaderTip = m.tip }
+            byKey[num to SIDE_CIRCLE]?.let { m ->
+                m.circle?.let {
+                    shape.pointnumber = it
+                    shape.pointNumber.flag.isEscaped = true
+                }
+                shape.pointNumberLeaderTip = m.tip
+            }
         }
     }
 

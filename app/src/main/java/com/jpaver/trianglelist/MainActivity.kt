@@ -437,10 +437,9 @@ class MainActivity : AppCompatActivity(),
             registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::handleLoadContentResult)
 
         prefSetting = PreferenceManager.getDefaultSharedPreferences(this)
-        // 寸法の自動配置 ON/OFF (2026-08-27 user 要望、2026-10-01 デフォルトOFFに変更)。
-        // 専業実務ツールとして勝手な配置退避を抑止し、必要なユーザーのみメニューからONにする。
+        // 寸法の自動配置 ON/OFF（既定ON、OFF時も従来の鋭角寄せは維持）。
         com.jpaver.trianglelist.label.LabelArrangePolicy.enabled =
-            prefSetting.getBoolean(PREF_AUTO_ARRANGE, false)
+            prefSetting.getBoolean(PREF_AUTO_ARRANGE, true)
 
         myDeductionList = DeductionList()
 
@@ -721,8 +720,10 @@ class MainActivity : AppCompatActivity(),
         val intent = Intent(Intent.ACTION_VIEW).apply {
             data = file
         }
-        if (intent.resolveActivity(packageManager) != null) {
+        try {
             startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "対応するアプリが見つかりません。", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -753,9 +754,9 @@ class MainActivity : AppCompatActivity(),
             putExtra(Intent.EXTRA_SUBJECT, "【問い合わせ】ヘロンの面積展開図：TriangleList")
             putExtra(Intent.EXTRA_TEXT, body)
         }
-        if (intent.resolveActivity(packageManager) != null) {
+        try {
             startActivity(intent)
-        } else {
+        } catch (_: ActivityNotFoundException) {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("TriangleList Diagnostics", body))
             Toast.makeText(this, "メールアプリが見つかりません。診断情報をクリップボードにコピーしました。", Toast.LENGTH_LONG).show()
@@ -1106,9 +1107,6 @@ class MainActivity : AppCompatActivity(),
             }
             R.id.action_save_pdf -> {
                 launchIntentBasedOnFileType("PDF", "", "")
-            }
-            R.id.action_send_mail -> {
-                sendMail()
             }
             R.id.action_usage, R.id.action_privacy -> {
                 val url = if (item.itemId == R.id.action_usage) "https://trianglelist.home.blog" else "https://trianglelist.home.blog/2023/06/28/%e3%83%97%e3%83%a9%e3%82%a4%e3%83%90%e3%82%b7%e3%83%bc%e3%83%9d%e3%83%aa%e3%82%b7%e3%83%bc%e3%81%ab%e3%81%a4%e3%81%84%e3%81%a6/"
@@ -3081,6 +3079,11 @@ class MainActivity : AppCompatActivity(),
             },
             onCancel = { dialog.dismiss() },
         ))
+        // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
+        dialog.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
         dialog.show()
     }
 

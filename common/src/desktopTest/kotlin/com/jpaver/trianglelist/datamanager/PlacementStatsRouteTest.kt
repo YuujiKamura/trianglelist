@@ -14,7 +14,8 @@ import kotlin.test.assertEquals
  * DXF は書かない。縮尺は割り付け SIMPLE と同じ routeScale、配置は DxfFileWriter の prepareLabels と同じ
  * LabelArrange.run (割り付け後の継ぎ目・用紙の向きでの置き直しは含まない)。
  *
- * EXPECTED は 2026-12-13 (feat/placement-stats) の値。配置を直して変わったら build/placement-stats.txt で
+ * EXPECTED は 2026-12-18 の値 (反転の費用を自動の上下基準からの差にし、往復で配置が変わらないようにした後。
+ * 番号丸の重なり 4→0、寸法の重なり 13→12、case1 の 1 件は隙間 -0.0 の接触)。配置を直して変わったら build/placement-stats.txt で
  * 前後を比べ、意図どおりなら書き換える。
  */
 class PlacementStatsRouteTest {
@@ -22,11 +23,11 @@ class PlacementStatsRouteTest {
     private val dir = File("src/desktopTest/resources/route-cases")
 
     private val EXPECTED = mapOf(
-        "case1" to "1/50	50	1	3	2	22	0	5	2	43	0.0	24	1	0	1.546	1.546	0	1	7	16	0.09",
-        "case2" to "1/150	288	0	15	5	256	1	14	26	247	-0.0	139	3	0	14.052	9.702	0	3	17	119	0.018",
-        "case3" to "1/150	113	3	16	2	55	1	15	5	92	-0.0	52	2	0	10.47	9.827	1	0	3	48	-0.166",
-        "case4" to "1/100	221	0	14	10	140	1	13	7	200	-0.148	106	14	0	24.044	10.98	0	2	3	101	0.102",
-        "case5" to "1/150	700	11	30	30	343	10	34	154	502	-0.0	343	23	0	9.14	4.767	3	21	107	212	-0.129",
+        "case1" to "1/50	50	1	3	2	14	1	4	3	42	-0.0	24	1	0	1.546	1.546	0	1	1	22	0.09",
+        "case2" to "1/150	288	0	16	5	78	1	14	18	255	-0.0	139	3	0	14.052	9.702	0	0	6	133	0.236",
+        "case3" to "1/150	113	3	16	2	46	1	15	3	94	-0.0	52	2	0	10.47	9.827	0	2	2	48	0.088",
+        "case4" to "1/100	221	0	14	10	69	1	13	9	198	-0.148	106	14	0	24.044	10.98	0	0	1	105	0.246",
+        "case5" to "1/150	700	12	27	30	213	8	41	89	562	-0.0	343	25	0	9.14	4.581	0	13	68	262	0.017",
     )
 
     class Result(val den: Double, val stats: PlacementStats, val arrangeSeconds: Double, val statsSeconds: Double)

@@ -390,6 +390,7 @@ open class TriangleList : EditList<Triangle> {
         // OFF は文字サイズ計測をせず、自動で動かした配置だけを既定へ戻す。
         if (!com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
             com.jpaver.trianglelist.label.LabelArrangeReset.reset(this)
+            com.jpaver.trianglelist.label.LabelArrangeReset.applyLegacyHorizontal(this)
             return
         }
         arrangeLabelsForDrawing(getPrintTextScale(1f, "dxf"))
@@ -408,6 +409,7 @@ open class TriangleList : EditList<Triangle> {
         // OFF では自動配置を解除して既定位置へ戻し、手動配置は LabelArrangeReset が保護する。
         if (!com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
             com.jpaver.trianglelist.label.LabelArrangeReset.reset(this)
+            com.jpaver.trianglelist.label.LabelArrangeReset.applyLegacyHorizontal(this)
             return
         }
         arrangeLabelsWithoutCollision(ts)

@@ -178,7 +178,18 @@ object LabelPlacer {
 
     private class Context(val items: List<Item>, obstacles: Obstacles, val h: Double, val w: Weights, val profile: SolverProfile = SolverProfilePolicy.active) {
         private val touch = h * w.touchRatio
-        private val grid = Grid(max(h * 4, 1e-9))
+        private val grid = Grid(run {
+            var minX = Double.POSITIVE_INFINITY
+            var minY = Double.POSITIVE_INFINITY
+            var maxX = Double.NEGATIVE_INFINITY
+            var maxY = Double.NEGATIVE_INFINITY
+            for ((a, b) in obstacles.segments) {
+                minX = min(minX, min(a.x, b.x)); minY = min(minY, min(a.y, b.y))
+                maxX = max(maxX, max(a.x, b.x)); maxY = max(maxY, max(a.y, b.y))
+            }
+            val span = if (minX.isFinite()) max(maxX - minX, maxY - minY) else 0.0
+            max(max(h * 4, span / 64.0), 1e-9)
+        })
         private val segments = obstacles.segments
         private val circles = obstacles.circles
         private val boxes = obstacles.boxes
@@ -560,8 +571,14 @@ object LabelPlacer {
         private val cells = HashMap<Long, MutableList<Ref>>()
         private fun key(ix: Long, iy: Long) = (ix shl 32) xor (iy and 0xffffffffL)
         fun add(ref: Ref, x0: Double, y0: Double, x1: Double, y1: Double) {
-            for (ix in floor(x0 / cell).toLong()..floor(x1 / cell).toLong())
-                for (iy in floor(y0 / cell).toLong()..floor(y1 / cell).toLong())
+            if (!x0.isFinite() || !y0.isFinite() || !x1.isFinite() || !y1.isFinite()) return
+            val ix0 = floor(x0 / cell).toLong()
+            val ix1 = floor(x1 / cell).toLong()
+            val iy0 = floor(y0 / cell).toLong()
+            val iy1 = floor(y1 / cell).toLong()
+            if (ix1 - ix0 > 256L || iy1 - iy0 > 256L) return
+            for (ix in ix0..ix1)
+                for (iy in iy0..iy1)
                     cells.getOrPut(key(ix, iy)) { mutableListOf() }.add(ref)
         }
         fun query(x0: Double, y0: Double, x1: Double, y1: Double): List<Ref> {

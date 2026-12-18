@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,10 +51,10 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         fun routes() = listOf(
             arrayOf<Any?>("保存", R.id.action_save_dxf, null, "DXF"),
             arrayOf<Any?>("共有", R.id.fab_share, "*/*", "DXF"),
-            arrayOf<Any?>("メール", R.id.action_send_mail, "message/rfc822", "DXF"),
+            arrayOf<Any?>("メール", R.id.fab_mail, "message/rfc822", "DXF"),
             arrayOf<Any?>("SFC保存", R.id.action_save_sfc, null, "SFC"),
             arrayOf<Any?>("SFC共有", R.id.fab_share, "*/*", "SFC"),
-            arrayOf<Any?>("SFCメール", R.id.action_send_mail, "message/rfc822", "SFC"),
+            arrayOf<Any?>("SFCメール", R.id.fab_mail, "message/rfc822", "SFC"),
             arrayOf<Any?>("同時共有", R.id.fab_share, "*/*", "DXF+SFC"),
             arrayOf<Any?>("閲覧", R.id.fab_dxfview, "application/dxf", "DXF"),
         )
@@ -89,13 +91,40 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         idleMain()
         val dialog = ShadowDialog.getLatestDialog() ?: return false
         if (!dialog.isShowing) return false
-        when (dialog) {
-            is AlertDialog -> dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.performClick()
-            is PlatformAlertDialog -> dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.performClick()
+        val native = when (dialog) {
+            is AlertDialog -> dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+            is PlatformAlertDialog -> dialog.getButton(DialogInterface.BUTTON_POSITIVE)
             else -> return false
         }
+        if (native != null && native.visibility == android.view.View.VISIBLE) native.performClick()
+        else if (!clickComposeButton(dialog.window?.decorView ?: return false, "OK")) return false
         idleMain()
         return true
+    }
+
+    private fun composeDialogShown(): Boolean {
+        val dialog = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing } ?: return false
+        fun has(v: android.view.View): Boolean = v is androidx.compose.ui.platform.ViewRootForTest ||
+            (v is android.view.ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
+        return dialog.window?.decorView?.let(::has) == true
+    }
+
+    /** 共有ファイル形式のダイアログは Compose で描くので、ボタンはセマンティクスの OnClick で押す。 */
+    private fun clickComposeButton(root: android.view.View, label: String): Boolean {
+        fun find(v: android.view.View): androidx.compose.ui.platform.ViewRootForTest? = when {
+            v is androidx.compose.ui.platform.ViewRootForTest -> v
+            v is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            else -> null
+        }
+        val owner = find(root)?.semanticsOwner ?: return false
+        fun walk(n: androidx.compose.ui.semantics.SemanticsNode): Sequence<androidx.compose.ui.semantics.SemanticsNode> =
+            sequenceOf(n) + n.children.asSequence().flatMap { walk(it) }
+        val ok = walk(owner.rootSemanticsNode).firstOrNull { node ->
+            val text = androidx.compose.ui.semantics.SemanticsProperties.Text
+            (text in node.config && node.config[text].any { it.text == label }) &&
+                androidx.compose.ui.semantics.SemanticsActions.OnClick in node.config
+        } ?: return false
+        return ok.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action?.invoke() == true
     }
 
     private fun openCsv(activity: MainActivity, csv: File) {
@@ -105,6 +134,10 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         val open = checkNotNull(nextScreen(shadow)) { "CSV の選択画面が開かない" }
         shadow.receiveResult(open.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(csv)))
         idleMain()
+        activity.autoLayoutPassStore = AutoLayoutPassStore(
+            activity.getSharedPreferences("resp_${System.nanoTime()}", android.content.Context.MODE_PRIVATE),
+            isFullEdition = true,
+        )
     }
 
     private fun waitFor(timeoutMs: Long, done: () -> Boolean) {
@@ -362,9 +395,28 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
             activity.fileTypes.joinToString("\n") { (it.substring(1).uppercase() in format.split("+")).toString() }
         )
         val shadow = shadowOf(activity)
-        var start = System.nanoTime()
         val button = activity.findViewById<android.view.View>(id)
-        if (button != null) button.performClick() else activity.onOptionsItemSelected(RoboMenuItem(id))
+        fun press() { if (button != null) button.performClick() else activity.onOptionsItemSelected(RoboMenuItem(id)) }
+        // 形式選択は Compose で描く。Robolectric では Compose の初回だけ数秒かかるので、
+        // 一度開いて Cancel で閉じ、温めてから計測する (書き出しは OK の後に始まるので結果は変わらない)。
+        if (id == R.id.fab_share || id == R.id.fab_mail) {
+            // アプリの経路は通さず、同じ形式選択の画面だけを単体で表示して押し、閉じる。
+            var confirmed = false
+            val warm = AlertDialog.Builder(activity).create()
+            warm.setView(com.jpaver.trianglelist.preview.createShareFileTypesView(
+                context = activity, initialSelection = emptySet(),
+                onConfirm = { confirmed = true }, onCancel = {},
+            ))
+            warm.window?.decorView?.let { decor ->
+                decor.setViewTreeLifecycleOwner(activity)
+                decor.setViewTreeSavedStateRegistryOwner(activity)
+            }
+            warm.show(); idleMain()
+            check(clickComposeButton(warm.window!!.decorView, "OK") && confirmed) { "形式選択の温めで OK を押せない" }
+            warm.dismiss(); idleMain()
+        }
+        var start = System.nanoTime()
+        press()
         repeat(10) {
             val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
             assertTrue("$route で画面が $ms ms 停止", ms < 2000)
