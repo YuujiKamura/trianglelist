@@ -87,6 +87,7 @@ object DimensionPlacer {
         seamSideA: Set<Int> = emptySet(),
         fixedFlags: Map<Int, CollisionField> = emptyMap(),
         solver: PlacementSolver? = null,
+        movable: Set<Int>? = null,
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
         val h = textSize.toDouble()
@@ -102,17 +103,20 @@ object DimensionPlacer {
         list.forEachItemIndexed { num, shape ->
             shape.applyDimTextSize(textSize)
             shape.edges().forEach { segments += it.left to it.right }
-            if (shape is Triangle && !shape.pointNumber.flag.isMovedByUser) {
+            // 近所の外 (movable に無い) の三角形は今の配置のまま障害物にする (LabelArrange.runAround)
+            val fixed = movable != null && num !in movable
+            if (shape is Triangle && !fixed && !shape.pointNumber.flag.isMovedByUser) {
                 pointNumbers += num to shape
             } else {
                 circles += shape.pointNumberAnchor() to radius
             }
             val specs = shape.emitDimensionSpecs(1f, 0)
-            if (shape !is Triangle) {
-                // 台形などは動かさない。描かれる文字と線を障害物にする
+            if (shape !is Triangle || fixed) {
+                // 台形など・近所の外は動かさない。描かれる文字と線を障害物にする
                 for (spec in specs) {
-                    boxes += boxOf(spec.text, h, spec.place.verticalDxf, spec.angle, spec.place.dimpoint)
-                    if (spec.emitFlag) segments += spec.place.pointA to spec.place.pointB
+                    val drawn = if (shape is Triangle && spec.side == SIDE_SOKUTEN) shape.sokutenSpec(h) ?: continue else spec
+                    boxes += boxOf(drawn.text, h, drawn.place.verticalDxf, drawn.angle, drawn.place.dimpoint)
+                    if (drawn.emitFlag || drawn.side == SIDE_SOKUTEN) segments += drawn.place.pointA to drawn.place.pointB
                 }
                 return@forEachItemIndexed
             }

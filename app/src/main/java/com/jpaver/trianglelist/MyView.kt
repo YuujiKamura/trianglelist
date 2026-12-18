@@ -493,14 +493,39 @@ class MyView(context: Context, attrs: AttributeSet?) :
     //ボタンが押された時の結果としt呼ばれるほかに、回転操作(fabRotate)でも毎秒以下の間隔で呼ばれる
     private val MAX_LIVE_LAYOUT_TRIANGLES = 25
 
+    /** 前回配置したときの三角形の形 (番号順)。変わった三角形だけ置き直すのに使う。 */
+    private var arrangedShapes: List<String> = emptyList()
+    private var arrangedKey = ""
+
+    private fun shapeSignatures(list: TriangleList): List<String> = buildList {
+        list.forEachItemIndexed { _, s ->
+            add(s.vertices().joinToString(";") { "%.4f,%.4f".format(it.x, it.y) })
+        }
+    }
+
     fun setTriangleList(editlist: EditList<*>, setscale: Float, moveCenter: Boolean = true, isArrange: Boolean = true, restoreLabels: Boolean = false){
         //if( myTriangleList.size() > 0 ) trilistStored_ = myTriangleList.clone()
         (editlist as TriangleList)
         myScale = setscale    // 描画倍率は外から指定する
-        // 復元時は保存した配置を使い、大きな図面の衝突探索は非同期プレビューに任せる。
-        if (isArrange && !restoreLabels && editlist.size() <= MAX_LIVE_LAYOUT_TRIANGLES) {
-            editlist.arrangeLabelsForDrawing(drawingTextScale())
+        // 形が変わった三角形の周りだけ置き直す (遠くは今の配置のまま)。復元時は保存した配置を使う。
+        // 一度に大きく変わった (先頭の辺長の変更で全体が動いた等) 大きな図面は非同期プレビューに任せる。
+        val shapes = shapeSignatures(editlist)
+        // 自動配置の ON/OFF や文字の大きさが変わったら、形は同じでも全部置き直す
+        val key = "${com.jpaver.trianglelist.label.LabelArrangePolicy.enabled}/${drawingTextScale()}"
+        if (isArrange && !restoreLabels) {
+            val changed = if (key != arrangedKey) shapes.indices.map { it + 1 }.toSet()
+                else shapes.indices.filter { shapes[it] != arrangedShapes.getOrNull(it) }.map { it + 1 }.toSet()
+            if (changed.size == shapes.size && shapes.size <= MAX_LIVE_LAYOUT_TRIANGLES) {
+                editlist.arrangeLabelsForDrawing(drawingTextScale())
+            } else if (changed.isNotEmpty() && changed.size <= MAX_LIVE_LAYOUT_TRIANGLES) {
+                if (com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
+                    editlist.arrangeLabelsAround(drawingTextScale(), changed)
+                } else {
+                    editlist.arrangeLabelsForDrawing(drawingTextScale())
+                }
+            }
         }
+        if (isArrange || restoreLabels) { arrangedShapes = shapes; arrangedKey = key }
         trianglelist = editlist.clone()
         trianglelist.attachToTheView(
             PointXY(

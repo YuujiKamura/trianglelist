@@ -56,6 +56,7 @@ object NumberCircleEscape {
         metrics: LabelMetrics = LabelMetrics.Approximate,
         allowFlagOut: Boolean = true,
         clearance: Float = DEFAULT_CLEARANCE,
+        movable: Set<Int>? = null,
     ): List<Move> {
         val judgeSize = textSize * (1f + clearance)
         val boxes = ModelOverlapAnalyzer.boxes(list, judgeSize, scale, sokutenListVector, thresholdAngle, metrics)
@@ -82,16 +83,29 @@ object NumberCircleEscape {
         fun cellOf(v: Double): Int = kotlin.math.floor(v / cellSize).toInt()
 
         val boxGrid = HashMap<Long, MutableList<Pair<String, LabelBox>>>()
+        // 文字枠の番号の格子。引いた枠を元の並び順に戻す (平均の向きを全件走査と同じ順で足す)
+        val boxIndexGrid = HashMap<Long, MutableList<Int>>()
         var maxBoxRadius = 0.0
-        for (entry in boxes) {
+        boxes.forEachIndexed { i, entry ->
             val b = entry.second
             if (b.boundingRadiusMm > maxBoxRadius) maxBoxRadius = b.boundingRadiusMm
             val r = b.boundingRadiusMm + LabelBox.EPS
             for (cx in cellOf(b.center.x - r)..cellOf(b.center.x + r)) {
                 for (cy in cellOf(b.center.y - r)..cellOf(b.center.y + r)) {
                     boxGrid.getOrPut(cellKey(cx, cy)) { mutableListOf() }.add(entry)
+                    boxIndexGrid.getOrPut(cellKey(cx, cy)) { mutableListOf() }.add(i)
                 }
             }
+        }
+
+        fun queryBoxesInOrder(minX: Double, maxX: Double, minY: Double, maxY: Double): List<Pair<String, LabelBox>> {
+            val idx = HashSet<Int>()
+            for (cx in cellOf(minX)..cellOf(maxX)) {
+                for (cy in cellOf(minY)..cellOf(maxY)) {
+                    boxIndexGrid[cellKey(cx, cy)]?.let { idx.addAll(it) }
+                }
+            }
+            return idx.sorted().map { boxes[it] }
         }
 
         val shapeGrid = HashMap<Long, MutableList<CycleShape>>()
@@ -219,10 +233,14 @@ object NumberCircleEscape {
         for ((num, shape) in indexedShapes) {
             if (shape !is Triangle) continue
             if (shape.pointNumber.flag.isMovedByUser) continue
+            if (movable != null && num !in movable) continue
             val anchor = shape.pointNumberAnchor()
 
-            scan(boxes.size)
-            val textHits = boxes.filter { (_, box) ->
+            // 全部の文字枠を見ず、丸の周りの格子だけ引く (near と同じ範囲)
+            val pad = radius + maxBoxRadius + LabelBox.EPS
+            val nearby = queryBoxesInOrder(anchor.x - pad, anchor.x + pad, anchor.y - pad, anchor.y + pad)
+            scan(nearby.size)
+            val textHits = nearby.filter { (_, box) ->
                 near(box, anchor) && box.penetrationDepthCircle(anchor, radius) != null
             }
             val circleHit = hitsOtherCircle(num, anchor, radius * 2.0 - 1e-4)

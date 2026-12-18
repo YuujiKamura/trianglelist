@@ -38,9 +38,14 @@ object LabelArrangePolicy {
  */
 object LabelArrangeReset {
 
-    fun reset(list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>) {
-        list.forEachItem { shape ->
-            val tri = shape as? com.jpaver.trianglelist.editmodel.Triangle ?: return@forEachItem
+    /** [only] を渡すと、その番号の三角形だけ巻き戻す (周りだけの置き直し、LabelArrange.runAround)。 */
+    fun reset(
+        list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>,
+        only: Set<Int>? = null,
+    ) {
+        list.forEachItemIndexed { num, shape ->
+            if (only != null && num !in only) return@forEachItemIndexed
+            val tri = shape as? com.jpaver.trianglelist.editmodel.Triangle ?: return@forEachItemIndexed
             if (!tri.dim.flag.getOrNull(0)?.isMovedByUser.let { it == true }) tri.dimHorizontal.a = 0
             if (!tri.dim.flag.getOrNull(1)?.isMovedByUser.let { it == true }) tri.dimHorizontal.b = 0
             if (!tri.dim.flag.getOrNull(2)?.isMovedByUser.let { it == true }) tri.dimHorizontal.c = 0
@@ -111,5 +116,55 @@ object LabelArrange {
         NumberCircleEscape.apply(list, number)
         // 寸法値は候補 × 費用の最小化で決める (ADR 0012)
         DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA, fixedFlags = fixedFlags, viewRight = viewRight, solver = solver))
+    }
+
+    /**
+     * 変わった三角形 [focus] の周りだけ置き直す (2026-12-18 ユーザー「自動配置の探索は、実際ターゲットの
+     * 周り以外やらなければ軽くなるだろ」)。近所 ([neighborhood]) の自動配置だけ巻き戻して探索し、
+     * それ以外の寸法・番号丸は今の位置のまま障害物にする。画面の編集ごとの配置に使う。
+     * 書き出しは図面全体を [run] で置く。
+     */
+    fun runAround(
+        list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>,
+        textSize: Float,
+        focus: Set<Int>,
+        enabled: Boolean = LabelArrangePolicy.enabled,
+    ) {
+        if (textSize <= 0f || focus.isEmpty()) return
+        val near = neighborhood(list, focus, textSize)
+        LabelArrangeReset.reset(list, near)
+        if (!enabled) {
+            LabelArrangeReset.applyLegacyHorizontal(list)
+            return
+        }
+        NumberCircleEscape.apply(list, NumberCircleEscape.solve(list, textSize, movable = near))
+        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, movable = near))
+    }
+
+    /** 近所の広さ (文字高の倍数)。旗揚げ・寄せ・引き出した番号丸が届く範囲。 */
+    const val NEIGHBOR_MARGIN = 6.0
+
+    /**
+     * [focus] の三角形の外形を文字高 × [NEIGHBOR_MARGIN] だけ広げた範囲にかかる図形の番号。
+     * 数は図面の大きさによらず、周りの混み具合だけで決まる。
+     */
+    fun neighborhood(
+        list: com.jpaver.trianglelist.editmodel.EditList<out com.jpaver.trianglelist.editmodel.CycleShape>,
+        focus: Set<Int>,
+        textSize: Float,
+    ): Set<Int> {
+        val margin = textSize * NEIGHBOR_MARGIN
+        val boxes = mutableMapOf<Int, DoubleArray>()
+        list.forEachItemIndexed { num, shape ->
+            val pts = shape.vertices()
+            if (pts.isEmpty()) return@forEachItemIndexed
+            boxes[num] = doubleArrayOf(pts.minOf { it.x }, pts.minOf { it.y }, pts.maxOf { it.x }, pts.maxOf { it.y })
+        }
+        val zones = focus.mapNotNull { boxes[it] }.map {
+            doubleArrayOf(it[0] - margin, it[1] - margin, it[2] + margin, it[3] + margin)
+        }
+        return boxes.filter { (_, b) ->
+            zones.any { z -> b[0] <= z[2] && b[2] >= z[0] && b[1] <= z[3] && b[3] >= z[1] }
+        }.keys + focus.filter { it in boxes }
     }
 }

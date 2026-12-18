@@ -415,6 +415,19 @@ open class TriangleList : EditList<Triangle> {
         arrangeLabelsWithoutCollision(ts)
     }
 
+    /**
+     * 変わった三角形 [changed] の周りだけ置き直す。画面の編集ごとに使う (図面全体は書き出しで置く)。
+     * 遠くの寸法・番号丸は今の位置のまま障害物になるので、仕事量は図面の大きさによらない。
+     */
+    fun arrangeLabelsAround(ts: Float, changed: Set<Int>) {
+        if (ts <= 0f || changed.isEmpty()) return
+        com.jpaver.trianglelist.label.LabelArrange.runAround(this, ts, changed)
+        forEach { triangle ->
+            triangle.setDimPath(ts)
+            triangle.setDimPoint()
+        }
+    }
+
     fun arrangeLabelsWithoutCollision(ts: Float) {
         if (ts <= 0f) return
         // 手順は LabelArrange が持つ (巻き戻し → 番号 → 寸法)。書き出し経路と同じ入口を
