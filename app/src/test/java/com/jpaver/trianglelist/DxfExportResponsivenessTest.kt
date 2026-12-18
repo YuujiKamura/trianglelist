@@ -44,19 +44,18 @@ class DxfDocumentTest {
 
 @RunWith(org.robolectric.ParameterizedRobolectricTestRunner::class)
 @Config(shadows = [DxfExportResponsivenessTest.TestFileProvider::class])
-class DxfExportResponsivenessTest(private val route: String, private val id: Int, private val mime: String?, private val format: String) {
+class DxfExportResponsivenessTest(private val route: String, private val action: Int, private val mime: String?, private val format: String) {
     companion object {
         @JvmStatic
         @org.robolectric.ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun routes() = listOf(
-            arrayOf<Any?>("保存", R.id.action_save_dxf, null, "DXF"),
-            arrayOf<Any?>("共有", R.id.fab_share, "*/*", "DXF"),
-            arrayOf<Any?>("メール", R.id.fab_mail, "message/rfc822", "DXF"),
-            arrayOf<Any?>("SFC保存", R.id.action_save_sfc, null, "SFC"),
-            arrayOf<Any?>("SFC共有", R.id.fab_share, "*/*", "SFC"),
-            arrayOf<Any?>("SFCメール", R.id.fab_mail, "message/rfc822", "SFC"),
-            arrayOf<Any?>("同時共有", R.id.fab_share, "*/*", "DXF+SFC"),
-            arrayOf<Any?>("閲覧", R.id.fab_dxfview, "application/dxf", "DXF"),
+            // 図面出力ダイアログのボタン (文字列リソース) ごとに確かめる。メールは共有の送り先の 1 つ。
+            arrayOf<Any?>("保存", R.string.paper_output_save, null, "DXF"),
+            arrayOf<Any?>("共有", R.string.paper_output_share, "*/*", "DXF"),
+            arrayOf<Any?>("SFC保存", R.string.paper_output_save, null, "SFC"),
+            arrayOf<Any?>("SFC共有", R.string.paper_output_share, "*/*", "SFC"),
+            arrayOf<Any?>("同時共有", R.string.paper_output_share, "*/*", "DXF+SFC"),
+            arrayOf<Any?>("閲覧", R.string.paper_output_view, "application/dxf", "DXF"),
         )
     }
 
@@ -395,25 +394,34 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
             activity.fileTypes.joinToString("\n") { (it.substring(1).uppercase() in format.split("+")).toString() }
         )
         val shadow = shadowOf(activity)
-        val button = activity.findViewById<android.view.View>(id)
-        fun press() { if (button != null) button.performClick() else activity.onOptionsItemSelected(RoboMenuItem(id)) }
-        // 形式選択は Compose で描く。Robolectric では Compose の初回だけ数秒かかるので、
-        // 一度開いて Cancel で閉じ、温めてから計測する (書き出しは OK の後に始まるので結果は変わらない)。
-        if (id == R.id.fab_share || id == R.id.fab_mail) {
-            // アプリの経路は通さず、同じ形式選択の画面だけを単体で表示して押し、閉じる。
-            var confirmed = false
+        // 入口は画面左の出力ボタン 1 つ。関門の質問に答えると図面出力ダイアログが出るので、そのボタンを押す。
+        val button = activity.findViewById<android.view.View>(R.id.fab_output)
+        fun press() { check(button.performClick()) }
+        val label = activity.getString(action)
+        // 図面出力ダイアログは Compose で描く。Robolectric では Compose の初回だけ数秒かかるので、
+        // 同じ画面を単体で一度出して閉じ、温めてから計測する。
+        run {
             val warm = AlertDialog.Builder(activity).create()
-            warm.setView(com.jpaver.trianglelist.preview.createShareFileTypesView(
-                context = activity, initialSelection = emptySet(),
-                onConfirm = { confirmed = true }, onCancel = {},
+            warm.setView(com.jpaver.trianglelist.preview.createPaperOutputView(
+                context = activity, pages = emptyList(), initialSelection = setOf("DXF"),
+                strings = com.jpaver.trianglelist.preview.PaperOutputStrings(),
+                onChangeSettings = {}, onTextSize = {}, onView = {}, onShare = {}, onSave = {}, onCancel = {},
             ))
             warm.window?.decorView?.let { decor ->
                 decor.setViewTreeLifecycleOwner(activity)
                 decor.setViewTreeSavedStateRegistryOwner(activity)
             }
             warm.show(); idleMain()
-            check(clickComposeButton(warm.window!!.decorView, "OK") && confirmed) { "形式選択の温めで OK を押せない" }
             warm.dismiss(); idleMain()
+        }
+        fun pressOutputButton(): Boolean {
+            idleMain()
+            val dialog = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing } ?: return false
+            val root = dialog.window?.decorView ?: return false
+            // 関門で作った紙面は保持されていて、すぐ書き終わってしまう。保持を捨てて紙面を作り直す重い場合を測る
+            // (画面を止めないこと・書き出し中の作り直しで落ちないことを見るため)。
+            activity.paperLayouts.invalidate()
+            return clickComposeButton(root, label).also { if (it) idleMain() }
         }
         var start = System.nanoTime()
         press()
@@ -433,7 +441,7 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                 check(screen.intent.action == Intent.ACTION_CREATE_DOCUMENT)
                 out.createNewFile()
                 shadow.receiveResult(screen.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(out)))
-            } else check(pressOk()) { "$route の書き出しが始まらない: ${message()}" }
+            } else check(pressOutputButton() || pressOk()) { "$route の書き出しが始まらない: ${message()}" }
         }
         error("$route のダイアログが閉じない")
     }

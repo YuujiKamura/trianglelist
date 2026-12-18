@@ -28,6 +28,13 @@ class PaperGate {
         return p.takeIf { keyOf(it) == key }
     }
 
+    /**
+     * 前に関門で決めた紙面の文字 mm。図面を直して鍵が変わっても残し、通り直す時に使う
+     * (関門のあと画面の文字を紙面に合わせるので、画面から求め直すと縮尺の違う路線で変わる)。
+     * 文字サイズを選び直す時は [close] で捨てる。
+     */
+    val decidedTextSizeMm: Float? get() = params?.textSizeMm
+
     fun close() {
         params = null
         key = null

@@ -136,7 +136,7 @@ class MainActivityDesktopJourneyTest {
                         val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
                         when (action) {
                             WindowAction.Compare -> if (dialog == null) {
-                                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf))
+                                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_paper_output))
                             }
                             WindowAction.Back -> dialog?.onBackPressed()
                             is WindowAction.Tap -> {
@@ -233,7 +233,7 @@ class MainActivityDesktopJourneyTest {
             onView(isRoot()).captureRoboImage(File(artifacts, "01-drawing.png").path)
 
             scenario.onActivity { activity ->
-                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf))
+                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_paper_output))
                 val gateTitle = activity.getString(R.string.paper_gate_title)
                 val number = ShadowAlertDialog.getLatestDialog() as AlertDialog
                 assertEquals(gateTitle, shadowOf(number).title.toString())

@@ -53,28 +53,18 @@
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         style="@style/Fab"
-        android:id="@+id/fab_share"
+        android:id="@+id/fab_output"
         app:fabSize="mini"
         app:layout_constraintTop_toBottomOf="@id/fab_down"
         app:layout_constraintStart_toStartOf="parent"
         app:srcCompat="@android:drawable/ic_menu_share"
-        android:contentDescription="@string/share_files"/>
-
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        style="@style/Fab"
-        android:id="@+id/fab_mail"
-        app:fabSize="mini"
-        app:layout_constraintTop_toBottomOf="@id/fab_share"
-        app:layout_constraintStart_toStartOf="parent"
-        app:srcCompat="@drawable/mail"
-        android:contentDescription="@string/send_email_to" />
-
+        android:contentDescription="@string/paper_gate_title"/>
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         style="@style/Fab"
         android:id="@+id/fab_texplus"
         app:fabSize="mini"
-        app:layout_constraintTop_toBottomOf="@id/fab_mail"
+        app:layout_constraintTop_toBottomOf="@id/fab_output"
         app:layout_constraintStart_toStartOf="parent"
         app:srcCompat="@drawable/texplus"
         android:contentDescription="@string/increase_text_size"/>
@@ -87,35 +77,6 @@
         app:layout_constraintStart_toStartOf="parent"
         app:srcCompat="@drawable/texminus"
         android:contentDescription="@string/decrease_text_size"/>
-
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        style="@style/Fab"
-        android:id="@+id/fab_xlsx"
-        app:fabSize="mini"
-        app:layout_constraintTop_toBottomOf="@id/fab_texminus"
-        app:layout_constraintStart_toStartOf="parent"
-        app:srcCompat="@drawable/xlsx"
-        android:contentDescription="@string/show_xlsx"/>
-
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        style="@style/Fab"
-        android:id="@+id/fab_pdf"
-        app:fabSize="mini"
-        app:layout_constraintTop_toBottomOf="@id/fab_xlsx"
-        app:layout_constraintStart_toStartOf="parent"
-        app:srcCompat="@drawable/pdf"
-        android:contentDescription="@string/view_pdf"/>
-
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        style="@style/Fab"
-        android:id="@+id/fab_dxfview"
-        app:layout_constraintTop_toBottomOf="@+id/fab_pdf"
-        app:layout_constraintStart_toStartOf="parent"
-        app:backgroundTint="@color/colorAccent"
-        app:fabSize="mini"
-        app:srcCompat="@drawable/fab_dxf"
-        android:contentDescription="@string/view_dxf"/>
-
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         style="@style/Fab"

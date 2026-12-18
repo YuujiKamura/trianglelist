@@ -51,4 +51,26 @@ class PaperGateTest {
         gate.close()
         assertNull(gate.current(keyOf("A")))
     }
+
+    /**
+     * 図面を直して関門を通り直す時も、紙面の文字 mm は前に決めた値を使う。
+     * 関門のあと画面の文字サイズを紙面に合わせるので、画面から mm を求め直すと縮尺の違う路線で文字が変わる。
+     */
+    @Test
+    fun editingTheDrawing_keepsTheDecidedTextSize() {
+        val gate = PaperGate()
+        val decided = free.copy(textSizeMm = 2.5f)
+        gate.pass(decided, keyOf("A")(decided))
+        assertNull(gate.current(keyOf("B")))
+        assertEquals(2.5f, gate.decidedTextSizeMm)
+    }
+
+    @Test
+    fun close_forgetsTheDecidedTextSize() {
+        val gate = PaperGate()
+        val decided = free.copy(textSizeMm = 2.5f)
+        gate.pass(decided, keyOf("A")(decided))
+        gate.close()
+        assertNull(gate.decidedTextSizeMm)
+    }
 }

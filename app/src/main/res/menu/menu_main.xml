@@ -4,78 +4,53 @@
     tools:context="com.jpaver.trianglelist.MainActivity">
     <item
         android:id="@+id/action_new"
-        android:orderInCategory="100"
+        android:orderInCategory="10"
         android:title="@string/action_new"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_save_csv"
-        android:orderInCategory="100"
+        android:orderInCategory="12"
         android:title="@string/action_save_csv"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_load_csv"
-        android:orderInCategory="100"
+        android:orderInCategory="11"
         android:title="@string/action_load_csv"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_paper_output"
-        android:orderInCategory="100"
+        android:orderInCategory="20"
         android:title="@string/paper_gate_title"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_save_dxf"
-        android:orderInCategory="100"
-        android:title="@string/action_save_dxf"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_save_sfc"
-        android:orderInCategory="100"
-        android:title="@string/action_save_sfc"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_save_xlsx"
-        android:orderInCategory="100"
-        android:title="@string/action_save_xlsx"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_save_pdf"
-        android:orderInCategory="100"
-        android:title="@string/action_save_pdf"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_text_size_mm"
-        android:orderInCategory="89"
-        android:title="@string/action_text_size_mm"
-        app:showAsAction="never" />
-    <item
         android:id="@+id/action_auto_arrange"
-        android:orderInCategory="90"
+        android:orderInCategory="30"
         android:checkable="true"
         android:title="@string/action_auto_arrange"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_quick_guide"
-        android:orderInCategory="95"
+        android:orderInCategory="90"
         android:title="@string/action_quick_guide"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_usage"
-        android:orderInCategory="100"
+        android:orderInCategory="91"
         android:title="@string/action_usage"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_privacy"
-        android:orderInCategory="100"
+        android:orderInCategory="92"
         android:title="@string/action_privacy"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_rate_app"
-        android:orderInCategory="100"
+        android:orderInCategory="93"
         android:title="@string/action_rate_app"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_contact"
-        android:orderInCategory="100"
+        android:orderInCategory="94"
         android:title="@string/action_contact"
         app:showAsAction="never" />
 </menu>

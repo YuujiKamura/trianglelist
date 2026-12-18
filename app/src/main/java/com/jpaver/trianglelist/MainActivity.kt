@@ -47,7 +47,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.jpaver.trianglelist.preview.AndroidAutoLayoutPreview
 import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
 import com.jpaver.trianglelist.preview.createAutoLayoutCompareView
-import com.jpaver.trianglelist.preview.createShareFileTypesView
+import com.jpaver.trianglelist.preview.PaperOutput
 import com.jpaver.trianglelist.preview.shareFileExtensions
 import androidx.core.content.FileProvider.getUriForFile
 import androidx.core.content.edit
@@ -140,12 +140,8 @@ class MainActivity : AppCompatActivity(),
     lateinit var fab_down: FloatingActionButton
     lateinit var fab_debug: FloatingActionButton
     lateinit var fab_testbasic: FloatingActionButton
-    lateinit var fab_pdfview: FloatingActionButton
-    lateinit var fab_dxfview: FloatingActionButton
-    lateinit var fab_share: FloatingActionButton
-    lateinit var fab_mail: FloatingActionButton
+    lateinit var fab_output: FloatingActionButton
     lateinit var fab_numreverse: FloatingActionButton
-    lateinit var fab_xlsx: FloatingActionButton
 
     lateinit var ela1 : EditText
     lateinit var editorline1_lengthB : EditText
@@ -262,7 +258,6 @@ class MainActivity : AppCompatActivity(),
     private var fileType: String = "notyet"
     private var pendingDxfTextSizeMm: Float? = null
     private var filename = "notyet"
-    private lateinit var sendMailLauncher: ActivityResultLauncher<Intent>
     private lateinit var shareFilesLauncher: ActivityResultLauncher<Intent>
     private lateinit var loadContent: ActivityResultLauncher<Intent>
 
@@ -272,14 +267,6 @@ class MainActivity : AppCompatActivity(),
     //endregion
 
     //region File ActivityResultLauncher
-    private fun handleSendMailResult(result: ActivityResult) {
-        if (result.resultCode == Activity.RESULT_OK) {
-            // メールアプリが正常に終了した後の処理
-            deletePrivateFile(strDateRosenname(".xlsx"))
-            deletePrivateFile(strDateRosenname(".dxf"))
-            // その他の必要な処理
-        }
-    }
 
     private fun handleShareFilesResult(result: ActivityResult, fileNamesToDelete: List<String>, fileUris: List<Uri>) {
         if (result.resultCode == Activity.RESULT_OK) {
@@ -420,8 +407,6 @@ class MainActivity : AppCompatActivity(),
         myview = findViewById(R.id.my_view)//bMyView.myView
         Log.d("myView", "Instance check in MainActivity: " + myview )
 
-        sendMailLauncher =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::handleSendMailResult)
 
         shareFilesLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             // ラムダ式内で handleShareFilesResult を呼び出し、追加のパラメータを渡す
@@ -866,7 +851,7 @@ class MainActivity : AppCompatActivity(),
         paperGate.current { drawingSnapshot(it).paperKey }
 
     /** 紙面出力の入口。[preferred] があれば関門のあとその形式で保存し、無ければ形式を選ばせる。 */
-    internal fun openPaperGate(preferred: String? = null) {
+    internal fun openPaperGate(preferred: String? = null, fallbackMm: Float? = paperGate.decidedTextSizeMm) {
         val edit = createNumberInputEditText()
         fun next(reverse: Boolean) {
             val start = edit.text.toString().toIntOrNull() ?: drawingStartNumber
@@ -874,7 +859,9 @@ class MainActivity : AppCompatActivity(),
                 chooseDxfTextSize { mm ->
                     buildPaperGate(
                         com.jpaver.trianglelist.datamanager.PaperGateParams(
-                            start, reverse, mm, singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
+                            // 指定が無ければ前に関門で決めた mm (画面は紙面に合わせ済みなので画面から求め直さない)
+                            start, reverse, mm ?: fallbackMm,
+                            singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
                         ),
                         preferred,
                     )
@@ -917,10 +904,10 @@ class MainActivity : AppCompatActivity(),
             fun through(params: com.jpaver.trianglelist.datamanager.PaperGateParams, snap: DrawingSnapshot) {
                 paperGate.pass(params, snap.paperKey)
                 calibrateScreenToPaper(snap)
-                if (preferred != null) saveThroughPaperGate(preferred) else showPaperFormatChooser()
+                if (preferred != null) saveThroughPaperGate(preferred) else showPaperOutputDialog()
             }
             when {
-                hasPass -> showPaperPreview(passRes) { through(pass, passSnap) }
+                hasPass -> through(pass, passSnap)
                 freeRes == null || passRes == null ||
                     (passRes.sheetCount <= 1 && passRes.bandCount <= 1 && passRes.entitiesSignature == freeRes.entitiesSignature) ->
                     // パス版と変わらない図面は比較を出さない
@@ -961,48 +948,120 @@ class MainActivity : AppCompatActivity(),
     internal fun screenTextScale(): Float = myview.drawingTextScale()
 
     /** パスのある人に紙面を見せる。図をタップするとページを送る。 */
-    private fun showPaperPreview(preview: DxfPreviewRenderer.PreviewResult?, onOk: () -> Unit) {
-        if (preview == null || preview.bitmaps.isEmpty()) { onOk(); return }
-        var page = preview.defaultPageIndex.coerceIn(0, preview.bitmaps.lastIndex)
-        val image = android.widget.ImageView(this).apply {
-            adjustViewBounds = true
-            setImageBitmap(preview.bitmaps[page])
-        }
-        val dialog = AlertDialog.Builder(this)
-            // 縮尺はページごとに違うので題に出さない (各ページの表題欄に出る)
-            .setTitle(getString(R.string.paper_gate_preview, preview.sheetCount))
-            .setView(image)
-            .setPositiveButton("OK") { _, _ -> onOk() }
-            .setNegativeButton("Cancel", null)
-            .create()
-        image.setOnClickListener {
-            page = (page + 1) % preview.bitmaps.size
-            image.setImageBitmap(preview.bitmaps[page])
-        }
-        dialog.show()
+    /** 図面出力の入口 (メニューと画面の出力ボタン)。関門を通っていなければ先に関門を回す。 */
+    internal fun openPaperOutput() {
+        if (passedPaperGate() == null) openPaperGate() else showPaperOutputDialog()
     }
 
-    private val paperFormats = listOf("DXF", "SFC", "PDF")
+    private fun applyPaperGate(p: com.jpaver.trianglelist.datamanager.PaperGateParams) {
+        drawingStartNumber = p.startNumber
+        isNumberReverse = p.reverse
+        pendingDxfTextSizeMm = p.textSizeMm
+    }
 
-    private fun showPaperFormatChooser() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.paper_gate_choose_format)
-            .setItems(paperFormats.toTypedArray()) { _, which -> saveThroughPaperGate(paperFormats[which]) }
-            .setNegativeButton("Cancel", null)
-            .show()
+    /** 保存を続けて行う形式 (保存先の選択を 1 つずつ開く)。 */
+    private val pendingSaves = ArrayDeque<String>()
+
+    /** 図面出力ダイアログ: 関門で作った紙面と決めた値、形式を選んで 閲覧・共有・保存。 */
+    internal fun showPaperOutputDialog() {
+        val p = passedPaperGate() ?: return openPaperGate()
+        val snap = drawingSnapshot(p)
+        lifecycleScope.launch {
+            val (preview, paperMm) = withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    // 紙面に実際に出る文字 mm (書き出しは下限 1.8 mm で揃えるので、決めた値そのままとは限らない)
+                    val mm = runCatching { heldPaperLayout(snap) }.getOrNull()?.let { layout ->
+                        layout.scaleDen?.takeIf { it > 0 }?.let { (layout.textSize * 1000.0 / it).toFloat() }
+                    }
+                    buildLayoutPreview(snap) to (mm ?: p.textSizeMm ?: snap.paperTextMm)
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val checked = loadListFromFile()
+            val initial = fileTypes.filterIndexed { i, _ -> checked.getOrNull(i) == true }
+                .map { it.removePrefix(".").uppercase() }.toSet()
+                .ifEmpty { setOf("DXF") }
+            val summary = getString(
+                R.string.paper_output_summary,
+                preview?.sheetCount ?: 1,
+                paperMm,
+                p.startNumber,
+            ) + if (p.reverse) getString(R.string.paper_output_reverse) else ""
+            val strings = com.jpaver.trianglelist.preview.PaperOutputStrings(
+                title = getString(R.string.paper_gate_title),
+                summary = summary,
+                pageLabel = { i, n -> getString(R.string.paper_output_page, i, n) },
+                changeSettings = getString(R.string.paper_output_change),
+                textSize = getString(R.string.paper_output_text_size),
+                formatsLabel = getString(R.string.paper_output_formats),
+                view = getString(R.string.paper_output_view),
+                share = getString(R.string.paper_output_share),
+                save = getString(R.string.paper_output_save),
+                cancel = getString(R.string.paper_output_close),
+            )
+            val dialog = AlertDialog.Builder(this@MainActivity).create()
+            fun remember(selected: Set<String>) =
+                saveListToFile(fileTypes.map { it.removePrefix(".").uppercase() in selected })
+            dialog.setView(com.jpaver.trianglelist.preview.createPaperOutputView(
+                context = this@MainActivity,
+                pages = preview?.bitmaps.orEmpty(),
+                initialSelection = initial,
+                strings = strings,
+                onChangeSettings = { dialog.dismiss(); openPaperGate() },
+                onTextSize = {
+                    dialog.dismiss()
+                    showDrawingTextSizeDialog(currentMm = paperMm) { mm -> paperGate.close(); openPaperGate(fallbackMm = mm) }
+                },
+                onView = { format ->
+                    dialog.dismiss()
+                    remember(setOf(format))
+                    applyPaperGate(p)
+                    when (format) {
+                        "DXF" -> viewDxfPages(p.textSizeMm)
+                        "PDF" -> viewPdf()
+                        "XLSX" -> viewXlsx()
+                    }
+                },
+                onShare = { selected ->
+                    dialog.dismiss()
+                    remember(selected)
+                    applyPaperGate(p)
+                    val files = PaperOutput.formats.filter { it in selected }.map { strDateRosenname(".${it.lowercase()}") }
+                    shareFiles.clear(); shareFiles.addAll(files)
+                    withShareUris(files, p.textSizeMm, ::launchShareChooser)
+                },
+                onSave = { selected ->
+                    dialog.dismiss()
+                    remember(selected)
+                    pendingSaves.clear()
+                    pendingSaves.addAll(PaperOutput.formats.filter { it in selected })
+                    saveThroughPaperGate(pendingSaves.removeFirst())
+                },
+                onCancel = { dialog.dismiss() },
+            ))
+            // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
+            dialog.window?.decorView?.let { decor ->
+                decor.setViewTreeLifecycleOwner(this@MainActivity)
+                decor.setViewTreeSavedStateRegistryOwner(this@MainActivity)
+            }
+            dialog.show()
+        }
     }
 
     /** 関門を通っていればその設定ですぐ保存先を選ばせ、通っていなければ関門を開く。 */
     internal fun saveThroughPaperGate(format: String) {
         val p = passedPaperGate() ?: return openPaperGate(format)
-        drawingStartNumber = p.startNumber
-        isNumberReverse = p.reverse
-        pendingDxfTextSizeMm = p.textSizeMm
+        applyPaperGate(p)
         if (format == "PDF") { launchIntentToSavePdf(); return }
         val ext = ".${format.lowercase()}"
         fileType = format
         filename = createFileName(ext)
-        saveContent.launch(Pair("*/*", strDateRosenname(ext)))
+        val mime = when (format) {
+            "CSV" -> "text/csv"
+            "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            else -> "*/*"
+        }
+        saveContent.launch(Pair(mime, strDateRosenname(ext)))
     }
     // endregion
 
@@ -1181,10 +1240,6 @@ class MainActivity : AppCompatActivity(),
             R.id.action_new -> {
                 MyDialogFragment().show(supportFragmentManager, "dialog.basic")
             }
-            R.id.action_text_size_mm -> {
-                showDrawingTextSizeDialog()
-                return true
-            }
             R.id.action_auto_arrange -> {
                 // OFF にすると自動配置だけ既定位置へ戻す。user が手で動かした配置は不可侵。
                 val next = !com.jpaver.trianglelist.label.LabelArrangePolicy.enabled
@@ -1206,19 +1261,7 @@ class MainActivity : AppCompatActivity(),
                 openDocumentPicker()  // CSVファイルの読み込み
             }
             R.id.action_paper_output -> {
-                openPaperGate()
-            }
-            R.id.action_save_dxf -> {
-                launchIntentBasedOnFileType("DXF", "*/*", ".dxf")
-            }
-            R.id.action_save_sfc -> {
-                launchIntentBasedOnFileType("SFC", "*/*", ".sfc")
-            }
-            R.id.action_save_xlsx -> {
-                launchIntentBasedOnFileType("XLSX", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx")
-            }
-            R.id.action_save_pdf -> {
-                launchIntentBasedOnFileType("PDF", "", "")
+                openPaperOutput()
             }
             R.id.action_usage, R.id.action_privacy -> {
                 val url = if (item.itemId == R.id.action_usage) "https://trianglelist.home.blog" else "https://trianglelist.home.blog/2023/06/28/%e3%83%97%e3%83%a9%e3%82%a4%e3%83%90%e3%82%b7%e3%83%bc%e3%83%9d%e3%83%aa%e3%82%b7%e3%83%bc%e3%81%ab%e3%81%a4%e3%81%84%e3%81%a6/"
@@ -1373,11 +1416,15 @@ class MainActivity : AppCompatActivity(),
     private fun appDxfTextSizeMm(): Float? =
         prefSetting.getFloat(PREF_DXF_TEXT_SIZE_MM, 0f).takeIf { it.isFinite() && it >= 1.8f }
 
-    private fun showDrawingTextSizeDialog() {
+    /**
+     * 寸法の紙面サイズを選ぶ。[currentMm] は関門で決めた紙面の mm (画面は紙面に合わせ済みで、画面からは求めない)。
+     * [then] には OK の後の紙面の mm を渡す (選び直さなければ [currentMm])。
+     */
+    private fun showDrawingTextSizeDialog(currentMm: Float? = null, then: ((Float?) -> Unit)? = null) {
         val denominator = trianglelist.getPrintScale(1f) * 100f
         if (denominator <= 0f) return
         val ladder = TextSizePolicy.PAPER_MM_LADDER
-        val current = TextSizePolicy.modelSizeToPaperMm(myview.drawingTextScale(), denominator)
+        val current = currentMm ?: TextSizePolicy.modelSizeToPaperMm(myview.drawingTextScale(), denominator)
         val labels = ladder.map { mm ->
             val jis = if (mm == TextSizePolicy.DIMENSION_PAPER_MM) " (JIS 標準)" else ""
             "%.1f mm%s".format(mm, jis)
@@ -1431,6 +1478,7 @@ class MainActivity : AppCompatActivity(),
                 }
                 setTitles()
                 flushAutosave()
+                then?.invoke(screenChoice?.let { ladder[it] } ?: currentMm)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -1786,11 +1834,7 @@ class MainActivity : AppCompatActivity(),
         fab_down =      bindingMain.fabTable.fabDown
         fab_debug =     bindingMain.fabTable.fabDebug
         fab_testbasic = bindingMain.fabTable.fabTestbasic
-        fab_pdfview =   bindingMain.fabTable.fabPdf
-        fab_dxfview =   bindingMain.fabTable.fabDxfview
-        fab_xlsx = bindingMain.fabTable.fabXlsx
-        fab_share =     bindingMain.fabTable.fabShare
-        fab_mail =      bindingMain.fabTable.fabMail
+        fab_output =    bindingMain.fabTable.fabOutput
         fab_numreverse = bindingMain.fabTable.fabNumreverse
     }
 
@@ -2126,25 +2170,8 @@ class MainActivity : AppCompatActivity(),
             Toast.makeText(this, "Basic Senario Test Done.", Toast.LENGTH_SHORT).show()
         }
 
-        setCommonFabListener(fab_pdfview,false) {
-            viewPdf()
-        }
-
-
-        setCommonFabListener(fab_dxfview,false) {
-            viewDxf()
-        }
-
-        setCommonFabListener(fab_xlsx,false){
-            viewXlsx()
-        }
-
-        setCommonFabListener(fab_share,false) {
-            sendFiles()
-        }
-
-        setCommonFabListener(fab_mail,false) {
-            sendMail()
+        setCommonFabListener(fab_output,false) {
+            openPaperOutput()
         }
     }
 
@@ -2367,7 +2394,7 @@ class MainActivity : AppCompatActivity(),
         colorFab(fab_replace, R.color.colorLime)
         colorFab(fab_resetView, R.color.colorSky)
         colorFab(fab_fillcolor, resColors[colorindex])
-        colorFab(fab_share, R.color.colorLime)
+        colorFab(fab_output, R.color.colorLime)
     }
 
     fun colorFab( fab:FloatingActionButton, color:Int ){
@@ -2927,6 +2954,9 @@ class MainActivity : AppCompatActivity(),
             }
         }
         setTitles()
+        // 図面出力で複数の形式を選んだ時は次の保存先を開く (取り消したらそこで止める)
+        if (uri == null) pendingSaves.clear()
+        else pendingSaves.removeFirstOrNull()?.let { next -> saveThroughPaperGate(next) }
     }
 
     //endregion
@@ -3001,8 +3031,8 @@ class MainActivity : AppCompatActivity(),
         LocalFileViewer(this).view(::savePdfToPrivate, PRIVATE_FILENAME_PDF, ::getAppLocalFile,"application/pdf" )
     }
 
-    private fun viewDxf() {
-        chooseDxfTextSize { mm ->
+    private fun viewDxfPages(mm: Float?) {
+        run {
             lifecycleScope.launch {
                 val pages = mutableListOf<String>()
                 // 保持した紙面レイアウトのページを書き出して開く (同じ図面なら計算し直さない)
@@ -3083,27 +3113,7 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun sendMail(){
-        Log.d("SendMail", "begin" )
 
-        showDialogInputZumenTitles("Send Mail", {
-            showFileTypeSelectionDialog( {
-                prepareAttachments(::launchMailChooser)
-            } )
-        } )
-    }
-
-    private fun launchMailChooser(uris: ArrayList<Uri>) {
-        val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
-        intent.putExtra(Intent.EXTRA_STREAM, uris)
-        intent.type = "message/rfc822"
-        try {
-            sendMailLauncher.launch(Intent.createChooser(intent, "Choose an email app"))
-        } catch (e: ActivityNotFoundException) {
-            Log.d("SendMail", "No email app installed.")
-            Toast.makeText(this, "No email app installed.", Toast.LENGTH_LONG).show()
-        }
-    }
 
     private fun getAppLocalFile(context: Context, filename: String) :Uri {
         val newFile = File(context.filesDir, filename)
@@ -3115,42 +3125,7 @@ class MainActivity : AppCompatActivity(),
 
     val fileTypes = shareFileExtensions.toTypedArray()
 
-    private fun showFileTypeSelectionDialog(onComplete: () -> Unit ) {
-        val checkedItems = loadListFromFile()
-        val initialSelection = fileTypes.filterIndexed { index, _ -> checkedItems.getOrNull(index) == true }.toSet()
-        val dialog = AlertDialog.Builder(this).create()
-        dialog.setView(createShareFileTypesView(
-            context = this,
-            initialSelection = initialSelection,
-            onConfirm = { selected ->
-                dialog.dismiss()
-                handleSelectedFileTypes(fileTypes.filter { it in selected }, onComplete)
-                saveListToFile(fileTypes.map { it in selected })
-            },
-            onCancel = { dialog.dismiss() },
-        ))
-        // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
-        dialog.window?.decorView?.let { decor ->
-            decor.setViewTreeLifecycleOwner(this)
-            decor.setViewTreeSavedStateRegistryOwner(this)
-        }
-        dialog.show()
-    }
 
-    private fun handleSelectedFileTypes(selectedFileTypes: List<String>, onComplete: () -> Unit ) {
-        // 選択されたファイルタイプに対する処理をここに記述
-        // 例: 選択されたファイルタイプをログに出力
-        shareFiles.clear()
-        var i = 0
-        selectedFileTypes.forEach { fileType ->
-            shareFiles.add( strDateRosenname(fileType) )
-            Log.d("SelectedFileType", fileType)
-            Log.d("SelectedFileType", shareFiles[i] )
-            i++
-        }
-        // 必要に応じて他の処理を追加
-        onComplete()
-    }
 
 
     // ファイルにリストを保存する関数
@@ -3173,23 +3148,7 @@ class MainActivity : AppCompatActivity(),
         return file.readLines().map { it.toBoolean() }
     }
 
-    private fun sendFiles(){
 
-        //先に路線名を決めてもらう（削除する為のファイル名が変わる）
-        showDialogInputZumenTitles("Share Files", {
-            showFileTypeSelectionDialog { prepareAttachments(::launchShareChooser) }
-        } )
-
-    }
-
-    private fun prepareAttachments(launch: (ArrayList<Uri>) -> Unit) {
-        val files = shareFiles.toList()
-        if (files.any { it.endsWith(".dxf") }) {
-            chooseDxfTextSize { withShareUris(files, it, launch) }
-        } else {
-            withShareUris(files, null, launch)
-        }
-    }
 
     private fun withShareUris(files: List<String>, textSizeMm: Float?, launch: (ArrayList<Uri>) -> Unit) {
         withDrawingsReady(files, textSizeMm) { launch(makeShareUris(files)) }

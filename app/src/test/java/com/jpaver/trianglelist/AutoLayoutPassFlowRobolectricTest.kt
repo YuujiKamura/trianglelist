@@ -11,6 +11,7 @@ import android.widget.EditText
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
@@ -140,6 +141,92 @@ class AutoLayoutPassFlowRobolectricTest {
                 it.launchIntentBasedOnFileType("SFC", "*/*", ".sfc")
             }
             waitForDialog { shadowOf(it).title.toString() == act.getString(R.string.paper_gate_title) }
+        }
+    }
+
+    /** 図面出力の入口 (画面の出力ボタン) から関門を通し、無料版を選んで図面出力ダイアログまで進める。 */
+    private fun openOutputDialogAsFree(scenario: ActivityScenario<MainActivity>, formats: Set<String>): MainActivity {
+        lateinit var act: MainActivity
+        scenario.onActivity { activity ->
+            act = activity
+            setupFreeUserWithSplitRoute(activity)
+            java.io.File(activity.filesDir, activity.SHAREFILENAME).writeText(
+                activity.fileTypes.joinToString("\n") { (it.removePrefix(".").uppercase() in formats).toString() })
+            assertTrue(activity.findViewById<View>(R.id.fab_output).performClick())
+        }
+        answerGateQuestions(act)
+        waitForDialog { it.isShowing && it.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() != act.getString(R.string.drawing_preparing_preview) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("btn_primary_action").performClick()
+        composeTestRule.waitForIdle()
+        // 関門を通ると図面出力ダイアログ (紙面のページと形式・閲覧・共有・保存)
+        val deadline = System.currentTimeMillis() + 30_000L
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper()
+            if (runCatching { composeTestRule.onNodeWithTag("paper_output_page").assertExists() }.isSuccess) break
+            Thread.sleep(50)
+        }
+        composeTestRule.onNodeWithTag("paper_output_page").assertExists()
+        return act
+    }
+
+    /** 次に開いた保存先の選択画面 (CREATE_DOCUMENT) の題 (ファイル名)。 */
+    private fun nextSaveScreen(act: MainActivity): Intent? {
+        val shadow = shadowOf(act)
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper()
+            while (true) {
+                val next = shadow.nextStartedActivityForResult ?: break
+                if (next.intent.action == Intent.ACTION_CREATE_DOCUMENT) return next.intent
+            }
+            Thread.sleep(20)
+        }
+        return null
+    }
+
+    /** 図面出力ダイアログで複数の形式を選んで保存すると、形式ごとに保存先の選択を順に開く。 */
+    @Test
+    fun outputDialog_savesEachSelectedFormatInTurn() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialogAsFree(scenario, setOf("DXF", "SFC"))
+            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
+            val first = checkNotNull(nextSaveScreen(act)) { "保存先の選択が開かない" }
+            assertTrue(first.getStringExtra(Intent.EXTRA_TITLE)!!.endsWith(".dxf"))
+            val out = java.io.File(act.cacheDir, "first.dxf").apply { createNewFile() }
+            scenario.onActivity {
+                shadowOf(it).receiveResult(first, android.app.Activity.RESULT_OK, Intent().setData(Uri.fromFile(out)))
+            }
+            val second = checkNotNull(nextSaveScreen(act)) { "2 つ目の形式の保存先の選択が開かない" }
+            assertTrue(second.getStringExtra(Intent.EXTRA_TITLE)!!.endsWith(".sfc"))
+        }
+    }
+
+    /**
+     * 図面を直して関門を通り直しても、紙面の文字 mm は前に決めた値のまま。
+     * 関門のあと画面の文字を紙面に合わせるので、画面から求め直すと縮尺の違う路線で文字が変わってしまう。
+     */
+    @Test
+    fun passingTheGateAgain_keepsThePaperTextSize() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val decided = checkNotNull(act.passedPaperGate()).textSizeMm
+            assertNotNull(decided)
+            // 図面を直すと関門を通り直す
+            scenario.onActivity {
+                ShadowDialog.getLatestDialog()?.dismiss()
+                it.trianglelist.add(Triangle(10f, 10f, 10f, PointXY(300f, 300f), 0f))
+                assertNull(it.passedPaperGate())
+                it.openPaperOutput()
+            }
+            answerGateQuestions(act)
+            val deadline = System.currentTimeMillis() + 30_000L
+            while (act.passedPaperGate() == null && System.currentTimeMillis() < deadline) {
+                ShadowLooper.idleMainLooper()
+                runCatching { composeTestRule.onNodeWithTag("btn_primary_action").performClick() }
+                Thread.sleep(50)
+            }
+            assertEquals(decided!!, checkNotNull(act.passedPaperGate()).textSizeMm!!, 1e-4f)
         }
     }
 
