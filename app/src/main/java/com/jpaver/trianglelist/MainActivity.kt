@@ -110,19 +110,14 @@ class MainActivity : AppCompatActivity(),
 
     private lateinit var bindingMain: ActivityMainBinding
 
-    private data class PendingExportRequest(
-        val fileExtension: String,
-        val title: String,
-        val fileType: String,
-        val mimeType: String,
-    )
 
     internal lateinit var autoLayoutPassStore: AutoLayoutPassStore
     internal lateinit var billingManager: BillingManager
     internal var launchPassPurchase: (String) -> Unit = { productId ->
         billingManager.launchPurchase(this, productId)
     }
-    private var pendingExportAfterPurchase: PendingExportRequest? = null
+    /** パスの購入を待っている関門の続き (購入が済んだら呼ぶ)。 */
+    private var pendingExportAfterPurchase: (() -> Unit)? = null
     private lateinit var myview: MyView
 
     lateinit var fab_replace: FloatingActionButton
@@ -789,9 +784,7 @@ class MainActivity : AppCompatActivity(),
             showToast(getString(R.string.autolayout_pass_granted, autoLayoutPassStore.remainingDaysCeil()))
             val pending = pendingExportAfterPurchase
             pendingExportAfterPurchase = null
-            if (pending != null && !isFinishing && !isDestroyed) {
-                showExportDialog(pending.fileExtension, pending.title, pending.fileType, pending.mimeType)
-            }
+            if (pending != null && !isFinishing && !isDestroyed) pending()
         }
     }
 
@@ -808,14 +801,7 @@ class MainActivity : AppCompatActivity(),
             "CSV", "XLSX" -> {
                 launchCreateDocumentIntent(fileType, mimeType, fileExtension)
             }
-            "DXF", "SFC" -> {
-                // 無料版とパス版の差は1枚に置ける切り身の数だけなので、自動配置の設定によらず比較を出す (2026-12-18)
-                if (!autoLayoutPassStore.hasActivePass()) {
-                    prepareAndMaybeShowAutoLayoutPassDialog(fileExtension, "Export $fileType", fileType, mimeType)
-                } else {
-                    showExportDialog(fileExtension, "Export $fileType", fileType, mimeType)
-                }
-            }
+            "DXF", "SFC" -> saveThroughPaperGate(fileType)
             "PDF" -> {
                 showDialogInputZumenTitles("Save PDF") { launchIntentToSavePdf() }
             }
@@ -864,47 +850,139 @@ class MainActivity : AppCompatActivity(),
 
     private var layoutPreviewInProgress = false
 
-    private fun prepareAndMaybeShowAutoLayoutPassDialog(fileExtension: String, title: String, fileType: String, mimeType: String) {
+    // region 紙面出力の関門
+    // 図面を紙面にする設定 (開始番号・逆順・文字サイズ) を 1 回だけ聞いて紙面レイアウトを作り、
+    // パスが無ければここで比較 (課金の案内) を出し、そのあと形式を選ぶ。図面が変わらない間は
+    // 形式を変えても関門で決めた設定と保持した紙面で書き出す (2026-12-18 ユーザー方針)。
+
+    internal val paperGate = com.jpaver.trianglelist.datamanager.PaperGate()
+
+    private fun drawingSnapshot(p: com.jpaver.trianglelist.datamanager.PaperGateParams) = DrawingSnapshot(
+        trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
+        koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
+        filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet,
+    )
+
+    /** 今の図面で関門を通っていればその設定。 */
+    internal fun passedPaperGate(): com.jpaver.trianglelist.datamanager.PaperGateParams? =
+        paperGate.current { drawingSnapshot(it).paperKey }
+
+    /** 紙面出力の入口。[preferred] があれば関門のあとその形式で保存し、無ければ形式を選ばせる。 */
+    internal fun openPaperGate(preferred: String? = null) {
+        val edit = createNumberInputEditText()
+        fun next(reverse: Boolean) {
+            val start = edit.text.toString().toIntOrNull() ?: drawingStartNumber
+            showDialogInputZumenTitles(getString(R.string.paper_gate_title)) {
+                chooseDxfTextSize { mm ->
+                    buildPaperGate(
+                        com.jpaver.trianglelist.datamanager.PaperGateParams(
+                            start, reverse, mm, singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
+                        ),
+                        preferred,
+                    )
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.paper_gate_title)
+            .setMessage(R.string.hintInputTriNumber)
+            .setView(edit)
+            .setPositiveButton("OK") { _, _ -> next(reverse = false) }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("NumReverse") { _, _ -> next(reverse = true) }
+            .show()
+    }
+
+    private fun buildPaperGate(base: com.jpaver.trianglelist.datamanager.PaperGateParams, preferred: String?) {
         if (layoutPreviewInProgress) return
-        val snapshotForFree = DrawingSnapshot(
-            trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
-            koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
-            filename, myview.drawingTextScale(), null, myview.isDebug_, singleBandPerSheet = true,
-        )
-        val snapshotForPass = DrawingSnapshot(
-            trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
-            koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
-            filename, myview.drawingTextScale(), null, myview.isDebug_, singleBandPerSheet = false,
-        )
+        val hasPass = autoLayoutPassStore.hasActivePass()
+        val free = base.copy(singleBandPerSheet = true)
+        val pass = base.copy(singleBandPerSheet = false)
+        val freeSnap = drawingSnapshot(free)
+        val passSnap = drawingSnapshot(pass)
         layoutPreviewInProgress = true
         lifecycleScope.launch {
             val (freeRes, passRes) = try {
                 withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        buildLayoutPreview(snapshotForFree) to buildLayoutPreview(snapshotForPass)
+                        // 鍵も裏で作っておく (図面全体を CSV にするので重い)
+                        freeSnap.paperKey; passSnap.paperKey
+                        (if (hasPass) null else buildLayoutPreview(freeSnap)) to buildLayoutPreview(passSnap)
                     }
                 }
             } finally {
                 layoutPreviewInProgress = false
             }
             if (isFinishing || isDestroyed) return@launch
-            val hasDiff = passRes != null && freeRes != null &&
-                (passRes.sheetCount > 1 || passRes.bandCount > 1 || passRes.entitiesSignature != freeRes.entitiesSignature)
-            if (!hasDiff) {
-                showExportDialog(fileExtension, title, fileType, mimeType)
-            } else {
-                showAutoLayoutPassDialog(fileExtension, title, fileType, mimeType, freeRes!!, passRes!!)
+            fun through(params: com.jpaver.trianglelist.datamanager.PaperGateParams, snap: DrawingSnapshot) {
+                paperGate.pass(params, snap.paperKey)
+                if (preferred != null) saveThroughPaperGate(preferred) else showPaperFormatChooser()
+            }
+            when {
+                hasPass -> showPaperPreview(passRes) { through(pass, passSnap) }
+                freeRes == null || passRes == null ||
+                    (passRes.sheetCount <= 1 && passRes.bandCount <= 1 && passRes.entitiesSignature == freeRes.entitiesSignature) ->
+                    // パス版と変わらない図面は比較を出さない
+                    through(free, freeSnap)
+                else -> showAutoLayoutPassDialog(
+                    freeRes, passRes,
+                    onFree = { through(free, freeSnap) },
+                    onPass = { through(pass, passSnap) },
+                )
             }
         }
     }
 
+    /** パスのある人に紙面を見せる。図をタップするとページを送る。 */
+    private fun showPaperPreview(preview: DxfPreviewRenderer.PreviewResult?, onOk: () -> Unit) {
+        if (preview == null || preview.bitmaps.isEmpty()) { onOk(); return }
+        var page = preview.defaultPageIndex.coerceIn(0, preview.bitmaps.lastIndex)
+        val image = android.widget.ImageView(this).apply {
+            adjustViewBounds = true
+            setImageBitmap(preview.bitmaps[page])
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.paper_gate_preview, preview.sheetCount, preview.scaleLabel))
+            .setView(image)
+            .setPositiveButton("OK") { _, _ -> onOk() }
+            .setNegativeButton("Cancel", null)
+            .create()
+        image.setOnClickListener {
+            page = (page + 1) % preview.bitmaps.size
+            image.setImageBitmap(preview.bitmaps[page])
+        }
+        dialog.show()
+    }
+
+    private val paperFormats = listOf("DXF", "SFC", "PDF")
+
+    private fun showPaperFormatChooser() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.paper_gate_choose_format)
+            .setItems(paperFormats.toTypedArray()) { _, which -> saveThroughPaperGate(paperFormats[which]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** 関門を通っていればその設定ですぐ保存先を選ばせ、通っていなければ関門を開く。 */
+    internal fun saveThroughPaperGate(format: String) {
+        val p = passedPaperGate() ?: return openPaperGate(format)
+        drawingStartNumber = p.startNumber
+        isNumberReverse = p.reverse
+        pendingDxfTextSizeMm = p.textSizeMm
+        if (format == "PDF") { launchIntentToSavePdf(); return }
+        val ext = ".${format.lowercase()}"
+        fileType = format
+        filename = createFileName(ext)
+        saveContent.launch(Pair("*/*", strDateRosenname(ext)))
+    }
+    // endregion
+
     private fun showAutoLayoutPassDialog(
-        fileExtension: String,
-        title: String,
-        fileType: String,
-        mimeType: String,
         freePreview: DxfPreviewRenderer.PreviewResult,
         passPreview: DxfPreviewRenderer.PreviewResult,
+        onFree: () -> Unit,
+        onPass: () -> Unit,
     ) {
         val price30d = billingManager.formattedPrice(AutoLayoutPassStore.PRODUCT_30D, "¥3,000")
         val freeData = AndroidAutoLayoutPreview(
@@ -952,11 +1030,11 @@ class MainActivity : AppCompatActivity(),
             onPrimaryAction = { isPass ->
                 dialog?.dismiss()
                 if (isPass) {
-                    pendingExportAfterPurchase = PendingExportRequest(fileExtension, title, fileType, mimeType)
+                    pendingExportAfterPurchase = onPass
                     launchPassPurchase(AutoLayoutPassStore.PRODUCT_30D)
                 } else {
                     pendingExportAfterPurchase = null
-                    showExportDialog(fileExtension, title, fileType, mimeType)
+                    onFree()
                 }
             },
             onOpenFullEdition = {
@@ -971,7 +1049,7 @@ class MainActivity : AppCompatActivity(),
                 showPassRecoveryDialog {
                     pendingExportAfterPurchase = null
                     dialog?.dismiss()
-                    showExportDialog(fileExtension, title, fileType, mimeType)
+                    onPass()
                 }
             },
         )
@@ -1098,6 +1176,9 @@ class MainActivity : AppCompatActivity(),
             }
             R.id.action_load_csv -> {
                 openDocumentPicker()  // CSVファイルの読み込み
+            }
+            R.id.action_paper_output -> {
+                openPaperGate()
             }
             R.id.action_save_dxf -> {
                 launchIntentBasedOnFileType("DXF", "*/*", ".dxf")
@@ -2871,26 +2952,6 @@ class MainActivity : AppCompatActivity(),
 
 
     //region File Share
-    fun showExportDialog(filePrefix: String, title: String, fileType: String, intentType: String): Boolean {
-        val editText = createNumberInputEditText()
-        filename = createFileName(filePrefix)
-
-        val dialogBuilder = AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage(R.string.hintInputTriNumber)
-            .setView(editText)
-            .setPositiveButton("OK") { _, _ ->
-                processExport(title, editText, fileType, intentType, filePrefix, reverseNumber = false)
-            }
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("NumReverse") { _, _ ->
-                processExport(title, editText, fileType, intentType, filePrefix, reverseNumber = true)
-            }
-
-        dialogBuilder.show()
-        return true
-    }
-
     private fun createNumberInputEditText(): EditText {
         return EditText(this).apply {
             hint = getString(R.string.hintInputTriNumber)
@@ -2903,48 +2964,8 @@ class MainActivity : AppCompatActivity(),
         return "$rosenname ${LocalDate.now()} $filePrefix"
     }
 
-    private fun processExport( title:String, editText: EditText, fileType: String, intentType: String, filePrefix: String, reverseNumber: Boolean) {
-        showDialogInputZumenTitles(title) {
-            if (fileType == "DXF") {
-                chooseDxfTextSize { mm ->
-                    pendingDxfTextSizeMm = mm
-                    launchIntentToSaveDXF(editText, fileType, intentType, filePrefix, reverseNumber)
-                }
-            } else {
-                launchIntentToSaveDXF(editText, fileType, intentType, filePrefix, reverseNumber)
-            }
-        }
-    }
-
     private fun strDateRosenname(fileprefix: String): String {
         return LocalDate.now().monthValue.toString() + "." + LocalDate.now().dayOfMonth.toString() + " " + rosenname + fileprefix
-    }
-
-    private fun launchIntentToSaveDXF(
-        editText5: EditText,
-        filetype: String,
-        intentType: String,
-        fileprefix: String,
-        isNumReverse: Boolean = false
-    ) {
-        drawingStartNumber = editText5.text.toString().toInt()
-        isNumberReverse = isNumReverse
-
-        fileType = filetype
-        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
-        i.type = intentType
-        i.apply{
-            addCategory( Intent.CATEGORY_OPENABLE )
-            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        }
-        i.putExtra(
-            Intent.EXTRA_TITLE,
-            strDateRosenname(fileprefix)
-        )
-
-
-        //i.flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION// or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED//flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        saveContent.launch( Pair( intentType, strDateRosenname(fileprefix) ) )
     }
 
     private fun viewPdf(){
@@ -3288,7 +3309,7 @@ class MainActivity : AppCompatActivity(),
                     trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
                     koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
                     filename, myview.drawingTextScale(), textSizeMm, myview.isDebug_,
-                    singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
+                    singleBandPerSheet = passedPaperGate()?.singleBandPerSheet ?: !autoLayoutPassStore.hasActivePass(),
                 )
             },
             createWriter = createWriter,

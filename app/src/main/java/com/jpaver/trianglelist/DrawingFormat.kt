@@ -98,7 +98,8 @@ internal class DrawingSnapshot(
     /** 紙面レイアウトの鍵。同じ鍵なら DXF の中身も配置も同じ (PaperLayout.keyOf)。 */
     val paperKey: String by lazy {
         val params = listOf(
-            project, route, contractor, number, startNumber, reverse, filename, textScale, textSizeMm,
+            // filename は DXF の中身に出ないので含めない (形式ごとに名前が変わっても同じ紙面)
+            project, route, contractor, number, startNumber, reverse, textScale, textSizeMm,
             debug, singleBandPerSheet, info, triangleTitle.describe(), deductionTitle.describe(),
         ).joinToString("\u001f")
         com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)

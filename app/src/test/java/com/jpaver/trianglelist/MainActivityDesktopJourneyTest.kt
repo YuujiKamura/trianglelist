@@ -2,6 +2,7 @@ package com.jpaver.trianglelist
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -231,7 +232,19 @@ class MainActivityDesktopJourneyTest {
             scenario.onActivity { triangleCount = it.trianglelist.size() }
             onView(isRoot()).captureRoboImage(File(artifacts, "01-drawing.png").path)
 
-            scenario.onActivity { it.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf)) }
+            scenario.onActivity { activity ->
+                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf))
+                val gateTitle = activity.getString(R.string.paper_gate_title)
+                val number = ShadowAlertDialog.getLatestDialog() as AlertDialog
+                assertEquals(gateTitle, shadowOf(number).title.toString())
+                number.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                looper.idle()
+
+                val titles = ShadowAlertDialog.getLatestDialog() as AlertDialog
+                assertTrue(titles !== number)
+                assertEquals(gateTitle, shadowOf(titles).title.toString())
+                titles.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+            }
             val previewDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             // 先に「プレビュー準備中」の進行ダイアログが出るので、比較プレビューのタブが現れるまで待つ。
             fun previewShown() = runCatching {

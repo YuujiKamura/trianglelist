@@ -18,6 +18,11 @@
         android:title="@string/action_load_csv"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_paper_output"
+        android:orderInCategory="100"
+        android:title="@string/paper_gate_title"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_save_dxf"
         android:orderInCategory="100"
         android:title="@string/action_save_dxf"

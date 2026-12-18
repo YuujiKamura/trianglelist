@@ -417,11 +417,16 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
         }
         var start = System.nanoTime()
         press()
+        val preparingPreview = activity.getString(R.string.drawing_preparing_preview)
         repeat(10) {
             val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
             assertTrue("$route で画面が $ms ms 停止", ms < 2000)
             // 失敗の表示を確認ダイアログと取り違えて OK で閉じない
             if (progressShown(activity)) return
+            if (message() == preparingPreview) {
+                waitFor(30_000) { message() != preparingPreview }
+                check(message() != preparingPreview) { "$route の紙面プレビューの準備が完了しない" }
+            }
             start = System.nanoTime()
             val screen = nextScreen(shadow)
             if (screen != null) {
