@@ -802,9 +802,7 @@ class MainActivity : AppCompatActivity(),
                 launchCreateDocumentIntent(fileType, mimeType, fileExtension)
             }
             "DXF", "SFC" -> saveThroughPaperGate(fileType)
-            "PDF" -> {
-                showDialogInputZumenTitles("Save PDF") { launchIntentToSavePdf() }
-            }
+            "PDF" -> saveThroughPaperGate("PDF")
             // 他のファイルタイプに関する処理を追加する場合は、ここに記述
         }
     }
@@ -893,8 +891,10 @@ class MainActivity : AppCompatActivity(),
             .show()
     }
 
-    private fun buildPaperGate(base: com.jpaver.trianglelist.datamanager.PaperGateParams, preferred: String?) {
+    private fun buildPaperGate(asked: com.jpaver.trianglelist.datamanager.PaperGateParams, preferred: String?) {
         if (layoutPreviewInProgress) return
+        // 紙面の文字サイズを mm で決めてしまう (このあと画面を紙面に合わせても紙面が変わらないように)
+        val base = asked.copy(textSizeMm = drawingSnapshot(asked).paperTextMm)
         val hasPass = autoLayoutPassStore.hasActivePass()
         val free = base.copy(singleBandPerSheet = true)
         val pass = base.copy(singleBandPerSheet = false)
@@ -916,6 +916,7 @@ class MainActivity : AppCompatActivity(),
             if (isFinishing || isDestroyed) return@launch
             fun through(params: com.jpaver.trianglelist.datamanager.PaperGateParams, snap: DrawingSnapshot) {
                 paperGate.pass(params, snap.paperKey)
+                calibrateScreenToPaper(snap)
                 if (preferred != null) saveThroughPaperGate(preferred) else showPaperFormatChooser()
             }
             when {
@@ -933,6 +934,32 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
+    /**
+     * 関門を通ったあと、編集画面の寸法・番号丸の配置と文字サイズを紙面と同じにする
+     * (2026-12-18 ユーザー「一個のゲートを通したら、あとは自動配置やら文字サイズが紙面と同じに校正されて」)。
+     * 配置は保持した紙面から写すだけで、置き直さない。以後の編集は変わった三角形の周りだけ置き直す。
+     */
+    internal fun calibrateScreenToPaper(snap: DrawingSnapshot) {
+        // 紙面を作れない図面 (割り付けの上限など) は画面を変えず、書き出し側で失敗を知らせる
+        val layout = try {
+            heldPaperLayout(snap)
+        } catch (e: Exception) {
+            Log.w("PaperGate", "calibrate skipped: ${e.message}")
+            return
+        }
+        layout.applyPlacements(trianglelist)
+        myview.setDrawingTextScale(layout.screenTextSize)
+        myview.setTriangleList(trianglelist, viewscale, moveCenter = false, restoreLabels = true)
+        myview.invalidate()
+        setTitles()
+    }
+
+    /** 関門を通った紙面 (確認用)。保持から返すので計算し直さない。 */
+    internal fun paperLayoutOfGate(): com.jpaver.trianglelist.datamanager.PaperLayout? =
+        passedPaperGate()?.let { heldPaperLayout(drawingSnapshot(it)) }
+
+    internal fun screenTextScale(): Float = myview.drawingTextScale()
+
     /** パスのある人に紙面を見せる。図をタップするとページを送る。 */
     private fun showPaperPreview(preview: DxfPreviewRenderer.PreviewResult?, onOk: () -> Unit) {
         if (preview == null || preview.bitmaps.isEmpty()) { onOk(); return }
@@ -942,7 +969,8 @@ class MainActivity : AppCompatActivity(),
             setImageBitmap(preview.bitmaps[page])
         }
         val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.paper_gate_preview, preview.sheetCount, preview.scaleLabel))
+            // 縮尺はページごとに違うので題に出さない (各ページの表題欄に出る)
+            .setTitle(getString(R.string.paper_gate_preview, preview.sheetCount))
             .setView(image)
             .setPositiveButton("OK") { _, _ -> onOk() }
             .setNegativeButton("Cancel", null)
@@ -3347,6 +3375,14 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun savePDF(out: OutputStream){
+        // 関門を通っていれば、保持した紙面のページをそのまま PDF にする (DXF と同じ割り付け・配置)。
+        passedPaperGate()?.let { p ->
+            val sheets = heldPaperLayout(drawingSnapshot(p)).sheets.values.toList()
+            if (sheets.isNotEmpty()) {
+                DxfPreviewRenderer.writePdf(sheets, out)
+                return
+            }
+        }
         // 書き出す前にモデルの配置を確定させる (冪等)。画面 (MyView.setTriangleList) が
         // 既に確定させているのが通常だが、**画面を経由せずに書き出す経路があっても
         // 図面が崩れない**ようにここでも呼ぶ ── 配置が view 側の呼び出しに依存したままだと、
@@ -3440,7 +3476,7 @@ class MainActivity : AppCompatActivity(),
     private fun savePdfToPrivate(filename: String = "privateTrilist.pdf"){
         Log.d("FileSave", "savePdfToPrivate: filename=$filename")
         try {
-            savePDF(openFileOutput(filename, MODE_PRIVATE))
+            openFileOutput(filename, MODE_PRIVATE).use { savePDF(it) }
         } catch (e: IOException) {
             e.printStackTrace()
         }

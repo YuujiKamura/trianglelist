@@ -25,9 +25,7 @@ internal class DrawingFormat<W : DrawingFileWriter>(
                 )
             ).apply {
                 // 個別指定がない場合は編集画面の「寸法 mm」を引き継ぐ。
-                dimensionTextPaperMm = drawing.textSizeMm ?: TextSizePolicy.modelSizeToPaperMm(
-                    drawing.textScale, printscale_ * 100f
-                )
+                dimensionTextPaperMm = drawing.paperTextMm
                 drawingLength = drawing.triangles.measureMostLongLine()
                 dedlist_ = drawing.deductions
                 isDebug = drawing.debug
@@ -95,11 +93,20 @@ internal class DrawingSnapshot(
 
     private fun TitleParamStr.describe() = listOf(type, n, name, a, b, c, pn, pl).joinToString("|")
 
+    /**
+     * DXF の寸法文字の紙面 mm。指定が無ければ編集画面の文字サイズから求める。
+     * DXF が画面の文字サイズを使うのはこの 1 か所だけなので、鍵にはこの mm を入れる
+     * (関門のあと画面を紙面に合わせても、同じ mm なら同じ紙面のまま)。
+     */
+    val paperTextMm: Float by lazy {
+        textSizeMm ?: TextSizePolicy.modelSizeToPaperMm(textScale, triangles.getPrintScale(1f) * 100f)
+    }
+
     /** 紙面レイアウトの鍵。同じ鍵なら DXF の中身も配置も同じ (PaperLayout.keyOf)。 */
     val paperKey: String by lazy {
         val params = listOf(
             // filename は DXF の中身に出ないので含めない (形式ごとに名前が変わっても同じ紙面)
-            project, route, contractor, number, startNumber, reverse, textScale, textSizeMm,
+            project, route, contractor, number, startNumber, reverse, paperTextMm,
             debug, singleBandPerSheet, info, triangleTitle.describe(), deductionTitle.describe(),
         ).joinToString("\u001f")
         com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)

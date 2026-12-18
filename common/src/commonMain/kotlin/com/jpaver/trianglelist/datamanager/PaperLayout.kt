@@ -74,6 +74,11 @@ class PaperLayout(
     val dxf: String,
     val sheets: Map<Int, String>,
     val placements: Map<Int, LabelPlacement>,
+    /**
+     * 関門のあと編集画面に使う文字の大きさ (モデル単位)。区間ごとに縮尺が違う路線では
+     * モデル上の文字の大きさも区間ごとに違うので、最も多くの三角形が載っている区間の縮尺での大きさにする。
+     */
+    val screenTextSize: Float = textSize,
 ) {
     /** 配置を図面へ写す (手で動かした番号丸はそのまま)。画面を紙面に合わせるのに使う。 */
     fun applyPlacements(list: TriangleList) {
@@ -97,7 +102,25 @@ class PaperLayout(
                 dxf = out.toString(),
                 sheets = sheets.entries.sortedBy { it.key }.associate { it.key to it.value },
                 placements = writer.lastArrangedTriangles.withIndex().associate { (i, t) -> i + 1 to LabelPlacement.of(t) },
+                screenTextSize = screenTextSize(writer),
             )
+        }
+
+        private fun screenTextSize(writer: DxfFileWriter): Float {
+            val base = writer.textscale_
+            val plan = writer.lastLayoutPlan ?: return base
+            val bands = plan.sheets.flatMap { it.bands }
+            val ranges = writer.lastRoutePlacements
+            if (bands.isEmpty() || bands.size != ranges.size || plan.scaleDen <= 0.0) return base
+            val counts = mutableMapOf<Long, Int>()
+            bands.zip(ranges).forEach { (b, r) ->
+                if (b.paperHeight > 0.0) {
+                    val den = kotlin.math.round(b.viewHeight / b.paperHeight).toLong()
+                    counts[den] = (counts[den] ?: 0) + (r.last - r.first + 1)
+                }
+            }
+            val den = counts.maxByOrNull { it.value }?.key ?: return base
+            return (base * den / plan.scaleDen).toFloat()
         }
 
         /**

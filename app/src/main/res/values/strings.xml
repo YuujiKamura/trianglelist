@@ -154,7 +154,7 @@
     <string name="billing_product_unavailable">商品情報を取得できませんでした。通信環境をご確認ください。</string>
     <string name="autolayout_pass_title">出力プレビューの比較</string>
     <string name="paper_gate_title">紙面出力</string>
-    <string name="paper_gate_preview">紙面 全%1$d枚 (%2$s)</string>
+    <string name="paper_gate_preview">紙面 全%1$d枚 (図をタップで次のページ)</string>
     <string name="paper_gate_choose_format">出力する形式</string>
     <string name="autolayout_tab_free">フリー版</string>
     <string name="autolayout_tab_free_sub">無料・回数無制限</string>

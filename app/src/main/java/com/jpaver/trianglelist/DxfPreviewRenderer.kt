@@ -47,10 +47,66 @@ internal object DxfPreviewRenderer {
         )
     }
 
+    /** 読み取った 1 ページ: 用紙の大きさ (mm) と描画命令。 */
+    private class Sheet(
+        val paperW: Float,
+        val paperH: Float,
+        val drawCmds: List<(Canvas, Paint, Float, Float) -> Unit>,
+        val signature: Int,
+    )
+
     private fun renderSingleSheet(
         dxfText: String,
         targetWidthPx: Int = 1260,
     ): Pair<Bitmap, Int> {
+        val sheet = parseSheet(dxfText)
+        val scale = targetWidthPx.toFloat() / max(1f, sheet.paperW)
+        val widthPx = targetWidthPx
+        val heightPx = max(200, (sheet.paperH * scale).toInt())
+
+        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (cmd in sheet.drawCmds) {
+            cmd(canvas, paint, scale, heightPx.toFloat())
+        }
+
+        // 用紙外枠の軽い縁取り
+        paint.style = Paint.Style.STROKE
+        paint.color = Color.rgb(210, 214, 220)
+        paint.strokeWidth = 2f
+        canvas.drawRect(1f, 1f, widthPx - 1f, heightPx - 1f, paint)
+
+        return bitmap to sheet.signature
+    }
+
+    /**
+     * 紙面のページ (用紙 mm の DXF) を、そのまま 1 ページずつ PDF に描く。
+     * 画面のコピーではなく保持した紙面から作るので、DXF と同じ割り付け・配置になる。
+     */
+    fun writePdf(sheetDxfs: List<String>, out: java.io.OutputStream) {
+        val pointsPerMm = 72f / 25.4f
+        val doc = android.graphics.pdf.PdfDocument()
+        try {
+            for ((i, dxf) in sheetDxfs.withIndex()) {
+                val sheet = parseSheet(dxf, minStroke = 0.5f)
+                val w = (sheet.paperW * pointsPerMm).toInt()
+                val h = (sheet.paperH * pointsPerMm).toInt()
+                val page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, i + 1).create())
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (cmd in sheet.drawCmds) cmd(page.canvas, paint, pointsPerMm, h.toFloat())
+                doc.finishPage(page)
+            }
+            doc.writeTo(out)
+        } finally {
+            doc.close()
+        }
+    }
+
+    /** [minStroke] は線の最小の太さ。画面のプレビューは 1.2 px、PDF は 0.5 pt (約 0.18 mm)。 */
+    private fun parseSheet(dxfText: String, minStroke: Float = 1.2f): Sheet {
         val lines = dxfText.lineSequence().iterator()
         var paperW = 420f
         var paperH = 297f
@@ -98,7 +154,7 @@ internal object DxfPreviewRenderer {
                     drawCmds.add { canvas, paint, scale, h ->
                         paint.style = Paint.Style.STROKE
                         paint.color = c
-                        paint.strokeWidth = max(1.2f, scale * 0.18f)
+                        paint.strokeWidth = max(minStroke, scale * 0.18f)
                         canvas.drawLine(ax * scale, h - ay * scale, bx * scale, h - by * scale, paint)
                     }
                 }
@@ -108,7 +164,7 @@ internal object DxfPreviewRenderer {
                         drawCmds.add { canvas, paint, scale, h ->
                             paint.style = Paint.Style.STROKE
                             paint.color = c
-                            paint.strokeWidth = max(1.2f, scale * 0.18f)
+                            paint.strokeWidth = max(minStroke, scale * 0.18f)
                             canvas.drawCircle(cx * scale, h - cy * scale, r * scale, paint)
                         }
                     }
@@ -121,7 +177,7 @@ internal object DxfPreviewRenderer {
                         drawCmds.add { canvas, paint, scale, h ->
                             paint.style = Paint.Style.STROKE
                             paint.color = c
-                            paint.strokeWidth = max(1.2f, scale * 0.18f)
+                            paint.strokeWidth = max(minStroke, scale * 0.18f)
                             val path = Path()
                             path.moveTo(xs[0] * scale, h - ys[0] * scale)
                             for (i in 1 until xs.size) {
@@ -271,26 +327,6 @@ internal object DxfPreviewRenderer {
             }
         }
         if (currentType.isNotEmpty()) flushEntity()
-
-        val scale = targetWidthPx.toFloat() / max(1f, paperW)
-        val widthPx = targetWidthPx
-        val heightPx = max(200, (paperH * scale).toInt())
-
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.WHITE)
-
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        for (cmd in drawCmds) {
-            cmd(canvas, paint, scale, heightPx.toFloat())
-        }
-
-        // 用紙外枠の軽い縁取り
-        paint.style = Paint.Style.STROKE
-        paint.color = Color.rgb(210, 214, 220)
-        paint.strokeWidth = 2f
-        canvas.drawRect(1f, 1f, widthPx - 1f, heightPx - 1f, paint)
-
-        return bitmap to sigHash
+        return Sheet(paperW, paperH, drawCmds, sigHash)
     }
 }

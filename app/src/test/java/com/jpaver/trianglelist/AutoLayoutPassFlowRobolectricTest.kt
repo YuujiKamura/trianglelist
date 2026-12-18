@@ -119,6 +119,15 @@ class AutoLayoutPassFlowRobolectricTest {
                 )
                 .performClick()
             assertTrue("無料版を選んだあと保存先の選択が開かない", saveScreenOpened(act))
+            // 関門を通ったら、編集画面の文字サイズと配置は紙面と同じ (段階 3)
+            val layout = checkNotNull(act.paperLayoutOfGate())
+            assertEquals(layout.screenTextSize, act.screenTextScale(), 1e-4f)
+            for ((num, p) in layout.placements) {
+                val t = act.trianglelist.getBy(num)
+                val mine = com.jpaver.trianglelist.datamanager.LabelPlacement.of(t)
+                assertEquals("三角形 $num の寸法の配置が紙面と違う", listOf(p.horizontal, p.vertical, p.lift, p.slide, p.autoFlipped),
+                    listOf(mine.horizontal, mine.vertical, mine.lift, mine.slide, mine.autoFlipped))
+            }
             // 無料版とパス版の差は1枚に置ける切り身の数だけ。自動配置の設定は課金で切り替えない (2026-12-18)
             assertEquals(arrangeBefore, LabelArrangePolicy.enabled)
             // 関門を通ったので、図面を変えなければ別の形式でも質問を挟まずに保存先の選択へ進む
