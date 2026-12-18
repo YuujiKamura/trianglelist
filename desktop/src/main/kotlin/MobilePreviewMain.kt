@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.jpaver.trianglelist.preview.AutoLayoutCompareContent
 import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
 import com.jpaver.trianglelist.preview.AutoLayoutPreviewData
+import com.jpaver.trianglelist.preview.ShareFileTypes
+import com.jpaver.trianglelist.preview.shareFileExtensions
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.EventQueue
@@ -28,6 +30,14 @@ fun main() {
         val freePage = mutableStateOf(0)
         val passPage = mutableStateOf(0)
         val lastAction = mutableStateOf("none")
+        val showShare = mutableStateOf(false)
+        val shareSelection = mutableStateOf(emptySet<String>())
+        val savedShareSelection = mutableStateOf(emptySet<String>())
+        fun confirmShare() {
+            savedShareSelection.value = shareSelection.value
+            lastAction.value = "share:" + shareFileExtensions.filter { it in shareSelection.value }.joinToString(",")
+            showShare.value = false
+        }
 
         val freePreview = AutoLayoutPreviewData(
             pages = listOf(
@@ -56,6 +66,15 @@ fun main() {
         window.defaultCloseOperation = WindowConstants.EXIT_ON_CLOSE
         window.setSize(412, 915)
         composePanel.setContent {
+            if (showShare.value) {
+                ShareFileTypes(
+                    shareSelection.value,
+                    { shareSelection.value = it },
+                    ::confirmShare,
+                    { showShare.value = false },
+                )
+                return@setContent
+            }
             val activePage = if (selectedPass.value) passPage.value else freePage.value
             AutoLayoutCompareContent(
                 freePreview = freePreview,
@@ -99,7 +118,25 @@ fun main() {
                             val curPage = if (selectedPass.value) passPage.value else freePage.value
                             response = when {
                                 command == "state" ->
-                                    "ok pass=${selectedPass.value} page=$curPage/${current.pages.size} action=${lastAction.value}"
+                                    "ok pass=${selectedPass.value} page=$curPage/${current.pages.size} action=${lastAction.value} share=${showShare.value} selected=${shareSelection.value.joinToString(",")}"
+                                command == "screen share" || command == "screen compare" -> {
+                                    if (command == "screen share" && !showShare.value) {
+                                        shareSelection.value = savedShareSelection.value
+                                    }
+                                    showShare.value = command == "screen share"
+                                    "ok"
+                                }
+                                command == "confirm" && showShare.value -> {
+                                    confirmShare()
+                                    "ok action=${lastAction.value}"
+                                }
+                                command.startsWith("select ") && showShare.value -> {
+                                    val requested = command.removePrefix("select ").split(",").map { it.trim() }.toSet()
+                                    if (requested.all { it in shareFileExtensions }) {
+                                        shareSelection.value = requested
+                                        "ok"
+                                    } else "error unknown file extension"
+                                }
                                 command == "toggle" -> {
                                     selectedPass.value = !selectedPass.value
                                     "ok pass=${selectedPass.value}"
@@ -145,7 +182,7 @@ fun main() {
                                     shouldQuit = true
                                     "ok bye"
                                 }
-                                else -> "error commands: state, toggle, tab free|pass, prev, next, capture [name], quit"
+                                else -> "error commands: state, screen share|compare, select <extensions>, confirm, toggle, tab free|pass, prev, next, capture [name], quit"
                             }
                         }
                         response

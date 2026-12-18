@@ -47,6 +47,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.jpaver.trianglelist.preview.AndroidAutoLayoutPreview
 import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
 import com.jpaver.trianglelist.preview.createAutoLayoutCompareView
+import com.jpaver.trianglelist.preview.createShareFileTypesView
+import com.jpaver.trianglelist.preview.shareFileExtensions
 import androidx.core.content.FileProvider.getUriForFile
 import androidx.core.content.edit
 import androidx.core.net.toUri
@@ -3063,35 +3065,23 @@ class MainActivity : AppCompatActivity(),
     }
 
 
-    val fileTypes = arrayOf(".csv", ".xlsx", ".dxf", ".sfc", ".pdf")
+    val fileTypes = shareFileExtensions.toTypedArray()
 
     private fun showFileTypeSelectionDialog(onComplete: () -> Unit ) {
-        val selectedFileTypes = ArrayList<String>()
-
-        // ファイルリストをロード
-        val checkedItems = loadListFromFile().toBooleanArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Select File Types")
-            .setMultiChoiceItems(fileTypes, checkedItems) { _, which, isChecked ->
-                // チェック状態が変更されたらcheckedItemsを更新
-                checkedItems[which] = isChecked
-            }
-            .setPositiveButton("OK") { _, _ ->
-                // OKボタンが押された時、checkedItemsに基づいてselectedFileTypesを更新
-                selectedFileTypes.clear()
-                fileTypes.forEachIndexed { index, fileType ->
-                    if (checkedItems[index]) {
-                        selectedFileTypes.add(fileType)
-                    }
-                }
-                // 選択されたファイルタイプに対する処理
-                handleSelectedFileTypes(selectedFileTypes, onComplete)
-                // shareFilesを保存
-                saveListToFile(checkedItems.toList())
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        val checkedItems = loadListFromFile()
+        val initialSelection = fileTypes.filterIndexed { index, _ -> checkedItems.getOrNull(index) == true }.toSet()
+        val dialog = AlertDialog.Builder(this).create()
+        dialog.setView(createShareFileTypesView(
+            context = this,
+            initialSelection = initialSelection,
+            onConfirm = { selected ->
+                dialog.dismiss()
+                handleSelectedFileTypes(fileTypes.filter { it in selected }, onComplete)
+                saveListToFile(fileTypes.map { it in selected })
+            },
+            onCancel = { dialog.dismiss() },
+        ))
+        dialog.show()
     }
 
     private fun handleSelectedFileTypes(selectedFileTypes: List<String>, onComplete: () -> Unit ) {

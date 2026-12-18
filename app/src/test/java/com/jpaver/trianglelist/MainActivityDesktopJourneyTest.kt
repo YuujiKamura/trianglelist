@@ -1,0 +1,259 @@
+package com.jpaver.trianglelist
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.fakes.RoboMenuItem
+import org.robolectric.shadows.ShadowAlertDialog
+import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = RobolectricDeviceQualifiers.Pixel5)
+class MainActivityDesktopJourneyTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private sealed interface WindowAction {
+        data class Tap(val x: Int, val y: Int) : WindowAction
+        data object Compare : WindowAction
+        data object Back : WindowAction
+        data object Close : WindowAction
+    }
+
+    @Test
+    fun interactiveAndroidWindow() {
+        assumeTrue(System.getenv("TRIANGLELIST_LIVE_ACTIVITY") == "1")
+        val actions = LinkedBlockingQueue<WindowAction>()
+        val frame = AtomicReference<ByteArray>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val requestedPath = exchange.requestURI.path
+            val body = when {
+                requestedPath == "/frame" && exchange.requestMethod == "GET" -> {
+                    exchange.responseHeaders.set("Content-Type", "image/png")
+                    exchange.responseHeaders.set("Cache-Control", "no-store")
+                    frame.get()
+                }
+                requestedPath == "/" && exchange.requestMethod == "GET" -> {
+                    exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
+                    livePage.toByteArray()
+                }
+                requestedPath == "/action" && exchange.requestMethod == "POST" &&
+                    exchange.requestHeaders.getFirst("X-TriangleList-Live") == "1" -> {
+                    val command = exchange.requestBody.readNBytes(80).decodeToString().split(" ")
+                    val action = when (command.first()) {
+                        "compare" -> WindowAction.Compare
+                        "back" -> WindowAction.Back
+                        "close" -> WindowAction.Close
+                        "tap" -> {
+                            val x = command.getOrNull(1)?.toIntOrNull()
+                            val y = command.getOrNull(2)?.toIntOrNull()
+                            if (x != null && y != null) WindowAction.Tap(x, y) else null
+                        }
+                        else -> null
+                    }
+                    action?.let { actions.offer(it); "ok".toByteArray() }
+                }
+                else -> null
+            }
+            exchange.sendResponseHeaders(if (body == null) 404 else 200, body?.size?.toLong() ?: -1)
+            exchange.responseBody.use { response -> body?.let(response::write) }
+        }
+        server.start()
+        println("LIVE_ACTIVITY_URL=http://127.0.0.1:${server.address.port}/")
+        val addressFile = File("build/mobile-activity-journey/live-url.txt")
+        addressFile.parentFile.mkdirs()
+        addressFile.writeText("http://127.0.0.1:${server.address.port}/")
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val looper = shadowOf(Looper.getMainLooper())
+                fun render() {
+                    scenario.onActivity { activity ->
+                        val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
+                        val view = (dialog?.window ?: activity.window).decorView
+                        if (view.width < 2 || view.height < 2) return@onActivity
+                        val width = view.width / 2
+                        val height = view.height / 2
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bitmap)
+                        canvas.scale(0.5f, 0.5f)
+                        view.draw(canvas)
+                        try {
+                            val png = ByteArrayOutputStream()
+                            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
+                            frame.set(png.toByteArray())
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                }
+
+                looper.idleFor(100, TimeUnit.MILLISECONDS)
+                render()
+                while (true) {
+                    val action = actions.poll(100, TimeUnit.MILLISECONDS)
+                    if (action == WindowAction.Close) break
+                    if (action != null) scenario.onActivity { activity ->
+                        val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
+                        when (action) {
+                            WindowAction.Compare -> if (dialog == null) {
+                                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf))
+                            }
+                            WindowAction.Back -> dialog?.onBackPressed()
+                            is WindowAction.Tap -> {
+                                val window = dialog?.window ?: activity.window
+                                val time = SystemClock.uptimeMillis()
+                                for (kind in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                                    val event = MotionEvent.obtain(time, time, kind, action.x.toFloat(), action.y.toFloat(), 0)
+                                    try {
+                                        window.decorView.dispatchTouchEvent(event)
+                                    } finally {
+                                        event.recycle()
+                                    }
+                                }
+                            }
+                            WindowAction.Close -> Unit
+                        }
+                    }
+                    looper.idleFor(32, TimeUnit.MILLISECONDS)
+                    render()
+                }
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    private val livePage = """
+        <!doctype html><html lang="ja"><meta charset="utf-8"><title>TriangleList Android ライブ操作</title>
+        <style>body{font:16px system-ui;background:#181a1d;color:white;margin:16px}
+        button{margin:0 8px 8px 0;padding:8px}img{display:block;height:auto;max-width:100%;cursor:pointer}</style>
+        <button onclick="send('compare')">DXF出力比較</button>
+        <button onclick="send('back')">戻る</button>
+        <button onclick="send('close')">終了</button>
+        <img id="screen" alt="Androidアプリの画面">
+        <script>
+        const screenImage = document.getElementById("screen");
+        function send(command) {
+          return fetch("/action", {method:"POST",headers:{"X-TriangleList-Live":"1"},body:command});
+        }
+        async function refresh() {
+          try {
+            const response = await fetch("/frame");
+            if (response.ok) {
+              const previous = screenImage.src;
+              screenImage.src = URL.createObjectURL(await response.blob());
+              if (previous.startsWith("blob:")) URL.revokeObjectURL(previous);
+            }
+          } finally {
+            setTimeout(refresh, 150);
+          }
+        }
+        screenImage.onclick = event => {
+          const box = screenImage.getBoundingClientRect();
+          const x = Math.floor((event.clientX - box.left) * screenImage.naturalWidth * 2 / box.width);
+          const y = Math.floor((event.clientY - box.top) * screenImage.naturalHeight * 2 / box.height);
+          send("tap " + x + " " + y);
+        };
+        refresh();
+        </script></html>
+    """.trimIndent()
+
+    @Test
+    fun opensDrawingAndPagesThroughTheAndroidExportPreview() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val csv = File(app.cacheDir, "preview-journey.csv")
+        File("src/test/resources/route-case2.csv").copyTo(csv, overwrite = true)
+        val artifacts = File("build/mobile-activity-journey")
+        artifacts.mkdirs()
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val prefs = activity.getSharedPreferences("desktop_journey", 0)
+                activity.autoLayoutPassStore = AutoLayoutPassStore(prefs, isFullEdition = false)
+                activity.setAutoArrangeEnabled(true)
+                activity.onOptionsItemSelected(RoboMenuItem(R.id.action_load_csv))
+                val shadow = shadowOf(activity)
+                val picker = generateSequence { shadow.nextStartedActivityForResult }
+                    .first { it.intent.action == Intent.ACTION_OPEN_DOCUMENT }
+                // Androidのファイル選択画面が返す結果を渡す。CSVを読むのはアプリ本体。
+                shadow.receiveResult(picker.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(csv)))
+            }
+            val looper = shadowOf(Looper.getMainLooper())
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+            var loaded = false
+            while (!loaded && System.nanoTime() < deadline) {
+                looper.idle()
+                scenario.onActivity { loaded = it.trianglelist.size() > 1 }
+                if (!loaded) Thread.sleep(20)
+            }
+            assertTrue("The activity did not open the drawing", loaded)
+            var triangleCount = 0
+            scenario.onActivity { triangleCount = it.trianglelist.size() }
+            onView(isRoot()).captureRoboImage(File(artifacts, "01-drawing.png").path)
+
+            scenario.onActivity { it.onOptionsItemSelected(RoboMenuItem(R.id.action_save_dxf)) }
+            val previewDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (ShadowAlertDialog.getLatestDialog()?.isShowing != true && System.nanoTime() < previewDeadline) {
+                looper.idle()
+                Thread.sleep(20)
+            }
+            compose.onNodeWithTag("tab_free_edition").assertExists()
+            onView(isRoot()).inRoot(isDialog()).captureRoboImage(File(artifacts, "02-export-preview.png").path)
+            compose.onNodeWithText("次へ ▶").assertIsEnabled().performClick()
+            compose.waitForIdle()
+            compose.onNode(hasText("3 /", substring = true)).assertExists()
+            onView(isRoot()).inRoot(isDialog()).captureRoboImage(File(artifacts, "03-next-page.png").path)
+            compose.onNodeWithTag("tab_pass_edition").performClick()
+            compose.waitForIdle()
+            onView(isRoot()).inRoot(isDialog()).captureRoboImage(File(artifacts, "04-pass-preview.png").path)
+
+            scenario.onActivity { ShadowAlertDialog.getLatestDialog().dismiss() }
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                assertTrue("The recreated view was not attached", activity.isViewAttached)
+                assertEquals("The recreated canvas lost triangles", triangleCount,
+                    activity.findViewById<MyView>(R.id.my_view).trianglelist.size())
+            }
+            onView(isRoot()).captureRoboImage(File(artifacts, "05-recreated.png").path)
+        }
+    }
+}

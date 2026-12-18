@@ -7,6 +7,18 @@
 
 ## 背景と現状
 
+### Android画面のライブ操作
+
+PowerShellで `$env:TRIANGLELIST_LIVE_ACTIVITY='1'` を設定し、`.\gradlew.bat :app:testDevDebugUnitTest --tests '*interactiveAndroidWindow*'` を実行する。 `app/build/mobile-activity-journey/live-url.txt` に出力されたローカルURLを開くと、Android版の `MainActivity` がその場で描く画面をクリックできる。座標はAndroidのタップとして送られる。終了ボタンでテストランナーを終了できる。
+
+Android版の画面と操作は、既存のRobolectricとRoborazziを使ってPCで確認できる。以下はアプリ本体の `MainActivity` を起動し、DXF出力比較と画面再生成、辺の選択と図形編集を実行する。
+
+```powershell
+.\gradlew.bat :app:testDevDebugUnitTest --tests '*MainActivityDesktopJourneyTest' --tests '*EdgeJourneyTest' '-Proborazzi.test.record=true'
+```
+
+出力比較と復元の画像は `app/build/mobile-activity-journey/`、図形編集の画像は `app/build/reports/edge-journey/` に出力される。CSV選択はシステムの戻り値をテストで渡す。自由なマウス操作を受けるウィンドウは別途必要。
+
 ### Desktop プレビューの起動
 
 `.\gradlew.bat :desktop:runMobilePreview` で共有 Compose の試作画面を起動する。画面のボタンとローカル操作の `toggle` は同じ切り替え処理を呼ぶ。起動時に出力されるポートへ TCP で一行送ると、`state` で状態確認、`title <text>` で表示文字変更、`capture` で PNG 保存ができる。接続先は `127.0.0.1`。PNG はタスクの作業ディレクトリにある `build/mobile-preview/screen.png` に保存される。
@@ -18,6 +30,8 @@
 ---
 
 ## 段階計画（3フェーズ）
+
+共有ファイル形式を確認するには、Desktop プレビューの制御ポートへ `screen share` を送り、`select .csv,.dxf` で選択を変える。 `capture share.png` で表示を保存できる。 `confirm` は選択した形式を返し、比較画面へ戻る。Android では同じ画面から既存のメール送信・共有処理へ進む。
 
 ### Phase 1: `jvmMain` 共有開通 ＋ スマホ縦枠ランチャー（既存アプリ無変更）
 1. `common/build.gradle.kts` に Android / Desktop 共有の `jvmMain` ソースセットを追加し、`compose` 依存を乗せる（`wasmJs` への影響なしをテストで確認）。
