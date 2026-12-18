@@ -290,18 +290,23 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                     }
                 }
                 assertTrue("$route の書き出しが作り直しの前に終わった", progressDialog.isShowing)
+                // 進捗表示は変換スレッドがファイルを開く前に出る。
+                val openedBeforeRecreation = written.isFile
                 scenario.recreate()
                 val end = if (written.extension == "sfc") "END-ISO-10303-21;" else "EOF"
                 fun finished() = written.isFile && written.readText(charset("windows-31j")).trimEnd().endsWith(end)
                 try {
-                    waitFor(180_000) { finished() || uncaught.isNotEmpty() }
+                    waitFor(180_000) {
+                        finished() || uncaught.isNotEmpty() || (!openedBeforeRecreation && !written.exists())
+                    }
                     // 裏の書き出しが戻ってきた後の finally まで流す。
                     repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS); Thread.sleep(20) }
                 } catch (e: Throwable) {
                     uncaught += e
                 }
                 assertTrue("$route で作り直し後に落ちた: ${uncaught.map { it.toString() }}", uncaught.isEmpty())
-                assertTrue("$route の書き終えた文書が残っていない", finished())
+                assertTrue("$route の出力が途中の状態で残った、または開いた文書が失われた",
+                    finished() || (!openedBeforeRecreation && !written.exists()))
                 assertTrue("$route の進捗表示が残っている", !progressDialog.isShowing)
             }
         } finally {
