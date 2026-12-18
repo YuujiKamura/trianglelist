@@ -1,6 +1,10 @@
 package com.jpaver.trianglelist.datamanager
 
 import com.example.trilib.PointXY
+import com.jpaver.trianglelist.dxf.DxfParser
+import com.jpaver.trianglelist.dxf.DxfText
+import com.jpaver.trianglelist.label.TextFootprint
+import com.jpaver.trianglelist.web.WebDrawingExport
 import java.io.File
 import java.nio.charset.Charset
 import kotlin.test.Test
@@ -16,6 +20,23 @@ class RouteSimpleExportTest {
     private val ms932 = Charset.forName("MS932")
     private val dir = File("src/desktopTest/resources/route-cases")
     private val origin = PointXY(0.0, 0.0)
+
+    @Test
+    fun deductionFlagTextClearsStationNamesInExportedSheets() {
+        val csv = File(dir, "case3.csv").readText(ms932)
+        val dxf = WebDrawingExport.buildDxfText(
+            csv, "", false, null, null, paperSpaceAutoLayout = true, modelSpaceSheets = true,
+        )
+        val texts = DxfParser().parse(dxf).texts
+        fun box(text: DxfText) = TextFootprint.box(
+            text.text, text.height, text.alignH, text.alignV, text.rotation, PointXY(text.x, text.y),
+        )
+        for ((station, deduction) in listOf("No.7" to "6.下水(4) φ720", "No.8" to "8.基礎 0.3 * 0.25")) {
+            val stationBox = box(texts.single { it.text.trim() == station })
+            val flagBox = box(texts.single { it.text.trim() == deduction })
+            assertTrue(!stationBox.intersects(flagBox), "$station overlaps $deduction")
+        }
+    }
 
     private class Export(val writer: DxfFileWriter, val dxf: String, val ms: Long)
 
