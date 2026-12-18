@@ -282,6 +282,7 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                     progressDialog = ShadowDialog.getShownDialogs().last {
                         it.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() == progressText(activity)
                     }
+                    assertTrue("$route の書き出しが作り直しの前に終わった", progressDialog.isShowing)
                     val first = format.substringBefore("+").lowercase()
                     written = when {
                         mime == null -> out
@@ -289,7 +290,6 @@ class DxfExportResponsivenessTest(private val route: String, private val id: Int
                         else -> File(activity.filesDir, activity.shareFiles.first { it.endsWith(".$first") })
                     }
                 }
-                assertTrue("$route の書き出しが作り直しの前に終わった", progressDialog.isShowing)
                 // 進捗表示は変換スレッドがファイルを開く前に出る。
                 val openedBeforeRecreation = written.isFile
                 scenario.recreate()
