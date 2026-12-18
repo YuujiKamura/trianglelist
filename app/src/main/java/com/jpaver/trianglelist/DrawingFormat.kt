@@ -102,11 +102,18 @@ internal class DrawingSnapshot(
         textSizeMm ?: TextSizePolicy.modelSizeToPaperMm(textScale, triangles.getPrintScale(1f) * 100f)
     }
 
-    /** 紙面レイアウトの鍵。同じ鍵なら DXF の中身も配置も同じ (PaperLayout.keyOf)。 */
+    /** 表題欄の図面名と開始番号。配置にも割り付けにも効かないので鍵に入れず、変えた時は書き出しだけをやり直す。 */
+    val titles = com.jpaver.trianglelist.datamanager.PaperTitles(project, route, contractor, number, startNumber)
+
+    /**
+     * 紙面レイアウトの鍵。同じ鍵なら配置も割り付けも同じ (PaperLayout.keyOf)。図面名と開始番号 ([titles]) は入れない
+     * (2026-12-18 ユーザー「表題部の変更は切り離して、全体を再構成しなくて済むようにすれば早くなる」
+     * 「開始番号の変更も差分で速くできないか」)。
+     */
     val paperKey: String by lazy {
         val params = listOf(
             // filename は DXF の中身に出ないので含めない (形式ごとに名前が変わっても同じ紙面)
-            project, route, contractor, number, startNumber, reverse, paperTextMm,
+            reverse, paperTextMm,
             debug, singleBandPerSheet, info, triangleTitle.describe(), deductionTitle.describe(),
         ).joinToString("\u001f")
         com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)

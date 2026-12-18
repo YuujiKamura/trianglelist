@@ -50,6 +50,8 @@ sealed interface DrawPrim {
         val alignV: Int = 0,
         val angle: Double = 0.0,
         val scale: Float = 1f,
+        /** 番号丸の数字なら、その三角形の並び順 (1 から)。書き出しで開始番号から振った数字に置き換える。他は 0。 */
+        val triangle: Int = 0,
     ) : DrawPrim
 
     data class Hatch(

@@ -12,6 +12,14 @@ class HandleGen(start: Int = 0x30) {
 
     /** returns the current handle without incrementing the counter */
     fun current(): String = next.toString()
+
+    /** 今の位置 ([reset] で戻すため)。 */
+    fun mark(): Int = next
+
+    /** [mark] の位置に戻す (同じ書き出しをやり直すと同じハンドルになる)。 */
+    fun reset(to: Int) {
+        next = to
+    }
 }
 
 /**

@@ -1,0 +1,60 @@
+package com.jpaver.trianglelist.datamanager
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * 図面出力ダイアログの入力 (開始番号・逆順・図面名・寸法文字) を 1 枚にまとめた値
+ * (2026-12-18 ユーザー「図面出力時のインプットフォーム群も、一覧にまとめたい」)。
+ */
+class PaperOutputFormTest {
+    private val form = PaperOutputForm(
+        startNumber = "1", reverse = false,
+        project = "工事", route = "路線", contractor = "業者", number = "1/1",
+        textSizeMm = null,
+    )
+
+    @Test
+    fun startNumber_mustBeAPositiveNumber() {
+        assertEquals(1, form.startNumberOrNull())
+        assertEquals(12, form.copy(startNumber = " 12 ").startNumberOrNull())
+        for (bad in listOf("", "0", "-3", "abc", "1.5")) {
+            assertNull(form.copy(startNumber = bad).startNumberOrNull(), bad)
+        }
+    }
+
+    @Test
+    fun params_carryTheFormValues() {
+        val p = form.copy(startNumber = "5", reverse = true, textSizeMm = 2.5f).params(singleBandPerSheet = true)
+        assertEquals(PaperGateParams(5, true, 2.5f, singleBandPerSheet = true), p)
+    }
+
+    @Test
+    fun params_areMissingWhileTheStartNumberIsInvalid() {
+        assertNull(form.copy(startNumber = "").params(singleBandPerSheet = false))
+    }
+
+    /** 文字サイズの選択肢: 自動 (null) と、書き出しの下限 1.8 mm から用紙向けの段。重複なく小さい順。 */
+    @Test
+    fun textSizeChoices_startWithAutoThenAscendingFromTheMinimum() {
+        val choices = PaperOutputForm.textSizeChoices
+        assertNull(choices.first())
+        val sizes = choices.drop(1).map { it!! }
+        assertEquals(DrawingConventions().minimumDimensionTextMm, sizes.first())
+        assertEquals(sizes.sorted(), sizes)
+        assertEquals(sizes.distinct(), sizes)
+        assertTrue(2.5f in sizes && 3.5f in sizes)
+    }
+
+    /** 選択肢にない値 (CSV で指定した 3.0 mm など) を持つ図面は、その値も選べるようにする。 */
+    @Test
+    fun textSizeChoices_includeTheCurrentValue() {
+        val sizes = PaperOutputForm.textSizeChoicesWith(3.0f).drop(1).map { it!! }
+        assertTrue(3.0f in sizes)
+        assertEquals(sizes.sorted(), sizes)
+        assertEquals(PaperOutputForm.textSizeChoices, PaperOutputForm.textSizeChoicesWith(null))
+        assertEquals(PaperOutputForm.textSizeChoices, PaperOutputForm.textSizeChoicesWith(2.5f))
+    }
+}

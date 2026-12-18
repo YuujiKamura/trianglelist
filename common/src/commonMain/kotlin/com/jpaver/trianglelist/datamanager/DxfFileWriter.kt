@@ -169,11 +169,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         myDXFDedList.move(shift)
         myDXFTriList.move(shift)
 
-        var trilistNumbered = myDXFTriList.numbered(startTriNumber_)
-        if (isReverse_) {
-            trilistNumbered = trilistNumbered.resetNumReverse()
-            myDXFDedList.reverse()
-        }
+        // 配置と割り付けは並び順の番号 (1..n) で行う。開始番号・逆順は番号丸に書く数字だけを変えるので、
+        // 書き出し (emit) で振る (2026-12-18 ユーザー「開始番号の変更も差分で速くできないか」)。
+        // 親の番号は並び順のままなので、振り直した番号で割り付けると親子を取り違える (PaperLayoutNumberTest)。
+        val trilistNumbered = myDXFTriList.numbered(1)
+        if (isReverse_) myDXFDedList.reverse()
         lastArrangedTriangles = trilistNumbered.trilist.toList()
         work.add(ExportWork.COPY, copied)
 
@@ -184,13 +184,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val triangles = trilistNumbered.trilist + trapTris_.map { it.clone() }
         val shapesForLayout = triangles + traps_
         val modelPointsMm = shapesForLayout.flatMap { it.vertices() }.map { it.scale(1000.0, 1000.0) }
-        val upperTitlePoints = work.time(ExportWork.TITLE) { buildTopTitlePrims() }.flatMap { prim ->
-            when (prim) {
-                is DrawPrim.Text -> textOutlineMm(prim, 10.0)
-                is DrawPrim.Line -> listOf(prim.p1.scale(10.0), prim.p2.scale(10.0))
-                else -> emptyList()
-            }
-        }
+        val upperTitlePoints = work.time(ExportWork.TITLE) { reservedTopTitlePointsMm() }
         val upperTitle = PaperLayoutPlanner.PaperRect(
             upperTitlePoints.minOf { it.x } - 2, upperTitlePoints.maxOf { it.x } + 2,
             upperTitlePoints.minOf { it.y } - 2, upperTitlePoints.maxOf { it.y } + 2,
@@ -268,7 +262,80 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         println("用紙: ${paper.name} (${paper.width}×${paper.height}mm)")
         work.add(ExportWork.UNTIL_SCALE, untilScale)
         println("縮尺: 1/${plan.scaleDen.toInt()} (sheets=${plan.sheets.size}, bands=${plan.sheets.sumOf { it.bands.size }})")
+        prepared = Prepared(
+            plan = plan, printScale = printScale, route = route, triangles = triangles,
+            trilistNumbered = trilistNumbered, myDXFDedList = myDXFDedList,
+            handle = handleGen.mark(), unitscale = unitscale_, activeLayer = activeLayer, printscale = printscale_,
+        )
+        emit(work, prepared!!)
+    }
+
+    /** 配置と割り付けまでの結果。図面名 (表題欄) を変えた時は、これを使って書き出しだけをやり直す ([rewrite])。 */
+    private class Prepared(
+        val plan: PaperLayoutPlanner.PaperLayoutPlan,
+        val printScale: PrintScale,
+        val route: RouteOutput?,
+        val triangles: List<com.jpaver.trianglelist.editmodel.Triangle>,
+        val trilistNumbered: com.jpaver.trianglelist.editmodel.TriangleList,
+        val myDXFDedList: com.jpaver.trianglelist.editmodel.DeductionList,
+        val handle: Int,
+        val unitscale: Float,
+        val activeLayer: String,
+        val printscale: Float,
+    )
+
+    private var prepared: Prepared? = null
+
+    /**
+     * 配置と割り付けはそのままに、書き出しだけをやり直す (2026-12-18 ユーザー「表題部の変更は切り離して、
+     * 全体を再構成しなくて済むようにすれば早くなる」)。図面名 (setNames) を変えたあとに呼ぶ。
+     * 図面名は配置にも割り付けにも効かないので、最初からその名前で save() したのと同じ DXF になる。
+     * 紙面の自動割り付け (paperSpaceAutoLayout) の save() のあとだけ使える。
+     */
+    fun rewrite() {
+        val p = checkNotNull(prepared) { "rewrite() は紙面の自動割り付けの save() のあとに呼ぶ" }
+        handleGen.reset(p.handle)
+        unitscale_ = p.unitscale
+        activeLayer = p.activeLayer
+        printscale_ = p.printscale
+        dxfEntity = DxfEntity(handleGen, unitscale_, activeLayer, preciseModelTextHeight = paperSpaceAutoLayout || dimensionTextPaperMm != null)
+        exportWork = ExportWork()
+        ExportWork.active = exportWork
+        try {
+            emit(exportWork, p)
+        } finally {
+            ExportWork.active = null
+        }
+    }
+
+    /**
+     * 番号丸の数字を開始番号・逆順で振ってから書き出す。配置と割り付けは並び順の番号のまま ([Prepared])。
+     * 逆順は従来どおり 個数..1 (開始番号は使わない)。
+     */
+    private fun emit(work: ExportWork, p: Prepared) {
+        val list = p.trilistNumbered.trilist
+        val count = list.size
+        val number: (Int) -> Int = { k -> if (isReverse_) count - k + 1 else startTriNumber_ + k - 1 }
+        list.forEachIndexed { i, t -> t.mynumber = number(i + 1) }
+        try {
+            emitNumbered(work, Prepared(
+                plan = p.plan, printScale = p.printScale, route = p.route?.renumbered(count, number),
+                triangles = p.triangles, trilistNumbered = p.trilistNumbered, myDXFDedList = p.myDXFDedList,
+                handle = p.handle, unitscale = p.unitscale, activeLayer = p.activeLayer, printscale = p.printscale,
+            ))
+        } finally {
+            list.forEachIndexed { i, t -> t.mynumber = i + 1 }
+        }
+    }
+
+    private fun emitNumbered(work: ExportWork, p: Prepared) {
         val written = work.mark()
+        val plan = p.plan
+        val printScale = p.printScale
+        val route = p.route
+        val triangles = p.triangles
+        var trilistNumbered = p.trilistNumbered
+        val myDXFDedList = p.myDXFDedList
 
         // 3. 各レイアウトシートのペーパー空間エンティティを事前生成
         val mainWriter = writer
@@ -791,7 +858,19 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val layerHandles: Map<String, String>,
         val frozenLayers: List<List<String>>,
         val overview: Overview?,
-    )
+        /** 番号丸の数字 (並び順の三角形ごと) から割付図を描き直す。割付図が無ければ null。 */
+        val overviewFor: ((List<Int>) -> Overview)? = null,
+    ) {
+        /** 番号丸の数字を [number] (並び順 → 書く数字) で振り直した書き出し内容。配置と割り付けはそのまま。 */
+        fun renumbered(count: Int, number: (Int) -> Int): RouteOutput {
+            fun text(prim: DrawPrim) =
+                if (prim is DrawPrim.Text && prim.triangle > 0) prim.copy(text = number(prim.triangle).toString()) else prim
+            return copy(
+                runs = runs.map { it.map(::text) },
+                overview = overviewFor?.invoke((1..count).map(number)) ?: overview,
+            )
+        }
+    }
 
     private fun routeLayer(run: Int) = "C-ROUTE-ANNOT-${run + 1}"
     private fun routeGeometryLayer(run: Int) = "C-ROUTE-GEOM-${run + 1}"
@@ -1324,6 +1403,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val overview = if (route.plan.sheets.size > 1) {
             routeOverview(vertices, triangles.map { it.mynumber }, route, usable)
         } else null
+        val overviewFor = if (overview == null) null else { numbers: List<Int> -> routeOverview(vertices, numbers, route, usable) }
         val sheets = if (overview == null) route.plan.sheets else {
             val total = route.plan.sheets.size + 1
             listOf(PaperLayoutPlanner.SheetPlan("Layout1", 1, total, emptyList())) +
@@ -1383,13 +1463,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             })
         })
-        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview)
+        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview, overviewFor)
         val handles = (runs.indices.flatMap(::routeLayers) + calculationLayer).associateWith { handleGen.new() }
         val frozenLayers = runs.indices.map { own ->
             val visible = routeLayers(own).toSet()
             handles.filterKeys { it !in visible }.values.toList()
         }
-        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview)
+        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview, overviewFor)
     }
 
     private fun bandScaleLabels(bands: List<PaperLayoutPlanner.ViewportBand>): List<DrawPrim> =
@@ -1507,6 +1587,29 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     /**
+     * 上部タイトル (図面名称・路線名・面積) が用紙の上に取る範囲 (mm の点)。割り付けの空きはこの下から始まる。
+     * 路線名は長いと縮めて収めるので行が上がるだけ。路線名が空の時と短い時の両方を合わせた範囲を取り、
+     * 図面名を変えても割り付けが変わらないようにする (図面名だけの変更は書き出しのやり直しで済ませる、[rewrite])。
+     */
+    private fun reservedTopTitlePointsMm(): List<PointXY> {
+        val actual = rosenname_
+        try {
+            return listOf("", "　").flatMap { name ->
+                rosenname_ = name
+                buildTopTitlePrims().flatMap { prim ->
+                    when (prim) {
+                        is DrawPrim.Text -> textOutlineMm(prim, 10.0)
+                        is DrawPrim.Line -> listOf(prim.p1.scale(10.0), prim.p2.scale(10.0))
+                        else -> emptyList()
+                    }
+                }
+            }
+        } finally {
+            rosenname_ = actual
+        }
+    }
+
+    /**
      * 配置の集計 (PlacementStatsRouteTest) 用: save() と同じ入力で、割り付け SIMPLE の縮尺 (RouteSimpleLayout.routeScale)
      * とその縮尺のモデルの寸法文字高だけを出す。書き出しも配置もしない。路線でなければ null。
      * 縮尺は外形の大きさだけで決まるので、save() の中心合わせ (平行移動) は省く。
@@ -1515,13 +1618,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val triangles = trilist_.clone().numbered(startTriNumber_).trilist
         val vertices = triangles.map { it.vertices() }
         if (!RouteLayoutPlanner.isRoute(vertices.flatten(), conventions)) return null
-        val upperTitleBottom = buildTopTitlePrims().flatMap { prim ->
-            when (prim) {
-                is DrawPrim.Text -> textOutlineMm(prim, 10.0)
-                is DrawPrim.Line -> listOf(prim.p1.scale(10.0), prim.p2.scale(10.0))
-                else -> emptyList()
-            }
-        }.minOf { it.y } - 2
+        val upperTitleBottom = reservedTopTitlePointsMm().minOf { it.y } - 2
         val textMm = (dimensionTextPaperMm ?: conventions.dimensionTextMm)
             .coerceAtLeast(conventions.minimumDimensionTextMm).toDouble()
         val usable = RouteLayoutPlanner.usableArea(paper, outerMarginCm * 10.0, upperTitleBottom, conventions)

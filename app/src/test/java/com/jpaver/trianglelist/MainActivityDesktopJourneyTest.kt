@@ -223,7 +223,7 @@ class MainActivityDesktopJourneyTest {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
             var loaded = false
             while (!loaded && System.nanoTime() < deadline) {
-                looper.idle()
+                looper.idleFor(32, TimeUnit.MILLISECONDS)
                 scenario.onActivity { loaded = it.trianglelist.size() > 1 }
                 if (!loaded) Thread.sleep(20)
             }
@@ -232,18 +232,30 @@ class MainActivityDesktopJourneyTest {
             scenario.onActivity { triangleCount = it.trianglelist.size() }
             onView(isRoot()).captureRoboImage(File(artifacts, "01-drawing.png").path)
 
+            // 図面出力ダイアログは連続の質問なしにすぐ開く。保存を押すと無料版とパス版の比較が出る。
+            // ネイティブ描画の Robolectric では入力欄 (OutlinedTextField) のある画面で Compose が落ち着かない
+            // (2026-12-18 確認、単体の OutlinedTextField だけでも同じ)。このダイアログは Compose の待ち合わせを使わずに操作する。
+            lateinit var saveLabel: String
             scenario.onActivity { activity ->
                 activity.onOptionsItemSelected(RoboMenuItem(R.id.action_paper_output))
-                val gateTitle = activity.getString(R.string.paper_gate_title)
-                val number = ShadowAlertDialog.getLatestDialog() as AlertDialog
-                assertEquals(gateTitle, shadowOf(number).title.toString())
-                number.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-                looper.idle()
-
-                val titles = ShadowAlertDialog.getLatestDialog() as AlertDialog
-                assertTrue(titles !== number)
-                assertEquals(gateTitle, shadowOf(titles).title.toString())
-                titles.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+                saveLabel = activity.getString(R.string.paper_output_save)
+            }
+            val pagesDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            var pagesReady = false
+            while (!pagesReady && System.nanoTime() < pagesDeadline) {
+                looper.idleFor(32, TimeUnit.MILLISECONDS)
+                scenario.onActivity { pagesReady = it.paperOutputState?.pages?.isNotEmpty() == true }
+                if (!pagesReady) Thread.sleep(20)
+            }
+            assertTrue("図面出力ダイアログの紙面のページができない", pagesReady)
+            looper.idleFor(32, TimeUnit.MILLISECONDS)
+            scenario.onActivity { activity ->
+                val form = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
+                val root = checkNotNull(form.window).decorView
+                root.captureRoboImage(File(artifacts, "02a-output-form.png").path)
+                check(clickComposeButton(root, saveLabel)) { "保存ボタンが押せない" }
+                // 比較のダイアログを Compose で操作するので、入力欄のある図面出力ダイアログは閉じておく
+                form.dismiss()
             }
             val previewDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
             // 先に「プレビュー準備中」の進行ダイアログが出るので、比較プレビューのタブが現れるまで待つ。
@@ -251,7 +263,7 @@ class MainActivityDesktopJourneyTest {
                 compose.onAllNodesWithTag("tab_free_edition").fetchSemanticsNodes().isNotEmpty()
             }.getOrDefault(false)
             while (!previewShown() && System.nanoTime() < previewDeadline) {
-                looper.idle()
+                looper.idleFor(32, TimeUnit.MILLISECONDS)
                 Thread.sleep(20)
             }
             compose.onNodeWithTag("tab_free_edition").assertExists()
@@ -273,5 +285,22 @@ class MainActivityDesktopJourneyTest {
             }
             onView(isRoot()).captureRoboImage(File(artifacts, "05-recreated.png").path)
         }
+    }
+
+    private fun clickComposeButton(root: android.view.View, label: String): Boolean {
+        fun find(v: android.view.View): androidx.compose.ui.platform.ViewRootForTest? = when {
+            v is androidx.compose.ui.platform.ViewRootForTest -> v
+            v is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) }
+            else -> null
+        }
+        val owner = find(root)?.semanticsOwner ?: return false
+        fun walk(n: androidx.compose.ui.semantics.SemanticsNode): Sequence<androidx.compose.ui.semantics.SemanticsNode> =
+            sequenceOf(n) + n.children.asSequence().flatMap { walk(it) }
+        val ok = walk(owner.rootSemanticsNode).firstOrNull { node ->
+            val text = androidx.compose.ui.semantics.SemanticsProperties.Text
+            (text in node.config && node.config[text].any { it.text == label }) &&
+                androidx.compose.ui.semantics.SemanticsActions.OnClick in node.config
+        } ?: return false
+        return ok.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action?.invoke() == true
     }
 }

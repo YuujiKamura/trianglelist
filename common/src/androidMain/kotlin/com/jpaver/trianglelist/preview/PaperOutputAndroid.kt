@@ -1,25 +1,27 @@
 package com.jpaver.trianglelist.preview
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.view.View
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
+import com.jpaver.trianglelist.datamanager.PaperOutputForm
 
 fun createPaperOutputView(
     context: Context,
-    pages: List<Bitmap>,
-    initialSelection: Set<String>,
+    state: PaperOutputState,
     strings: PaperOutputStrings,
-    onChangeSettings: () -> Unit,
-    onTextSize: () -> Unit,
+    onFormChange: (PaperOutputForm) -> Unit,
     onView: (String) -> Unit,
     onShare: (Set<String>) -> Unit,
     onSave: (Set<String>) -> Unit,
     onCancel: () -> Unit,
 ): View = ComposeView(context).apply {
-    val images = pages.map { it.asImageBitmap() }
     setContent {
-        PaperOutputScreen(images, initialSelection, strings, onChangeSettings, onTextSize, onView, onShare, onSave, onCancel)
+        PaperOutputScreen(state, strings, onFormChange, onView, onShare, onSave, onCancel)
     }
+}
+
+/** 紙面のページを差し替える。null は作成中。 */
+fun PaperOutputState.showPages(bitmaps: List<android.graphics.Bitmap>?) {
+    pages = bitmaps?.map { it.asImageBitmap() }
 }

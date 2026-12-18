@@ -67,6 +67,22 @@ class PaperLayoutTest {
         assertEquals(4, computed, "直近 2 件より古い結果を保持し続けている")
     }
 
+    /** 保持の件数を 0 にすると毎回計算する (保持なしの重い書き出しを確かめるテスト用)。 */
+    @Test
+    fun `保持の件数を0にすると毎回計算する`() {
+        val store = PaperLayoutStore()
+        store.capacity = 0
+        var computed = 0
+        fun layout(key: String) = store.get(key) { computed++; PaperLayout.compute(key, writerOf(chain())) }
+        layout("a")
+        layout("a")
+        assertEquals(2, computed)
+        store.capacity = 2
+        layout("a")
+        layout("a")
+        assertEquals(3, computed, "件数を戻したのに保持しない")
+    }
+
     @Test
     fun `鍵は自動の配置では変わらず、辺長と手で動かした配置で変わる`() {
         val list = chain()

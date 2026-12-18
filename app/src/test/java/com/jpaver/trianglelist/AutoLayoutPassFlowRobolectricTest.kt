@@ -12,6 +12,9 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
@@ -44,7 +47,7 @@ class AutoLayoutPassFlowRobolectricTest {
     private fun waitForDialog(predicate: (AlertDialog) -> Boolean): AlertDialog {
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
             val d = ShadowAlertDialog.getLatestDialog() as? AlertDialog
             if (d != null && d.isShowing && predicate(d)) return d
             Thread.sleep(20)
@@ -53,14 +56,15 @@ class AutoLayoutPassFlowRobolectricTest {
         throw AssertionError("Expected dialog did not appear; latest=${latest?.let { shadowOf(it).title }} showing=${latest?.isShowing}")
     }
 
-    /** 紙面出力の関門の質問 (開始番号 → 図面名) に答える。図面名は NotUse で飛ばす。 */
+    /**
+     * 図面出力ダイアログ (連続の質問はなく、開くとすぐ入力と形式が並ぶ) で保存を押す。
+     * 押した時の値で関門を通るので、パスが無ければ続いて比較が出る。
+     */
     private fun answerGateQuestions(act: MainActivity) {
-        val gateTitle = act.getString(R.string.paper_gate_title)
-        val number = waitForDialog { shadowOf(it).title.toString() == gateTitle && findFirstEditText(it.window?.decorView)?.text?.toString()?.all(Char::isDigit) == true }
-        number.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-        val titles = waitForDialog { it !== number && shadowOf(it).title.toString() == gateTitle }
-        titles.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
-        ShadowLooper.idleMainLooper()
+        ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
+        ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** 関門のあと保存先の選択画面 (CREATE_DOCUMENT) が開いたか。 */
@@ -68,7 +72,7 @@ class AutoLayoutPassFlowRobolectricTest {
         val shadow = shadowOf(act)
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
             while (true) {
                 val next = shadow.nextStartedActivityForResult ?: break
                 if (next.intent.action == Intent.ACTION_CREATE_DOCUMENT) return true
@@ -111,7 +115,7 @@ class AutoLayoutPassFlowRobolectricTest {
             assertEquals(act.getString(R.string.drawing_preparing_preview),
                 preparing.findViewById<android.widget.TextView>(android.R.id.message).text.toString())
 
-            waitForDialog { it.isShowing }
+            waitForCompare()
             assertFalse(preparing.isShowing)
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("btn_primary_action")
@@ -140,11 +144,12 @@ class AutoLayoutPassFlowRobolectricTest {
                 it.trianglelist.add(Triangle(10f, 10f, 10f, PointXY(300f, 300f), 0f))
                 it.launchIntentBasedOnFileType("SFC", "*/*", ".sfc")
             }
-            waitForDialog { shadowOf(it).title.toString() == act.getString(R.string.paper_gate_title) }
+            assertNull(act.passedPaperGate())
+            assertNotNull("図面を変えたのに図面出力ダイアログを出さずに保存へ進んだ", act.paperOutputState)
         }
     }
 
-    /** 図面出力の入口 (画面の出力ボタン) から関門を通し、無料版を選んで図面出力ダイアログまで進める。 */
+    /** 画面の出力ボタンで図面出力ダイアログを開き、紙面のページができるまで待つ (関門はまだ通らない)。 */
     private fun openOutputDialogAsFree(scenario: ActivityScenario<MainActivity>, formats: Set<String>): MainActivity {
         lateinit var act: MainActivity
         scenario.onActivity { activity ->
@@ -154,20 +159,42 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.fileTypes.joinToString("\n") { (it.removePrefix(".").uppercase() in formats).toString() })
             assertTrue(activity.findViewById<View>(R.id.fab_output).performClick())
         }
-        answerGateQuestions(act)
-        waitForDialog { it.isShowing && it.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() != act.getString(R.string.drawing_preparing_preview) }
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("btn_primary_action").performClick()
-        composeTestRule.waitForIdle()
-        // 関門を通ると図面出力ダイアログ (紙面のページと形式・閲覧・共有・保存)
+        waitForPages()
+        return act
+    }
+
+    private fun waitForPages() {
         val deadline = System.currentTimeMillis() + 30_000L
         while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
             if (runCatching { composeTestRule.onNodeWithTag("paper_output_page").assertExists() }.isSuccess) break
             Thread.sleep(50)
         }
         composeTestRule.onNodeWithTag("paper_output_page").assertExists()
-        return act
+    }
+
+    /** 無料版とパス版の比較が出るまで待つ。 */
+    private fun waitForCompare() {
+        val deadline = System.currentTimeMillis() + 30_000L
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (runCatching { composeTestRule.onNodeWithTag("btn_primary_action").assertExists() }.isSuccess) break
+            Thread.sleep(50)
+        }
+        composeTestRule.onNodeWithTag("btn_primary_action").assertExists()
+        composeTestRule.waitForIdle()
+    }
+
+    /** 比較で無料版を選ぶ (比較が出るまで待つ)。 */
+    private fun chooseFree() {
+        val deadline = System.currentTimeMillis() + 30_000L
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (runCatching { composeTestRule.onNodeWithTag("btn_primary_action").performClick() }.isSuccess) break
+            Thread.sleep(50)
+        }
+        composeTestRule.waitForIdle()
+        ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** 次に開いた保存先の選択画面 (CREATE_DOCUMENT) の題 (ファイル名)。 */
@@ -175,7 +202,7 @@ class AutoLayoutPassFlowRobolectricTest {
         val shadow = shadowOf(act)
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
             while (true) {
                 val next = shadow.nextStartedActivityForResult ?: break
                 if (next.intent.action == Intent.ACTION_CREATE_DOCUMENT) return next.intent
@@ -191,6 +218,7 @@ class AutoLayoutPassFlowRobolectricTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val act = openOutputDialogAsFree(scenario, setOf("DXF", "SFC"))
             composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
+            chooseFree()
             val first = checkNotNull(nextSaveScreen(act)) { "保存先の選択が開かない" }
             assertTrue(first.getStringExtra(Intent.EXTRA_TITLE)!!.endsWith(".dxf"))
             val out = java.io.File(act.cacheDir, "first.dxf").apply { createNewFile() }
@@ -210,11 +238,13 @@ class AutoLayoutPassFlowRobolectricTest {
     fun passingTheGateAgain_keepsThePaperTextSize() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            answerGateQuestions(act)
+            chooseFree()
+            assertNotNull("保存先の選択が開かない", nextSaveScreen(act))
             val decided = checkNotNull(act.passedPaperGate()).textSizeMm
             assertNotNull(decided)
             // 図面を直すと関門を通り直す
             scenario.onActivity {
-                ShadowDialog.getLatestDialog()?.dismiss()
                 it.trianglelist.add(Triangle(10f, 10f, 10f, PointXY(300f, 300f), 0f))
                 assertNull(it.passedPaperGate())
                 it.openPaperOutput()
@@ -222,11 +252,124 @@ class AutoLayoutPassFlowRobolectricTest {
             answerGateQuestions(act)
             val deadline = System.currentTimeMillis() + 30_000L
             while (act.passedPaperGate() == null && System.currentTimeMillis() < deadline) {
-                ShadowLooper.idleMainLooper()
+                ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
                 runCatching { composeTestRule.onNodeWithTag("btn_primary_action").performClick() }
                 Thread.sleep(50)
             }
             assertEquals(decided!!, checkNotNull(act.passedPaperGate()).textSizeMm!!, 1e-4f)
+        }
+    }
+
+    /**
+     * 開始番号・逆順・図面名は図面出力ダイアログ 1 枚で入れ、保存を押した時の値で紙面を作る
+     * (2026-12-18 ユーザー「図面出力時のインプットフォーム群も、一覧にまとめたい」)。
+     */
+    @Test
+    fun outputForm_valuesGoIntoThePaper() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("5")
+            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick()
+            composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("出力フォーム工事")
+            composeTestRule.onNodeWithTag("paper_output_route").performTextReplacement("出力フォーム路線")
+            answerGateQuestions(act)
+            chooseFree()
+            val save = checkNotNull(nextSaveScreen(act)) { "保存先の選択が開かない" }
+            val p = checkNotNull(act.passedPaperGate())
+            assertEquals(5, p.startNumber)
+            assertTrue(p.reverse)
+            val dxf = checkNotNull(act.paperLayoutOfGate()).dxf
+            assertTrue("工事名が紙面に出ない", "出力フォーム工事" in dxf)
+            assertTrue("路線名が紙面に出ない", "出力フォーム路線" in dxf)
+            // 路線名は編集画面の路線名欄とファイル名にも出る
+            assertTrue(save.getStringExtra(Intent.EXTRA_TITLE)!!.contains("出力フォーム路線"))
+            assertEquals("出力フォーム路線", act.findViewById<EditText>(R.id.rosenname).text.toString())
+        }
+    }
+
+    /** 開始番号が正しくない間 (空・0) は 閲覧・共有・保存 を押せない。 */
+    @Test
+    fun outputForm_invalidStartNumberDisablesTheActions() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val save = composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save))
+            save.assertIsEnabled()
+            for (bad in listOf("", "0")) {
+                composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement(bad)
+                save.assertIsNotEnabled()
+                composeTestRule.onNodeWithText(act.getString(R.string.paper_output_share)).assertIsNotEnabled()
+            }
+            composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("2")
+            save.assertIsEnabled()
+        }
+    }
+
+    /** 値を変えると紙面のページを描き直すまで待つ (作成中の表示を経て、新しいページが出る)。 */
+    private fun waitForRedraw(act: MainActivity) {
+        val state = checkNotNull(act.paperOutputState)
+        var cleared = false
+        val deadline = System.currentTimeMillis() + 30_000L
+        while (System.currentTimeMillis() < deadline) {
+            // 打ち終わりを待つ遅延 (500 ms) をメインルーパーの時計で進める
+            ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (state.pages == null) cleared = true
+            if (cleared && state.pages != null) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("紙面のページを描き直さない")
+    }
+
+    /**
+     * 図面名と開始番号を変えた時は配置と割り付けを作り直さず、書き出しだけをやり直す
+     * (2026-12-18 ユーザー「表題部の変更は切り離して、全体を再構成しなくて済むようにすれば早くなる」
+     * 「開始番号の変更も差分で速くできないか」)。逆順など紙面に効く値を変えた時は作り直す。
+     * 関門を通ったあと開始番号だけを変えても、比較を出し直さずに保存へ進む。
+     */
+    @Test
+    fun outputForm_titlesAndStartNumberOnlyRewrite() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val before = act.paperLayouts.computed
+            composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("別の工事")
+            waitForRedraw(act)
+            assertEquals("図面名を変えただけで紙面を作り直した", before, act.paperLayouts.computed)
+
+            composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("7")
+            waitForRedraw(act)
+            assertEquals("開始番号を変えただけで紙面を作り直した", before, act.paperLayouts.computed)
+
+            // 保存すると、変えた図面名と番号で紙面が書かれる (作り直しはパス版との比較の分だけ)
+            answerGateQuestions(act)
+            chooseFree()
+            assertNotNull(nextSaveScreen(act))
+            val dxf = checkNotNull(act.paperLayoutOfGate()).dxf.replace("\r\n", "\n")
+            assertTrue("別の工事" in dxf)
+            assertTrue("番号丸が 7 から始まらない", "\n1\n7\n" in dxf)
+            assertEquals(7, checkNotNull(act.passedPaperGate()).startNumber)
+
+            // 関門を通ったあと開始番号だけを変えて保存: 比較は出ず、そのまま保存先の選択へ
+            scenario.onActivity { assertTrue(it.findViewById<View>(R.id.fab_output).performClick()) }
+            waitForPages()
+            val computed = act.paperLayouts.computed
+            composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("9")
+            waitForRedraw(act)
+            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_save)).performClick()
+            assertNotNull("開始番号だけを変えたのに保存へ進まない", nextSaveScreen(act))
+            assertEquals(9, checkNotNull(act.passedPaperGate()).startNumber)
+            assertTrue("\n1\n9\n" in checkNotNull(act.paperLayoutOfGate()).dxf.replace("\r\n", "\n"))
+            assertEquals("開始番号だけを変えて紙面を作り直した", computed, act.paperLayouts.computed)
+        }
+    }
+
+    /** 逆順は番号の並びに合わせて控除の順も変えるので、紙面を作り直す。 */
+    @Test
+    fun outputForm_reverseRebuilds() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialogAsFree(scenario, setOf("DXF"))
+            val before = act.paperLayouts.computed
+            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick()
+            waitForRedraw(act)
+            assertEquals("逆順を変えたのに紙面を作り直していない", before + 1, act.paperLayouts.computed)
         }
     }
 
@@ -241,19 +384,21 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
             answerGateQuestions(act)
-            val preparing = act.getString(R.string.drawing_preparing_preview)
-            fun isPreview(d: AlertDialog) = d.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() != preparing
-            val first = waitForDialog(::isPreview)
-            composeTestRule.waitForIdle()
+            waitForCompare()
             assertEquals("最初のプレビューで無料版とパス版を作る", 2, act.paperLayouts.computed)
-            scenario.onActivity { first.dismiss() }
+            // 比較と図面出力ダイアログを閉じて、同じ図面でもう一度
+            scenario.onActivity { closeAllDialogs() }
 
             scenario.onActivity { it.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf") }
             answerGateQuestions(act)
-            waitForDialog { isPreview(it) && it !== first && shadowOf(it).title.toString() != act.getString(R.string.paper_gate_title) }
-            composeTestRule.waitForIdle()
+            waitForCompare()
             assertEquals("開き直しで紙面レイアウトを作り直した", 2, act.paperLayouts.computed)
         }
+    }
+
+    private fun closeAllDialogs() {
+        for (d in ShadowDialog.getShownDialogs()) if (d.isShowing) d.dismiss()
+        ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     @Test
@@ -269,7 +414,8 @@ class AutoLayoutPassFlowRobolectricTest {
             }
             answerGateQuestions(act)
 
-            val passDialog = waitForDialog { it.isShowing }
+            waitForCompare()
+            val passDialog = checkNotNull(ShadowDialog.getLatestDialog())
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("tab_pass_edition").performClick()
             composeTestRule.waitForIdle()
@@ -302,18 +448,17 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
             answerGateQuestions(act)
-
-            waitForDialog { it.isShowing }
+            waitForCompare()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("tab_pass_edition").performClick()
             composeTestRule.waitForIdle()
             // 実 BillingManager (未接続/商品未取得) にそのまま流し、onPurchaseError 発火を確認
             composeTestRule.onNodeWithTag("btn_primary_action").performClick()
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
 
             act.autoLayoutPassStore.grantPass(AutoLayoutPassStore.PRODUCT_30D, "tok_later_restore")
             act.handlePassGranted()
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
 
             // 失敗した購入の続きは、あとで復元されても走らない (保存先の選択も関門の通過も起きない)
             assertNull(act.passedPaperGate())
@@ -331,8 +476,7 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
             answerGateQuestions(act)
-
-            waitForDialog { it.isShowing }
+            waitForCompare()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("btn_pass_recovery").performScrollTo().performClick()
             composeTestRule.waitForIdle()
@@ -346,7 +490,7 @@ class AutoLayoutPassFlowRobolectricTest {
             // 無効コードは拒否されダイアログが残る
             edit!!.setText("30-261231-DEADBEEF")
             recoveryDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
             assertTrue(recoveryDialog.isShowing)
             assertEquals(act.getString(R.string.autolayout_pass_recovery_invalid), ShadowToast.getTextOfLatestToast())
 
@@ -383,15 +527,14 @@ class AutoLayoutPassFlowRobolectricTest {
                 activity.launchIntentBasedOnFileType("DXF", "application/dxf", "dxf")
             }
             answerGateQuestions(act)
-
-            waitForDialog { it.isShowing }
+            waitForCompare()
             composeTestRule.waitForIdle()
             while (shadowOf(act).nextStartedActivity != null) {
                 // drain startup permission intents
             }
             composeTestRule.onNodeWithTag("btn_full_edition_link").performScrollTo().performClick()
             composeTestRule.waitForIdle()
-            ShadowLooper.idleMainLooper()
+            ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
 
             val started = shadowOf(act).nextStartedActivity
             assertNotNull(started)

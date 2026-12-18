@@ -7,7 +7,10 @@ data class PaperGateParams(
     val textSizeMm: Float?,
     /** 無料版は 1 枚に 1 区間、パス版は複数区間を詰める。 */
     val singleBandPerSheet: Boolean,
-)
+) {
+    /** 開始番号のほかは同じ = 同じ紙面 (開始番号は番号丸の数字だけを変える)。 */
+    fun sameLayout(other: PaperGateParams): Boolean = copy(startNumber = other.startNumber) == other
+}
 
 /**
  * 紙面出力の関門。通った時の設定と図面の鍵を覚える。
@@ -34,6 +37,11 @@ class PaperGate {
      * 文字サイズを選び直す時は [close] で捨てる。
      */
     val decidedTextSizeMm: Float? get() = params?.textSizeMm
+
+    /** 開始番号だけを変える。関門は通ったまま (紙面の鍵に開始番号は入らない)。通っていなければ何もしない。 */
+    fun renumber(startNumber: Int) {
+        params = params?.copy(startNumber = startNumber)
+    }
 
     fun close() {
         params = null

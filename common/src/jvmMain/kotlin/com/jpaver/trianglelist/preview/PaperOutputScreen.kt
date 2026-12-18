@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -16,11 +17,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.material.Checkbox
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
@@ -36,12 +42,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.jpaver.trianglelist.datamanager.PaperOutputForm
 
 /**
- * 図面出力のダイアログ (2026-12-18 ユーザー「図面出力ダイアログを新設して、出力関係のメニュー項目を収める」)。
- * 上に関門で作った紙面 (タップでページ送り) と決めた値、下で形式を選んで 閲覧・共有・保存 を押す。
- * 出力の入口はこの 1 つにまとめる (3 点メニューの各形式の保存と、画面左の共有・メール・閲覧ボタンを置き換える)。
+ * 図面出力のダイアログ (2026-12-18 ユーザー「図面出力ダイアログを新設して、出力関係のメニュー項目を収める」
+ * 「図面出力時のインプットフォーム群も、一覧にまとめたい」)。
+ * 上に紙面のページ (タップで送る)、その下に開始番号・逆順・図面名・寸法文字・形式を 1 枚に並べ、閲覧・共有・保存を押す。
+ * 値を変えると呼び出し側が紙面を作り直して [PaperOutputState.pages] を差し替える。
  */
 object PaperOutput {
     /** 選べる形式。紙面を使うのは DXF・SFC・PDF、XLSX と CSV は表と元データ。 */
@@ -58,12 +67,28 @@ object PaperOutput {
     fun canSave(selected: Set<String>) = selected.isNotEmpty()
 }
 
+/** ダイアログの状態。入力と形式は画面が書き、ページと要約は呼び出し側が紙面を作り終えたら書く。 */
+class PaperOutputState(form: PaperOutputForm, formats: Set<String>) {
+    var form by mutableStateOf(form)
+    var formats by mutableStateOf(formats.filter { it in PaperOutput.formats }.toSet())
+    /** 紙面のページ。null は作成中。 */
+    var pages by mutableStateOf<List<ImageBitmap>?>(null)
+    var summary by mutableStateOf("")
+}
+
 data class PaperOutputStrings(
     val title: String = "図面出力",
-    val summary: String = "",
-    val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n (タップで次のページ)" },
-    val changeSettings: String = "番号・図面名を変更",
-    val textSize: String = "文字サイズ",
+    val preparing: String = "紙面を作成しています…",
+    val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n (図をタップで次のページ)" },
+    val startNumber: String = "開始番号",
+    val reverse: String = "逆順",
+    val project: String = "工事名",
+    val route: String = "路線名",
+    val contractor: String = "業者名",
+    val number: String = "図面番号",
+    val textSize: String = "寸法文字",
+    val textSizeAuto: String = "自動",
+    val startNumberError: String = "1 以上の数を入れてください",
     val formatsLabel: String = "形式",
     val view: String = "閲覧",
     val share: String = "共有",
@@ -73,68 +98,138 @@ data class PaperOutputStrings(
 
 @Composable
 fun PaperOutputScreen(
-    pages: List<ImageBitmap>,
-    initialSelection: Set<String>,
+    state: PaperOutputState,
     strings: PaperOutputStrings,
-    onChangeSettings: () -> Unit,
-    onTextSize: () -> Unit,
+    onFormChange: (PaperOutputForm) -> Unit,
     onView: (String) -> Unit,
     onShare: (Set<String>) -> Unit,
     onSave: (Set<String>) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var selected by remember { mutableStateOf(initialSelection.filter { it in PaperOutput.formats }.toSet()) }
     var page by remember { mutableStateOf(0) }
+    fun update(f: PaperOutputForm) {
+        if (f == state.form) return
+        state.form = f
+        onFormChange(f)
+    }
+    val form = state.form
+    val valid = form.startNumberOrNull() != null
     MaterialTheme {
         Surface {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                // 紙面と形式は縦に流し、閲覧・共有・保存のボタンは小さい画面でも常に見える下端に置く
+                // 入力は縦に流し、閲覧・共有・保存のボタンは小さい画面でも常に見える下端に置く
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Text(strings.title, style = MaterialTheme.typography.h6)
-                Spacer(Modifier.height(8.dp))
-                if (pages.isNotEmpty()) {
-                    val shown = page.coerceIn(0, pages.lastIndex)
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .border(BorderStroke(1.dp, Color(0xFFCCCCCC)))
-                            .clickable { page = (shown + 1) % pages.size }
-                            .testTag("paper_output_page"),
-                    ) {
-                        Image(pages[shown], contentDescription = null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+                    Text(strings.title, style = MaterialTheme.typography.h6)
+                    Spacer(Modifier.height(8.dp))
+                    val pages = state.pages
+                    if (pages == null) {
+                        // 作成中はページと同じ大きさ (A3 横) の枠に回る印を出す。ページが出ても下の入力欄が動かない
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(420f / 297f)
+                                .border(BorderStroke(1.dp, Color(0xFFCCCCCC)))
+                                .testTag("paper_output_preparing"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator()
+                                Spacer(Modifier.height(12.dp))
+                                Text(strings.preparing, style = MaterialTheme.typography.body2)
+                            }
+                        }
+                    } else if (pages.isNotEmpty()) {
+                        val shown = page.coerceIn(0, pages.lastIndex)
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .border(BorderStroke(1.dp, Color(0xFFCCCCCC)))
+                                .clickable { page = (shown + 1) % pages.size }
+                                .testTag("paper_output_page"),
+                        ) {
+                            Image(pages[shown], contentDescription = null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+                        }
+                        Text(strings.pageLabel(shown + 1, pages.size), style = MaterialTheme.typography.caption)
                     }
-                    Text(strings.pageLabel(shown + 1, pages.size), style = MaterialTheme.typography.caption)
-                }
-                if (strings.summary.isNotEmpty()) {
-                    Text(strings.summary, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.body2)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onChangeSettings) { Text(strings.changeSettings) }
-                    TextButton(onClick = onTextSize) { Text(strings.textSize) }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(strings.formatsLabel, style = MaterialTheme.typography.subtitle2)
-                PaperOutput.formats.forEach { format ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(
-                            value = format in selected,
-                            role = Role.Checkbox,
-                        ) { checked -> selected = if (checked) selected + format else selected - format },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(format in selected, onCheckedChange = null)
-                        Text(format, Modifier.padding(start = 12.dp))
+                    if (state.summary.isNotEmpty()) {
+                        Text(state.summary, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.body2)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = form.startNumber,
+                            onValueChange = { update(form.copy(startNumber = it.filter(Char::isDigit).take(3))) },
+                            label = { Text(strings.startNumber) },
+                            isError = !valid,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(140.dp).testTag("paper_output_start"),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Row(
+                            Modifier.heightIn(min = 48.dp).toggleable(form.reverse, role = Role.Checkbox) {
+                                update(form.copy(reverse = it))
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(form.reverse, onCheckedChange = null)
+                            Text(strings.reverse, Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    if (!valid) Text(strings.startNumberError, color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption)
+                    @Composable
+                    fun field(label: String, value: String, tag: String, change: (String) -> PaperOutputForm) {
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { update(change(it.take(50))) },
+                            label = { Text(label) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag(tag),
+                        )
+                    }
+                    field(strings.project, form.project, "paper_output_project") { form.copy(project = it) }
+                    field(strings.route, form.route, "paper_output_route") { form.copy(route = it) }
+                    field(strings.contractor, form.contractor, "paper_output_contractor") { form.copy(contractor = it) }
+                    field(strings.number, form.number, "paper_output_number") { form.copy(number = it) }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.textSize, style = MaterialTheme.typography.subtitle2)
+                        Spacer(Modifier.width(12.dp))
+                        var open by remember { mutableStateOf(false) }
+                        fun label(mm: Float?) = if (mm == null) strings.textSizeAuto else "%.1f mm".format(mm)
+                        Box {
+                            OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag("paper_output_text_size")) {
+                                Text(label(form.textSizeMm))
+                            }
+                            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                                for (mm in PaperOutputForm.textSizeChoicesWith(form.textSizeMm)) {
+                                    DropdownMenuItem(onClick = { open = false; update(form.copy(textSizeMm = mm)) }) { Text(label(mm)) }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(strings.formatsLabel, style = MaterialTheme.typography.subtitle2)
+                    PaperOutput.formats.forEach { format ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(
+                                value = format in state.formats,
+                                role = Role.Checkbox,
+                            ) { checked -> state.formats = if (checked) state.formats + format else state.formats - format },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(format in state.formats, onCheckedChange = null)
+                            Text(format, Modifier.padding(start = 12.dp))
+                        }
                     }
                 }
-                }
                 Spacer(Modifier.height(8.dp))
+                val selected = state.formats
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onCancel) { Text(strings.cancel) }
                     Spacer(Modifier.width(4.dp))
-                    OutlinedButton(onClick = { onView(selected.single()) }, enabled = PaperOutput.canView(selected)) { Text(strings.view) }
+                    OutlinedButton(onClick = { onView(selected.single()) }, enabled = valid && PaperOutput.canView(selected)) { Text(strings.view) }
                     Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { onShare(selected) }, enabled = PaperOutput.canShare(selected)) { Text(strings.share) }
+                    OutlinedButton(onClick = { onShare(selected) }, enabled = valid && PaperOutput.canShare(selected)) { Text(strings.share) }
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = { onSave(selected) }, enabled = PaperOutput.canSave(selected)) { Text(strings.save) }
+                    Button(onClick = { onSave(selected) }, enabled = valid && PaperOutput.canSave(selected)) { Text(strings.save) }
                 }
             }
         }

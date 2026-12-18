@@ -61,6 +61,16 @@ data class LabelPlacement(
     }
 }
 
+/** 紙面に書く文字のうち配置にも割り付けにも効かないもの (図面名と開始番号)。変えても書き出しをやり直すだけで済む。 */
+data class PaperTitles(
+    val project: String,
+    val route: String,
+    val contractor: String,
+    val number: String,
+    /** 番号丸の開始番号。番号丸に書く数字だけが変わり、配置と割り付けは変わらない。 */
+    val startNumber: Int = 1,
+)
+
 /**
  * 紙面のレイアウト: 縮尺・紙面の文字サイズ・割り付け・各ページ・配置を 1 回の書き出しで求めて保持する
  * (2026-12-18 ユーザー「dxfプレビューの度にレイアウト生成が走っているが、内部保持されるべき」)。
@@ -79,7 +89,25 @@ class PaperLayout(
      * モデル上の文字の大きさも区間ごとに違うので、最も多くの三角形が載っている区間の縮尺での大きさにする。
      */
     val screenTextSize: Float = textSize,
+    /** 書き出した図面名。 */
+    val titles: PaperTitles = PaperTitles("", "", "", ""),
+    /** 書き出した writer (配置と割り付けを持つ)。図面名を変えた時に書き出しだけをやり直すのに使う。 */
+    private val writer: DxfFileWriter? = null,
+    /** この紙面を書き出した時の仕事量 (図面名だけの変更で配置を回していないことの確認用)。 */
+    val lastWork: ExportWork = ExportWork(),
 ) {
+    /**
+     * 図面名だけを変えた紙面。配置と割り付けはそのまま、書き出しだけをやり直す
+     * (2026-12-18 ユーザー「表題部の変更は切り離して、全体を再構成しなくて済むようにすれば早くなる」)。
+     */
+    fun withTitles(next: PaperTitles): PaperLayout {
+        if (next == titles) return this
+        val w = checkNotNull(writer) { "書き出した writer を持たない紙面は図面名を変えられない" }
+        w.setNames(next.project, next.route, next.contractor, next.number)
+        w.startTriNumber_ = next.startNumber
+        return collect(key, w) { w.rewrite() }
+    }
+
     /** 配置を図面へ写す (手で動かした番号丸はそのまま)。画面を紙面に合わせるのに使う。 */
     fun applyPlacements(list: TriangleList) {
         for ((num, p) in placements) if (num in 1..list.size()) p.applyTo(list.getBy(num))
@@ -87,13 +115,19 @@ class PaperLayout(
 
     companion object {
         /** [writer] で 1 回だけ書き出し、ページと配置を受け取って保持する。 */
-        fun compute(key: String, writer: DxfFileWriter): PaperLayout {
+        fun compute(key: String, writer: DxfFileWriter): PaperLayout = collect(key, writer) { writer.save() }
+
+        private fun collect(key: String, writer: DxfFileWriter, write: () -> Unit): PaperLayout {
             val sheets = mutableMapOf<Int, String>()
             val chained = writer.previewSheet
             writer.previewSheet = { n, content -> sheets[n] = content; chained?.invoke(n, content) }
             val out = StringBuilder()
             writer.writer = out
-            writer.save()
+            try {
+                write()
+            } finally {
+                writer.previewSheet = chained
+            }
             return PaperLayout(
                 key = key,
                 scaleDen = writer.lastLayoutPlan?.scaleDen,
@@ -103,6 +137,9 @@ class PaperLayout(
                 sheets = sheets.entries.sortedBy { it.key }.associate { it.key to it.value },
                 placements = writer.lastArrangedTriangles.withIndex().associate { (i, t) -> i + 1 to LabelPlacement.of(t) },
                 screenTextSize = screenTextSize(writer),
+                titles = PaperTitles(writer.koujiname_, writer.rosenname_, writer.gyousyaname_, writer.zumennum_, writer.startTriNumber_),
+                writer = writer,
+                lastWork = writer.exportWork.copy(),
             )
         }
 
@@ -139,12 +176,28 @@ class PaperLayout(
  * 最近の紙面レイアウトを [capacity] 件まで持つ (課金の比較では無料版とパス版の 2 つを同時に使う)。
  * 鍵が同じなら計算し直さない。
  */
-class PaperLayoutStore(private val capacity: Int = 2) {
+class PaperLayoutStore(
+    /** 保持する件数。0 なら保持せず毎回計算する (保持なしの重い書き出しを確かめるテスト用)。 */
+    var capacity: Int = 2,
+) {
     private val recent = ArrayDeque<PaperLayout>()
 
     /** 計算した回数 (保持が効いているかの確認用)。 */
     var computed = 0
         private set
+
+    /**
+     * [key] (図面名を除いた鍵) の紙面を [titles] の図面名で返す。図面名だけが違う時は作り直さず、
+     * 書き出しだけをやり直す ([PaperLayout.withTitles])。
+     */
+    fun get(key: String, titles: PaperTitles, compute: () -> PaperLayout): PaperLayout {
+        val base = recent.firstOrNull { it.key == key }?.also { recent.remove(it) }
+            ?: run { computed++; compute() }
+        return base.withTitles(titles).also {
+            recent.addFirst(it)
+            while (recent.size > capacity) recent.removeLast()
+        }
+    }
 
     fun get(key: String, compute: () -> PaperLayout): PaperLayout {
         recent.firstOrNull { it.key == key }?.let { hit ->

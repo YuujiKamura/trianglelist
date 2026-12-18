@@ -21,7 +21,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.text.Editable
-import android.text.InputFilter
 import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
@@ -30,7 +29,6 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
@@ -48,6 +46,7 @@ import com.jpaver.trianglelist.preview.AndroidAutoLayoutPreview
 import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
 import com.jpaver.trianglelist.preview.createAutoLayoutCompareView
 import com.jpaver.trianglelist.preview.PaperOutput
+import com.jpaver.trianglelist.preview.showPages
 import com.jpaver.trianglelist.preview.shareFileExtensions
 import androidx.core.content.FileProvider.getUriForFile
 import androidx.core.content.edit
@@ -69,7 +68,6 @@ import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.fragment.MyDialogFragment
-import com.jpaver.trianglelist.scale.TextSizePolicy
 import com.jpaver.trianglelist.viewmodel.CustomTextWatcher
 import com.jpaver.trianglelist.viewmodel.DeductionNameTextWatcher
 import com.jpaver.trianglelist.viewmodel.EditTextViewLine
@@ -797,7 +795,7 @@ class MainActivity : AppCompatActivity(),
 
     private fun heldPaperLayout(snap: DrawingSnapshot): com.jpaver.trianglelist.datamanager.PaperLayout =
         synchronized(paperLayouts) {
-            paperLayouts.get(snap.paperKey) {
+            paperLayouts.get(snap.paperKey, snap.titles) {
                 com.jpaver.trianglelist.datamanager.PaperLayout.compute(snap.paperKey, snap.writer(DrawingFormat.DXF))
             }
         }
@@ -834,9 +832,9 @@ class MainActivity : AppCompatActivity(),
     private var layoutPreviewInProgress = false
 
     // region 紙面出力の関門
-    // 図面を紙面にする設定 (開始番号・逆順・文字サイズ) を 1 回だけ聞いて紙面レイアウトを作り、
-    // パスが無ければここで比較 (課金の案内) を出し、そのあと形式を選ぶ。図面が変わらない間は
-    // 形式を変えても関門で決めた設定と保持した紙面で書き出す (2026-12-18 ユーザー方針)。
+    // 図面出力ダイアログ 1 枚で 開始番号・逆順・図面名・寸法文字・形式 を決め、閲覧・共有・保存を押した時に
+    // その値で関門を通す。パスが無ければ最初に押した時に比較 (課金の案内) を出す。図面と値が変わらない間は
+    // 保持した紙面で書き出す (2026-12-18 ユーザー方針「インプットフォーム群も、一覧にまとめたい」)。
 
     internal val paperGate = com.jpaver.trianglelist.datamanager.PaperGate()
 
@@ -850,61 +848,98 @@ class MainActivity : AppCompatActivity(),
     internal fun passedPaperGate(): com.jpaver.trianglelist.datamanager.PaperGateParams? =
         paperGate.current { drawingSnapshot(it).paperKey }
 
-    /** 紙面出力の入口。[preferred] があれば関門のあとその形式で保存し、無ければ形式を選ばせる。 */
-    internal fun openPaperGate(preferred: String? = null, fallbackMm: Float? = paperGate.decidedTextSizeMm) {
-        val edit = createNumberInputEditText()
-        fun next(reverse: Boolean) {
-            val start = edit.text.toString().toIntOrNull() ?: drawingStartNumber
-            showDialogInputZumenTitles(getString(R.string.paper_gate_title)) {
-                chooseDxfTextSize { mm ->
-                    buildPaperGate(
-                        com.jpaver.trianglelist.datamanager.PaperGateParams(
-                            // 指定が無ければ前に関門で決めた mm (画面は紙面に合わせ済みなので画面から求め直さない)
-                            start, reverse, mm ?: fallbackMm,
-                            singleBandPerSheet = !autoLayoutPassStore.hasActivePass(),
-                        ),
-                        preferred,
-                    )
-                }
-            }
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.paper_gate_title)
-            .setMessage(R.string.hintInputTriNumber)
-            .setView(edit)
-            .setPositiveButton("OK") { _, _ -> next(reverse = false) }
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("NumReverse") { _, _ -> next(reverse = true) }
-            .show()
+    /** 今の図面と値で出すフォーム。寸法文字は指定 (CSV、なければ端末設定) があればそれ、無ければ自動。 */
+    private fun currentPaperOutputForm(): com.jpaver.trianglelist.datamanager.PaperOutputForm {
+        val gate = passedPaperGate()
+        rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
+        return com.jpaver.trianglelist.datamanager.PaperOutputForm(
+            startNumber = (gate?.startNumber ?: drawingStartNumber).toString(),
+            reverse = gate?.reverse ?: isNumberReverse,
+            project = koujiname, route = rosenname, contractor = gyousyaname, number = zumennum,
+            textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
+        )
     }
 
-    private fun buildPaperGate(asked: com.jpaver.trianglelist.datamanager.PaperGateParams, preferred: String?) {
+    /** フォームの図面名と寸法文字の指定を図面に写す (表題欄・ファイル名・CSV に出る)。 */
+    private fun applyPaperOutputForm(f: com.jpaver.trianglelist.datamanager.PaperOutputForm) {
+        koujiname = f.project
+        gyousyaname = f.contractor
+        zumennum = f.number
+        if (rosenname != f.route) {
+            rosenname = f.route
+            findViewById<EditText>(R.id.rosenname).setText(f.route)
+        }
+        if (currentDoc.textSizeMm != f.textSizeMm) {
+            currentDoc = currentDoc.copy(textSizeMm = f.textSizeMm)
+            prefSetting.edit {
+                val mm = f.textSizeMm
+                if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
+            }
+        }
+    }
+
+    /**
+     * フォームの値から紙面の設定を作る。寸法文字は mm で決めてしまう (このあと画面を紙面に合わせても紙面が変わらないように)。
+     * 自動の時は前に関門で決めた mm を使う (画面は紙面に合わせ済みなので、画面から求め直すと縮尺の違う路線で値が変わる)。
+     */
+    private fun resolvePaperParams(
+        f: com.jpaver.trianglelist.datamanager.PaperOutputForm,
+        singleBandPerSheet: Boolean,
+    ): com.jpaver.trianglelist.datamanager.PaperGateParams? {
+        val asked = f.params(singleBandPerSheet) ?: return null
+        val withFallback = asked.copy(textSizeMm = asked.textSizeMm ?: paperGate.decidedTextSizeMm)
+        return withFallback.copy(textSizeMm = drawingSnapshot(withFallback).paperTextMm)
+    }
+
+    /**
+     * フォームの値で関門を通してから [then] を呼ぶ。同じ値で通っていればすぐ呼ぶ。
+     * パスが無ければ、無料版とパス版の紙面を比べてから (パス版と変わらない図面は比べずに) 通す。
+     */
+    private fun passPaperGateWith(f: com.jpaver.trianglelist.datamanager.PaperOutputForm, then: () -> Unit) {
         if (layoutPreviewInProgress) return
-        // 紙面の文字サイズを mm で決めてしまう (このあと画面を紙面に合わせても紙面が変わらないように)
-        val base = asked.copy(textSizeMm = drawingSnapshot(asked).paperTextMm)
+        applyPaperOutputForm(f)
         val hasPass = autoLayoutPassStore.hasActivePass()
-        val free = base.copy(singleBandPerSheet = true)
-        val pass = base.copy(singleBandPerSheet = false)
+        val free = resolvePaperParams(f, singleBandPerSheet = true) ?: return
+        val pass = free.copy(singleBandPerSheet = false)
+        val passed = passedPaperGate()
+        if (passed != null && (passed.sameLayout(pass) || (!hasPass && passed.sameLayout(free)))) {
+            // 開始番号だけが違う時は関門を通ったまま番号を持ち替える (紙面は同じ、比較も出し直さない)
+            paperGate.renumber(free.startNumber)
+            then(); return
+        }
         val freeSnap = drawingSnapshot(free)
         val passSnap = drawingSnapshot(pass)
         layoutPreviewInProgress = true
         lifecycleScope.launch {
-            val (freeRes, passRes) = try {
+            class Built(
+                val freeRes: DxfPreviewRenderer.PreviewResult?, val passRes: DxfPreviewRenderer.PreviewResult?,
+                val freeLayout: com.jpaver.trianglelist.datamanager.PaperLayout?,
+                val passLayout: com.jpaver.trianglelist.datamanager.PaperLayout?,
+            )
+            val built = try {
                 withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                         // 鍵も裏で作っておく (図面全体を CSV にするので重い)
                         freeSnap.paperKey; passSnap.paperKey
-                        (if (hasPass) null else buildLayoutPreview(freeSnap)) to buildLayoutPreview(passSnap)
+                        // 紙面はすべて裏で作る。作れない図面 (割り付けの上限など) は null にして、メインスレッドで作り直さない
+                        val passLayout = runCatching { heldPaperLayout(passSnap) }.getOrNull()
+                        if (hasPass) Built(null, null, null, passLayout)
+                        else Built(
+                            buildLayoutPreview(freeSnap), buildLayoutPreview(passSnap),
+                            runCatching { heldPaperLayout(freeSnap) }.getOrNull(), passLayout,
+                        )
                     }
                 }
             } finally {
                 layoutPreviewInProgress = false
             }
             if (isFinishing || isDestroyed) return@launch
+            val freeRes = built.freeRes
+            val passRes = built.passRes
             fun through(params: com.jpaver.trianglelist.datamanager.PaperGateParams, snap: DrawingSnapshot) {
                 paperGate.pass(params, snap.paperKey)
-                calibrateScreenToPaper(snap)
-                if (preferred != null) saveThroughPaperGate(preferred) else showPaperOutputDialog()
+                (if (params.singleBandPerSheet) built.freeLayout else built.passLayout)?.let(::calibrateScreenToPaper)
+                then()
             }
             when {
                 hasPass -> through(pass, passSnap)
@@ -926,14 +961,7 @@ class MainActivity : AppCompatActivity(),
      * (2026-12-18 ユーザー「一個のゲートを通したら、あとは自動配置やら文字サイズが紙面と同じに校正されて」)。
      * 配置は保持した紙面から写すだけで、置き直さない。以後の編集は変わった三角形の周りだけ置き直す。
      */
-    internal fun calibrateScreenToPaper(snap: DrawingSnapshot) {
-        // 紙面を作れない図面 (割り付けの上限など) は画面を変えず、書き出し側で失敗を知らせる
-        val layout = try {
-            heldPaperLayout(snap)
-        } catch (e: Exception) {
-            Log.w("PaperGate", "calibrate skipped: ${e.message}")
-            return
-        }
+    internal fun calibrateScreenToPaper(layout: com.jpaver.trianglelist.datamanager.PaperLayout) {
         layout.applyPlacements(trianglelist)
         myview.setDrawingTextScale(layout.screenTextSize)
         myview.setTriangleList(trianglelist, viewscale, moveCenter = false, restoreLabels = true)
@@ -947,12 +975,6 @@ class MainActivity : AppCompatActivity(),
 
     internal fun screenTextScale(): Float = myview.drawingTextScale()
 
-    /** パスのある人に紙面を見せる。図をタップするとページを送る。 */
-    /** 図面出力の入口 (メニューと画面の出力ボタン)。関門を通っていなければ先に関門を回す。 */
-    internal fun openPaperOutput() {
-        if (passedPaperGate() == null) openPaperGate() else showPaperOutputDialog()
-    }
-
     private fun applyPaperGate(p: com.jpaver.trianglelist.datamanager.PaperGateParams) {
         drawingStartNumber = p.startNumber
         isNumberReverse = p.reverse
@@ -962,95 +984,126 @@ class MainActivity : AppCompatActivity(),
     /** 保存を続けて行う形式 (保存先の選択を 1 つずつ開く)。 */
     private val pendingSaves = ArrayDeque<String>()
 
-    /** 図面出力ダイアログ: 関門で作った紙面と決めた値、形式を選んで 閲覧・共有・保存。 */
-    internal fun showPaperOutputDialog() {
-        val p = passedPaperGate() ?: return openPaperGate()
-        val snap = drawingSnapshot(p)
-        lifecycleScope.launch {
-            val (preview, paperMm) = withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    /** 開いている図面出力ダイアログ (テスト用)。 */
+    internal var paperOutputState: com.jpaver.trianglelist.preview.PaperOutputState? = null
+        private set
+
+    /**
+     * 図面出力の入口 (メニューと画面の出力ボタン)。今の値ですぐダイアログを開き、紙面のページは裏で作る。
+     * [preferred] は最初に選んでおく形式 (メニューの SFC 出力など)。
+     */
+    internal fun openPaperOutput(preferred: String? = null) {
+        val checked = loadListFromFile()
+        val remembered = fileTypes.filterIndexed { i, _ -> checked.getOrNull(i) == true }
+            .map { it.removePrefix(".").uppercase() }.toSet()
+        val initial = preferred?.let { setOf(it) } ?: remembered.ifEmpty { setOf("DXF") }
+        val state = com.jpaver.trianglelist.preview.PaperOutputState(currentPaperOutputForm(), initial)
+        val strings = com.jpaver.trianglelist.preview.PaperOutputStrings(
+            title = getString(R.string.paper_gate_title),
+            preparing = getString(R.string.drawing_preparing_preview),
+            pageLabel = { i, n -> getString(R.string.paper_output_page, i, n) },
+            startNumber = getString(R.string.paper_output_start),
+            reverse = getString(R.string.paper_output_reverse_label),
+            project = getString(R.string.paper_output_project),
+            route = getString(R.string.paper_output_route),
+            contractor = getString(R.string.paper_output_contractor),
+            number = getString(R.string.paper_output_number),
+            textSize = getString(R.string.paper_output_text_size),
+            textSizeAuto = getString(R.string.paper_output_text_auto),
+            startNumberError = getString(R.string.paper_output_start_error),
+            formatsLabel = getString(R.string.paper_output_formats),
+            view = getString(R.string.paper_output_view),
+            share = getString(R.string.paper_output_share),
+            save = getString(R.string.paper_output_save),
+            cancel = getString(R.string.paper_output_close),
+        )
+        val dialog = AlertDialog.Builder(this).create()
+        var previewJob: kotlinx.coroutines.Job? = null
+        // 値を変えたら少し待ってから紙面を作り直す (打っている途中の 1 文字ごとには作らない)
+        fun refreshPages(delayMs: Long) {
+            previewJob?.cancel()
+            val f = state.form
+            previewJob = lifecycleScope.launch {
+                kotlinx.coroutines.delay(delayMs)
+                // 打った図面名は紙面の表題欄に出るので、作り直す前に図面へ写す
+                applyPaperOutputForm(f)
+                val params = resolvePaperParams(f, singleBandPerSheet = !autoLayoutPassStore.hasActivePass()) ?: return@launch
+                val snap = drawingSnapshot(params)
+                state.showPages(null)
+                val started = android.os.SystemClock.elapsedRealtime()
+                val (preview, paperMm) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     // 紙面に実際に出る文字 mm (書き出しは下限 1.8 mm で揃えるので、決めた値そのままとは限らない)
                     val mm = runCatching { heldPaperLayout(snap) }.getOrNull()?.let { layout ->
                         layout.scaleDen?.takeIf { it > 0 }?.let { (layout.textSize * 1000.0 / it).toFloat() }
                     }
-                    buildLayoutPreview(snap) to (mm ?: p.textSizeMm ?: snap.paperTextMm)
+                    buildLayoutPreview(snap) to (mm ?: params.textSizeMm)
                 }
+                if (state.form != f) return@launch
+                Log.d("PaperOutput", "pages ${preview?.sheetCount} in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+                state.showPages(preview?.bitmaps.orEmpty())
+                state.summary = getString(R.string.paper_output_summary, preview?.sheetCount ?: 1, paperMm ?: 0f)
             }
-            if (isFinishing || isDestroyed) return@launch
-            val checked = loadListFromFile()
-            val initial = fileTypes.filterIndexed { i, _ -> checked.getOrNull(i) == true }
-                .map { it.removePrefix(".").uppercase() }.toSet()
-                .ifEmpty { setOf("DXF") }
-            val summary = getString(
-                R.string.paper_output_summary,
-                preview?.sheetCount ?: 1,
-                paperMm,
-                p.startNumber,
-            ) + if (p.reverse) getString(R.string.paper_output_reverse) else ""
-            val strings = com.jpaver.trianglelist.preview.PaperOutputStrings(
-                title = getString(R.string.paper_gate_title),
-                summary = summary,
-                pageLabel = { i, n -> getString(R.string.paper_output_page, i, n) },
-                changeSettings = getString(R.string.paper_output_change),
-                textSize = getString(R.string.paper_output_text_size),
-                formatsLabel = getString(R.string.paper_output_formats),
-                view = getString(R.string.paper_output_view),
-                share = getString(R.string.paper_output_share),
-                save = getString(R.string.paper_output_save),
-                cancel = getString(R.string.paper_output_close),
-            )
-            val dialog = AlertDialog.Builder(this@MainActivity).create()
-            fun remember(selected: Set<String>) =
-                saveListToFile(fileTypes.map { it.removePrefix(".").uppercase() in selected })
-            dialog.setView(com.jpaver.trianglelist.preview.createPaperOutputView(
-                context = this@MainActivity,
-                pages = preview?.bitmaps.orEmpty(),
-                initialSelection = initial,
-                strings = strings,
-                onChangeSettings = { dialog.dismiss(); openPaperGate() },
-                onTextSize = {
-                    dialog.dismiss()
-                    showDrawingTextSizeDialog(currentMm = paperMm) { mm -> paperGate.close(); openPaperGate(fallbackMm = mm) }
-                },
-                onView = { format ->
-                    dialog.dismiss()
-                    remember(setOf(format))
-                    applyPaperGate(p)
+        }
+        fun remember(selected: Set<String>) =
+            saveListToFile(fileTypes.map { it.removePrefix(".").uppercase() in selected })
+        fun act(selected: Set<String>, action: (com.jpaver.trianglelist.datamanager.PaperGateParams) -> Unit) {
+            remember(selected)
+            passPaperGateWith(state.form) {
+                val p = passedPaperGate() ?: return@passPaperGateWith
+                dialog.dismiss()
+                applyPaperGate(p)
+                action(p)
+            }
+        }
+        dialog.setView(com.jpaver.trianglelist.preview.createPaperOutputView(
+            context = this,
+            state = state,
+            strings = strings,
+            onFormChange = { refreshPages(delayMs = 500) },
+            onView = { format ->
+                act(setOf(format)) { p ->
                     when (format) {
                         "DXF" -> viewDxfPages(p.textSizeMm)
                         "PDF" -> viewPdf()
                         "XLSX" -> viewXlsx()
                     }
-                },
-                onShare = { selected ->
-                    dialog.dismiss()
-                    remember(selected)
-                    applyPaperGate(p)
+                }
+            },
+            onShare = { selected ->
+                act(selected) { p ->
                     val files = PaperOutput.formats.filter { it in selected }.map { strDateRosenname(".${it.lowercase()}") }
                     shareFiles.clear(); shareFiles.addAll(files)
                     withShareUris(files, p.textSizeMm, ::launchShareChooser)
-                },
-                onSave = { selected ->
-                    dialog.dismiss()
-                    remember(selected)
+                }
+            },
+            onSave = { selected ->
+                act(selected) {
                     pendingSaves.clear()
                     pendingSaves.addAll(PaperOutput.formats.filter { it in selected })
                     saveThroughPaperGate(pendingSaves.removeFirst())
-                },
-                onCancel = { dialog.dismiss() },
-            ))
-            // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
-            dialog.window?.decorView?.let { decor ->
-                decor.setViewTreeLifecycleOwner(this@MainActivity)
-                decor.setViewTreeSavedStateRegistryOwner(this@MainActivity)
-            }
-            dialog.show()
+                }
+            },
+            onCancel = { dialog.dismiss() },
+        ))
+        // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
+        dialog.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
         }
+        dialog.setOnDismissListener {
+            previewJob?.cancel()
+            // 閉じる時も図面名は残す (打った工事名を捨てない)
+            applyPaperOutputForm(state.form)
+            if (paperOutputState === state) paperOutputState = null
+        }
+        paperOutputState = state
+        dialog.show()
+        refreshPages(delayMs = 0)
     }
 
-    /** 関門を通っていればその設定ですぐ保存先を選ばせ、通っていなければ関門を開く。 */
+    /** 関門を通っていればその設定ですぐ保存先を選ばせ、通っていなければ図面出力ダイアログを開く。 */
     internal fun saveThroughPaperGate(format: String) {
-        val p = passedPaperGate() ?: return openPaperGate(format)
+        val p = passedPaperGate() ?: return openPaperOutput(format)
         applyPaperGate(p)
         if (format == "PDF") { launchIntentToSavePdf(); return }
         val ext = ".${format.lowercase()}"
@@ -1287,69 +1340,7 @@ class MainActivity : AppCompatActivity(),
         saveContent.launch(Pair(mimeType, strDateRosenname(fileExtension)))
     }
 
-    private fun showDialogInputZumenTitles( title: String, onComplete: () -> Unit ) {
-        // 入力に関する情報をリストで管理
-        val inputs = listOf(
-            Pair(getString(R.string.inputcname), koujiname),
-            Pair(getString(R.string.inputdname), rosenname),
-            Pair(getString(R.string.inputaname), gyousyaname),
-            Pair(getString(R.string.inputdnum), zumennum)
-        )
 
-        // 再帰的にダイアログを表示する関数
-        fun showInputDialogRecursively(index: Int = 0) {
-            if (index >= inputs.size) {
-                onComplete() // 全ての入力が完了したらonCompleteを実行
-                return
-            }
-
-            val (message, prefillText) = inputs[index]
-            showInputDialog(
-                title,
-                message = message,
-                prefillText = prefillText,
-                onInputReceived = { input ->
-                    if(input == "notuse"){
-                        onComplete()
-                        return@showInputDialog
-                    }
-                    // 入力された値を適切な変数に格納
-                    when (index) {
-                        0 -> koujiname = input
-                        1 -> rosenname = input
-                        2 -> gyousyaname = input
-                        3 -> zumennum = input
-                    }
-                    // 次の入力ダイアログを表示
-                    showInputDialogRecursively(index + 1)
-                }
-            )
-        }
-
-        // 最初のダイアログを表示
-        showInputDialogRecursively()
-    }
-
-    private fun showInputDialog(title: String, message: String, prefillText: String?, onInputReceived: (String) -> Unit) {
-        val inputForm = EditText(this).apply {
-            hint = message
-            filters = arrayOf(InputFilter.LengthFilter(50))
-            setText(prefillText)
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage(message)
-            .setView(inputForm)
-            .setPositiveButton("OK") { _, _ ->
-                onInputReceived(inputForm.text.toString())
-            }
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("NotUse"){ _, _ ->
-                onInputReceived("notuse")
-            }
-            .show()
-    }
 
     private fun launchIntentToSavePdf() {
         fileType =
@@ -1416,94 +1407,7 @@ class MainActivity : AppCompatActivity(),
     private fun appDxfTextSizeMm(): Float? =
         prefSetting.getFloat(PREF_DXF_TEXT_SIZE_MM, 0f).takeIf { it.isFinite() && it >= 1.8f }
 
-    /**
-     * 寸法の紙面サイズを選ぶ。[currentMm] は関門で決めた紙面の mm (画面は紙面に合わせ済みで、画面からは求めない)。
-     * [then] には OK の後の紙面の mm を渡す (選び直さなければ [currentMm])。
-     */
-    private fun showDrawingTextSizeDialog(currentMm: Float? = null, then: ((Float?) -> Unit)? = null) {
-        val denominator = trianglelist.getPrintScale(1f) * 100f
-        if (denominator <= 0f) return
-        val ladder = TextSizePolicy.PAPER_MM_LADDER
-        val current = currentMm ?: TextSizePolicy.modelSizeToPaperMm(myview.drawingTextScale(), denominator)
-        val labels = ladder.map { mm ->
-            val jis = if (mm == TextSizePolicy.DIMENSION_PAPER_MM) " (JIS 標準)" else ""
-            "%.1f mm%s".format(mm, jis)
-        }.toTypedArray()
-        val checked = ladder.indices.minByOrNull { kotlin.math.abs(ladder[it] - current) } ?: 0
-        var screenChoice: Int? = null
 
-        val initialDxfMm = currentDoc.textSizeMm ?: appDxfTextSizeMm()
-        val dxfSizes = (listOf(1.8f) + ladder + listOfNotNull(initialDxfMm)).distinct().sorted()
-        val initialDxfChoice = dxfSizes.indexOf(initialDxfMm ?: 2.5f)
-        val specifyDxfSize = CheckBox(this).apply {
-            setText(R.string.dxf_specify_text_size)
-            isChecked = initialDxfMm != null
-        }
-        val dxfSize = Spinner(this).apply {
-            contentDescription = getString(R.string.dxf_text_size)
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                dxfSizes.map { getString(R.string.dxf_text_size_mm, it) },
-            )
-            setSelection(initialDxfChoice)
-            isEnabled = specifyDxfSize.isChecked
-        }
-        specifyDxfSize.setOnCheckedChangeListener { _, enabled -> dxfSize.isEnabled = enabled }
-        val dxfControls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val padding = (24 * resources.displayMetrics.density).roundToInt()
-            setPadding(padding, 0, padding, 0)
-            addView(specifyDxfSize)
-            addView(dxfSize)
-        }
-
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("寸法の紙面サイズ (1:%d)".format(denominator.toInt()))
-            .setSingleChoiceItems(labels, checked) { _, which -> screenChoice = which }
-            .setView(dxfControls)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                screenChoice?.let {
-                    myview.setDrawingTextScale(TextSizePolicy.paperMmToModelSize(ladder[it], denominator))
-                    myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
-                    myview.invalidate()
-                }
-                val dxfChoice = dxfSize.selectedItemPosition
-                if (specifyDxfSize.isChecked != (initialDxfMm != null) || dxfChoice != initialDxfChoice) {
-                    val mm = dxfSizes.getOrNull(dxfChoice).takeIf { specifyDxfSize.isChecked }
-                    currentDoc = currentDoc.copy(textSizeMm = mm)
-                    prefSetting.edit {
-                        if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
-                    }
-                }
-                setTitles()
-                flushAutosave()
-                then?.invoke(screenChoice?.let { ladder[it] } ?: currentMm)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun chooseDxfTextSize(onSelected: (Float?) -> Unit) {
-        val csvMm = currentDoc.textSizeMm
-        val appMm = appDxfTextSizeMm()
-        if (csvMm == null || appMm == null) {
-            onSelected(csvMm ?: appMm)
-            return
-        }
-
-        val labels = arrayOf(
-            getString(R.string.dxf_text_size_csv, csvMm),
-            getString(R.string.dxf_text_size_app, appMm),
-        )
-        var selected = csvMm
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.dxf_text_size)
-            .setSingleChoiceItems(labels, 0) { _, which -> selected = if (which == 0) csvMm else appMm }
-            .setPositiveButton(android.R.string.ok) { _, _ -> onSelected(selected) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
 
     private fun drawingTextSizeLabel(): String {
         val denominator = trianglelist.getPrintScale(1f) * 100f
@@ -3010,13 +2914,6 @@ class MainActivity : AppCompatActivity(),
 
 
     //region File Share
-    private fun createNumberInputEditText(): EditText {
-        return EditText(this).apply {
-            hint = getString(R.string.hintInputTriNumber)
-            filters = arrayOf(InputFilter.LengthFilter(3))
-            setText(drawingStartNumber.toString())
-        }
-    }
 
     private fun createFileName(filePrefix: String): String {
         return "$rosenname ${LocalDate.now()} $filePrefix"

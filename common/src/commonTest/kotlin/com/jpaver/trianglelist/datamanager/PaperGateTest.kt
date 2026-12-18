@@ -2,6 +2,8 @@ package com.jpaver.trianglelist.datamanager
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 /**
@@ -72,5 +74,33 @@ class PaperGateTest {
         gate.pass(decided, keyOf("A")(decided))
         gate.close()
         assertNull(gate.decidedTextSizeMm)
+    }
+
+    /**
+     * 開始番号は番号丸の数字だけを変え、紙面 (配置・割り付け) は変えない。開始番号だけを変えた時は
+     * 関門を通ったまま新しい番号を持つ (無料版に比較を出し直さない)。アプリの鍵は開始番号を含まない。
+     */
+    @Test
+    fun changingOnlyTheStartNumber_keepsTheGatePassed() {
+        val gate = PaperGate()
+        val key = { p: PaperGateParams -> "A|${p.copy(startNumber = 0)}" }
+        gate.pass(free, key(free))
+        gate.renumber(7)
+        assertEquals(free.copy(startNumber = 7), gate.current(key))
+    }
+
+    @Test
+    fun renumber_beforePassing_doesNothing() {
+        val gate = PaperGate()
+        gate.renumber(7)
+        assertNull(gate.current(keyOf("A")))
+    }
+
+    @Test
+    fun sameLayout_ignoresOnlyTheStartNumber() {
+        assertTrue(free.sameLayout(free.copy(startNumber = 9)))
+        assertFalse(free.sameLayout(pass))
+        assertFalse(free.sameLayout(free.copy(reverse = true)))
+        assertFalse(free.sameLayout(free.copy(textSizeMm = 2.5f)))
     }
 }

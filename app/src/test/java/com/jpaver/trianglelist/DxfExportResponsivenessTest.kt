@@ -75,7 +75,7 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
 
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
 
-    private fun idleMain() = shadowOf(Looper.getMainLooper()).idle()
+    private fun idleMain() = shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
 
     /** 次に開かれた画面 (権限の要求は飛ばす)。 */
     private fun nextScreen(shadow: org.robolectric.shadows.ShadowActivity): org.robolectric.shadows.ShadowActivity.IntentForResult? {
@@ -394,18 +394,25 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
             activity.fileTypes.joinToString("\n") { (it.substring(1).uppercase() in format.split("+")).toString() }
         )
         val shadow = shadowOf(activity)
-        // 入口は画面左の出力ボタン 1 つ。関門の質問に答えると図面出力ダイアログが出るので、そのボタンを押す。
+        // 入口は画面左の出力ボタン 1 つ。図面出力ダイアログがすぐ出るので、そのボタンを押す。
         val button = activity.findViewById<android.view.View>(R.id.fab_output)
-        fun press() { check(button.performClick()) }
+        fun <T> checkResponsive(action: () -> T): T {
+            val start = System.nanoTime()
+            val result = action()
+            val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            assertTrue("$route で画面が $ms ms 停止", ms < 2000)
+            return result
+        }
         val label = activity.getString(action)
         // 図面出力ダイアログは Compose で描く。Robolectric では Compose の初回だけ数秒かかるので、
         // 同じ画面を単体で一度出して閉じ、温めてから計測する。
         run {
             val warm = AlertDialog.Builder(activity).create()
+            val form = com.jpaver.trianglelist.datamanager.PaperOutputForm("1", false, "", "", "", "1/1", null)
             warm.setView(com.jpaver.trianglelist.preview.createPaperOutputView(
-                context = activity, pages = emptyList(), initialSelection = setOf("DXF"),
+                context = activity, state = com.jpaver.trianglelist.preview.PaperOutputState(form, setOf("DXF")).apply { pages = emptyList() },
                 strings = com.jpaver.trianglelist.preview.PaperOutputStrings(),
-                onChangeSettings = {}, onTextSize = {}, onView = {}, onShare = {}, onSave = {}, onCancel = {},
+                onFormChange = {}, onView = {}, onShare = {}, onSave = {}, onCancel = {},
             ))
             warm.window?.decorView?.let { decor ->
                 decor.setViewTreeLifecycleOwner(activity)
@@ -418,30 +425,32 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
             idleMain()
             val dialog = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing } ?: return false
             val root = dialog.window?.decorView ?: return false
-            // 関門で作った紙面は保持されていて、すぐ書き終わってしまう。保持を捨てて紙面を作り直す重い場合を測る
+            // 関門で作った紙面を保持していると書き出しはすぐ終わる。押した時の関門が紙面を作り直して保持するので、
+            // 保持そのものを止めて、書き出しが紙面を作り直す重い場合を測る
             // (画面を止めないこと・書き出し中の作り直しで落ちないことを見るため)。
             activity.paperLayouts.invalidate()
-            return clickComposeButton(root, label).also { if (it) idleMain() }
+            activity.paperLayouts.capacity = 0
+            return checkResponsive { clickComposeButton(root, label) }.also { if (it) idleMain() }
         }
-        var start = System.nanoTime()
-        press()
+        checkResponsive { check(button.performClick()) }
         val preparingPreview = activity.getString(R.string.drawing_preparing_preview)
         repeat(10) {
-            val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-            assertTrue("$route で画面が $ms ms 停止", ms < 2000)
             // 失敗の表示を確認ダイアログと取り違えて OK で閉じない
             if (progressShown(activity)) return
             if (message() == preparingPreview) {
                 waitFor(30_000) { message() != preparingPreview }
                 check(message() != preparingPreview) { "$route の紙面プレビューの準備が完了しない" }
+                // 関門を通るとそのまま書き出しが始まるので、書き出し中の表示から見直す
+                return@repeat
             }
-            start = System.nanoTime()
             val screen = nextScreen(shadow)
             if (screen != null) {
                 check(screen.intent.action == Intent.ACTION_CREATE_DOCUMENT)
                 out.createNewFile()
-                shadow.receiveResult(screen.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(out)))
-            } else check(pressOutputButton() || pressOk()) { "$route の書き出しが始まらない: ${message()}" }
+                checkResponsive {
+                    shadow.receiveResult(screen.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(out)))
+                }
+            } else check(pressOutputButton() || checkResponsive { pressOk() }) { "$route の書き出しが始まらない: ${message()}" }
         }
         error("$route のダイアログが閉じない")
     }
