@@ -104,18 +104,21 @@ object LabelArrange {
         fixedFlags: Map<Int, CollisionField> = emptyMap(),
         viewRight: (Int) -> com.example.trilib.PointXY? = { null },
         solver: PlacementSolver? = null,
+        movable: Set<Int>? = null,
+        allowExtraClearance: Boolean = false,
     ) {
         if (textSize <= 0f) return
-        LabelArrangeReset.reset(list)
+        LabelArrangeReset.reset(list, movable)
         if (!enabled) {
             LabelArrangeReset.applyLegacyHorizontal(list)
             return
         }
         val number = com.jpaver.trianglelist.datamanager.ExportWork.timeActive(
-            com.jpaver.trianglelist.datamanager.ExportWork.NUMBER_ESCAPE) { NumberCircleEscape.solve(list, textSize) }
+            com.jpaver.trianglelist.datamanager.ExportWork.NUMBER_ESCAPE) { NumberCircleEscape.solve(list, textSize, movable = movable) }
         NumberCircleEscape.apply(list, number)
         // 寸法値は候補 × 費用の最小化で決める (ADR 0012)
-        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA, fixedFlags = fixedFlags, viewRight = viewRight, solver = solver))
+        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, seamSideA = seamSideA, fixedFlags = fixedFlags,
+            viewRight = viewRight, solver = solver, movable = movable, allowExtraClearance = allowExtraClearance))
     }
 
     /**

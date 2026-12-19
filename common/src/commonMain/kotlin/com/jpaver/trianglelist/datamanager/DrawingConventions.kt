@@ -43,6 +43,8 @@ data class DrawingConventions(
     val singleBandPerSheet: Boolean = false,
     // SIMPLE で三角形の頂点の外形に足す、寸法・番号丸・旗の張り出し (寸法文字の紙面の高さ × 係数)。
     val routeInkMarginFactor: Double = 8.0,
+    // 余裕のある詳細帯で試す文字高。null なら指定された文字高だけを使う。
+    val preferredDetailBandTextMm: Float? = 3.0f,
 ) {
     fun routeInkMarginMm(dimensionTextPaperMm: Double): Double = dimensionTextPaperMm * routeInkMarginFactor
 

@@ -39,6 +39,7 @@ sealed interface DrawPrim {
         val size: Float,
         val color: Int,
         val scale: Float = 1f,
+        val triangle: Int = 0,
     ) : DrawPrim
 
     data class Text(

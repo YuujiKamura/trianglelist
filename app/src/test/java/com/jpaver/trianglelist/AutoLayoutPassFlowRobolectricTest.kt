@@ -10,7 +10,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.trilib.PointXY
@@ -91,6 +96,12 @@ class AutoLayoutPassFlowRobolectricTest {
             // 関門を通ったら、編集画面の文字サイズと配置は紙面と同じ (段階 3)
             val layout = checkNotNull(act.paperLayoutOfGate())
             assertEquals(layout.screenTextSize, act.screenTextScale(), 1e-4f)
+            val view = act.findViewById<MyView>(R.id.my_view)
+            val previewScale = 9f
+            val previewRatio = drawingTextPaintSize(layout.screenTextSize, previewScale) / previewScale
+            for (paint in listOf(view.paintTexS, view.paintBlue, view.paintRed)) {
+                assertEquals(previewRatio, paint.textSize / view.myScale, 1e-4f)
+            }
             for ((num, p) in layout.placements) {
                 val t = act.trianglelist.getBy(num)
                 val mine = com.jpaver.trianglelist.datamanager.LabelPlacement.of(t)
@@ -348,6 +359,113 @@ class AutoLayoutPassFlowRobolectricTest {
                 val store = ProjectOutputSettings(prefs)
                 store.delete(preset.name)
                 assertTrue(store.presets().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun paperPreviewPinchAndPanDoNotAdvanceThePage() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val act = openOutputDialog(scenario, setOf("DXF"))
+            scenario.onActivity {
+                val state = checkNotNull(it.paperOutputState)
+                val page = checkNotNull(state.pages).first()
+                state.pages = listOf(page, page)
+            }
+            val image = composeTestRule.onNodeWithTag("paper_output_page")
+            fun zoom() = image.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+            val normal = act.getString(R.string.paper_output_zoom, 100)
+            assertEquals(normal, zoom())
+            image.performTouchInput {
+                val start = (width * 0.08f).coerceAtMost(height * 0.2f)
+                val end = start * 3
+                pinch(center - Offset(start, 0f), center - Offset(end, 0f),
+                    center + Offset(start, 0f), center + Offset(end, 0f))
+            }
+            val enlarged = zoom()
+            assertTrue("Pinch did not zoom the page", enlarged != normal)
+            image.performTouchInput {
+                swipe(center, center + Offset(0f, height * 0.25f))
+            }
+            assertEquals(enlarged, zoom())
+            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_page, 1, 2)).assertExists()
+            image.performClick()
+            composeTestRule.onNodeWithText(act.getString(R.string.paper_output_page, 2, 2)).assertExists()
+            assertEquals(normal, zoom())
+        }
+    }
+
+    @Test
+    // Robolectric の Android 16 jar は POI とは別の Commons Compress を同梱する。
+    @org.robolectric.annotation.Config(sdk = [35], shadows = [DxfExportResponsivenessTest.TestFileProvider::class])
+    fun xlsxShortcutOpensTheTableWithoutBuildingPaper() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var activity: MainActivity
+            scenario.onActivity {
+                activity = it
+                setupSplitRoute(it)
+                assertTrue(it.findViewById<View>(R.id.fab_xlsx).performClick())
+            }
+            val shadow = shadowOf(activity)
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15)
+            var chooser: Intent? = null
+            while (chooser == null && System.nanoTime() < deadline) {
+                ShadowLooper.idleMainLooper(32, java.util.concurrent.TimeUnit.MILLISECONDS)
+                chooser = generateSequence { shadow.nextStartedActivity }.firstOrNull { it.action == Intent.ACTION_CHOOSER }
+                if (chooser == null) Thread.sleep(20)
+            }
+            val view = androidx.core.content.IntentCompat.getParcelableExtra(
+                checkNotNull(chooser) {
+                    val errors = org.robolectric.shadows.ShadowLog.getLogsForTag("DrawingExport")
+                        .map { it.throwable?.stackTraceToString() ?: it.msg }
+                    "XLSX viewer did not open: $errors"
+                },
+                Intent.EXTRA_INTENT,
+                Intent::class.java,
+            )
+            assertEquals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", view?.type)
+            assertEquals(0, activity.paperLayouts.computed)
+            assertNull(activity.paperOutputState)
+        }
+    }
+
+    @Test
+    fun paperPlacementSurvivesZoomAndWholeDrawingRotation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                setupSplitRoute(activity)
+                val view = activity.findViewById<MyView>(R.id.my_view)
+                view.showPaperPlacement(listOf(
+                    com.jpaver.trianglelist.datamanager.DrawPrim.Line(PointXY(0f, 0f), PointXY(2f, 1f), 7)
+                ))
+
+                view.onZoomChange(0.2f, 100f, 100f)
+                assertTrue(view.isPaperPlacementVisible)
+                activity.fabRotate(3f, false, false, true)
+                assertTrue(view.isPaperPlacementVisible)
+
+                view.setTriangleList(activity.trianglelist, view.myScale)
+                assertFalse(view.isPaperPlacementVisible)
+            }
+        }
+    }
+
+    @Test
+    fun paperPlacementHitUsesTheDisplayedNumberCircle() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                setupSplitRoute(activity)
+                val view = activity.findViewById<MyView>(R.id.my_view)
+                val center = PointXY(4f, 7f)
+                view.showPaperPlacement(listOf(
+                    com.jpaver.trianglelist.datamanager.DrawPrim.Circle(center, 0.1f, 5, triangle = 2),
+                ))
+                view.pressedInModel = center.scale(view.myScale.toDouble(), -view.myScale.toDouble())
+                assertEquals(2, activity.getTriTapNumber(0.5f))
+                assertEquals(3, view.trianglelist.lastTapSide)
+                view.rotatePaperPlacement(90f)
+                val rotated = center.rotate(PointXY(0f, 0f), 90.0)
+                assertEquals(2, view.paperNumberAt(rotated.scale(view.myScale.toDouble())))
             }
         }
     }

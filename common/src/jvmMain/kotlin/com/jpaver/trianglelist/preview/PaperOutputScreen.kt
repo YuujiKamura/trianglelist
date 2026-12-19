@@ -1,9 +1,12 @@
 package com.jpaver.trianglelist.preview
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,14 +40,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.jpaver.trianglelist.datamanager.PaperOutputForm
+import kotlin.math.roundToInt
 
 /**
  * 図面出力のダイアログ (2026-12-18 ユーザー「図面出力ダイアログを新設して、出力関係のメニュー項目を収める」
@@ -80,7 +91,10 @@ class PaperOutputState(form: PaperOutputForm, formats: Set<String>) {
 data class PaperOutputStrings(
     val title: String = "図面出力",
     val preparing: String = "紙面を作成しています…",
-    val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n (図をタップで次のページ)" },
+    val pageLabel: (Int, Int) -> String = { i, n ->
+        if (n == 1) "1 / 1（ピンチで拡大）" else "$i / $n（タップで次へ・ピンチで拡大）"
+    },
+    val zoomLabel: (Int) -> String = { "拡大率 $it%" },
     val startNumber: String = "開始番号",
     val reverse: String = "逆順",
     val project: String = "工事名",
@@ -146,14 +160,12 @@ fun PaperOutputScreen(
                         }
                     } else if (pages.isNotEmpty()) {
                         val shown = page.coerceIn(0, pages.lastIndex)
-                        Box(
-                            Modifier.fillMaxWidth()
-                                .border(BorderStroke(1.dp, Color(0xFFCCCCCC)))
-                                .clickable { page = (shown + 1) % pages.size }
-                                .testTag("paper_output_page"),
-                        ) {
-                            Image(pages[shown], contentDescription = null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
-                        }
+                        ZoomablePaperPage(
+                            image = pages[shown],
+                            page = shown,
+                            zoomLabel = strings.zoomLabel,
+                            onNext = if (pages.size > 1) ({ page = (shown + 1) % pages.size }) else null,
+                        )
                         Text(strings.pageLabel(shown + 1, pages.size), style = MaterialTheme.typography.caption)
                     }
                     if (state.summary.isNotEmpty()) {
@@ -233,7 +245,10 @@ fun PaperOutputScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onCancel) { Text(strings.cancel) }
                     Spacer(Modifier.width(4.dp))
-                    OutlinedButton(onClick = { onView(selected.single()) }, enabled = valid && PaperOutput.canView(selected)) { Text(strings.view) }
+                    OutlinedButton(
+                        onClick = { onView(selected.single()) },
+                        enabled = PaperOutput.canView(selected) && (valid || selected.single() == "XLSX"),
+                    ) { Text(strings.view) }
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = { onShare(selected) }, enabled = valid && PaperOutput.canShare(selected)) { Text(strings.share) }
                     Spacer(Modifier.width(8.dp))
@@ -241,5 +256,53 @@ fun PaperOutputScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ZoomablePaperPage(
+    image: ImageBitmap,
+    page: Int,
+    zoomLabel: (Int) -> String,
+    onNext: (() -> Unit)?,
+) {
+    var zoom by remember(page) { mutableStateOf(1f) }
+    var offset by remember(page) { mutableStateOf(Offset.Zero) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    fun constrain(point: Offset, scale: Float, size: IntSize): Offset {
+        val xLimit = size.width * (scale - 1f) / 2f
+        val yLimit = size.height * (scale - 1f) / 2f
+        return Offset(point.x.coerceIn(-xLimit, xLimit), point.y.coerceIn(-yLimit, yLimit))
+    }
+    val gesture = rememberTransformableState { zoomChange, panChange, _ ->
+        val next = (zoom * zoomChange).coerceIn(1f, 6f)
+        offset = constrain(offset * (next / zoom) + panChange, next, viewport)
+        zoom = next
+    }
+    val pageTap = if (onNext == null) Modifier else Modifier.clickable(onClick = onNext)
+    Box(
+        Modifier.fillMaxWidth()
+            .clipToBounds()
+            .border(BorderStroke(1.dp, Color(0xFFCCCCCC)))
+            .onSizeChanged { size ->
+                viewport = size
+                offset = constrain(offset, zoom, size)
+            }
+            .transformable(gesture, canPan = { zoom > 1f }, lockRotationOnZoomPan = true)
+            .then(pageTap)
+            .semantics { stateDescription = zoomLabel((zoom * 100).roundToInt()) }
+            .testTag("paper_output_page"),
+    ) {
+        Image(
+            image, contentDescription = null,
+            modifier = Modifier.fillMaxWidth().graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                translationX = offset.x
+                translationY = offset.y
+            },
+            contentScale = ContentScale.FillWidth,
+        )
     }
 }

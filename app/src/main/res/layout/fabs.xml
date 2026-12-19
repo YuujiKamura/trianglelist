@@ -80,6 +80,15 @@
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         style="@style/Fab"
+        android:id="@+id/fab_xlsx"
+        app:fabSize="mini"
+        app:layout_constraintTop_toBottomOf="@id/fab_texminus"
+        app:layout_constraintStart_toStartOf="parent"
+        app:srcCompat="@drawable/xlsx"
+        android:contentDescription="@string/xlsx_quick_view"/>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        style="@style/Fab"
         android:id="@+id/fab_setB"
         app:fabSize="mini"
         app:layout_constraintTop_toTopOf="parent"

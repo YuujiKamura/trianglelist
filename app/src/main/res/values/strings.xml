@@ -104,6 +104,7 @@
     <string name="list_to_up" translatable="false">List Up</string>
     <string name="list_to_down" translatable="false">List Down</string>
     <string name="fill_color" translatable="false">"Change Color "</string>
+    <string name="xlsx_quick_view">面積計算表（XLSX）を開く</string>
     <string name="show_xlsx" translatable="false">View Xlsx</string>
     <string name="increase_text_size" translatable="false">Increase Text Size</string>
     <string name="decrease_text_size" translatable="false">Decrease Text Size</string>
@@ -155,7 +156,9 @@
     <string name="autolayout_pass_title">出力プレビューの比較</string>
     <string name="paper_gate_title">図面出力</string>
     <string name="paper_output_summary">全%1$d枚 ・ 紙面の寸法文字 %2$.1fmm</string>
-    <string name="paper_output_page">%1$d / %2$d (図をタップで次のページ)</string>
+    <string name="paper_output_page">%1$d / %2$d（タップで次へ・ピンチで拡大）</string>
+    <string name="paper_output_single_page">1 / 1（ピンチで拡大）</string>
+    <string name="paper_output_zoom">拡大率 %1$d%%</string>
     <string name="paper_output_start">開始番号</string>
     <string name="paper_output_reverse_label">逆順</string>
     <string name="paper_output_start_error">1 以上の数を入れてください</string>

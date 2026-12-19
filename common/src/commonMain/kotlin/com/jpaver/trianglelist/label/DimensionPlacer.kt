@@ -88,6 +88,7 @@ object DimensionPlacer {
         fixedFlags: Map<Int, CollisionField> = emptyMap(),
         solver: PlacementSolver? = null,
         movable: Set<Int>? = null,
+        allowExtraClearance: Boolean = false,
     ): List<Move> {
         if (textSize <= 0f) return emptyList()
         val h = textSize.toDouble()
@@ -147,7 +148,14 @@ object DimensionPlacer {
                 )
                 val edge = shape.edges()[side]
                 val edgeLen = edge.left.lengthTo(edge.right)
-                val options = if (manual) manualOptions(current.code) else optionsForEdge(edgeLen, baseBox.widthMm, h)
+                val options = if (manual) manualOptions(current.code) else {
+                    val regular = optionsForEdge(edgeLen, baseBox.widthMm, h)
+                    if (!allowExtraClearance) regular else regular + listOf(false, true).flatMap { flipped ->
+                        listOf(4, 6, 8).flatMap { level ->
+                            listOf(0, -2, 2).map { step -> Option(0, level, step, flipped) }
+                        }
+                    }
+                }
                 val wideDir = if (manual) 0 else wideAngleSlideDirection(shape, side)
                 val span = if (side == 0 && !manual && viewRight(num) != null) shape.doubleSectionSpan() else null
                 val baseVertical = shape.dim.autoDimVertical(side)

@@ -899,6 +899,37 @@ class MainActivity : AppCompatActivity(),
         setTitles()
     }
 
+    private fun showPaperPlacementInEditor() {
+        if (layoutPreviewInProgress) return
+        val params = resolvePaperParams(currentPaperOutputForm()) ?: return
+        val snapshot = drawingSnapshot(params)
+        val revision = myview.paperDrawingRevision
+        val before = paperLayouts.computed
+        val started = System.nanoTime()
+        layoutPreviewInProgress = true
+        lifecycleScope.launch {
+            val layout = try {
+                withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        runCatching { heldPaperLayout(snapshot) }.getOrNull()
+                    }
+                }
+            } finally {
+                layoutPreviewInProgress = false
+            }
+            if (myview.paperDrawingRevision != revision || isFinishing || isDestroyed) return@launch
+            val ink = layout?.editorPaperPrimitives.orEmpty()
+            val layoutMs = (System.nanoTime() - started) / 1e6
+            if (ink.isEmpty()) {
+                showToast("表示できる路線の紙面配置がありません")
+                return@launch
+            }
+            val applyStarted = System.nanoTime()
+            myview.showPaperPlacement(ink)
+            Log.d("PaperEditor", "layout ms=$layoutMs computed=${paperLayouts.computed - before} apply ms=${(System.nanoTime() - applyStarted) / 1e6}")
+        }
+    }
+
     /** 関門を通った紙面 (確認用)。保持から返すので計算し直さない。 */
     internal fun paperLayoutOfGate(): com.jpaver.trianglelist.datamanager.PaperLayout? =
         passedPaperGate()?.let { heldPaperLayout(drawingSnapshot(it)) }
@@ -931,7 +962,11 @@ class MainActivity : AppCompatActivity(),
         val strings = com.jpaver.trianglelist.preview.PaperOutputStrings(
             title = getString(R.string.paper_gate_title),
             preparing = getString(R.string.drawing_preparing_preview),
-            pageLabel = { i, n -> getString(R.string.paper_output_page, i, n) },
+            pageLabel = { i, n ->
+                if (n == 1) getString(R.string.paper_output_single_page)
+                else getString(R.string.paper_output_page, i, n)
+            },
+            zoomLabel = { getString(R.string.paper_output_zoom, it) },
             startNumber = getString(R.string.paper_output_start),
             reverse = getString(R.string.paper_output_reverse_label),
             project = getString(R.string.paper_output_project),
@@ -991,11 +1026,16 @@ class MainActivity : AppCompatActivity(),
             strings = strings,
             onFormChange = { refreshPages(delayMs = 500) },
             onView = { format ->
-                act(setOf(format)) { p ->
-                    when (format) {
-                        "DXF" -> viewDxfPages(p.textSizeMm)
-                        "PDF" -> viewPdf()
-                        "XLSX" -> viewXlsx()
+                if (format == "XLSX") {
+                    remember(setOf(format))
+                    dialog.dismiss()
+                    viewXlsx()
+                } else {
+                    act(setOf(format)) { p ->
+                        when (format) {
+                            "DXF" -> viewDxfPages(p.textSizeMm)
+                            "PDF" -> viewPdf()
+                        }
                     }
                 }
             },
@@ -1832,6 +1872,11 @@ class MainActivity : AppCompatActivity(),
         setCommonFabListener(fab_output,false) {
             openPaperOutput()
         }
+        if (BuildConfig.DEBUG) fab_output.setOnLongClickListener {
+            showPaperPlacementInEditor()
+            true
+        }
+        bindingMain.fabTable.fabXlsx.setOnClickListener { viewXlsx() }
     }
 
     private fun whenTriDed(methodFalse:() -> Unit, methodTrue:() -> Unit ){
@@ -1904,10 +1949,16 @@ class MainActivity : AppCompatActivity(),
     fun fabRotate(degrees: Float, bSeparateFreeMode: Boolean, isRotateDedBoxShape: Boolean = true, isGesture: Boolean = false ){
         requestAutosave()
         if(!deductionMode) {
+            val previousAngle = trianglelist.angle
             trianglelist.rotate(PointXY(0f, 0f), degrees, trianglelist.lastTapNumber, bSeparateFreeMode )
             myDeductionList.rotate(PointXY(0f, 0f), -degrees )
-            myview.setTriangleList(trianglelist, viewscale, moveCenter = false, isArrange = !isGesture)
-            myview.setDeductionList(myDeductionList, viewscale)
+            val preservePaper = !bSeparateFreeMode || trianglelist.angle != previousAngle
+            if (preservePaper) myview.rotatePaperPlacement(degrees)
+            myview.setTriangleList(
+                trianglelist, viewscale, moveCenter = false, isArrange = !isGesture,
+                preservePaperPlacement = preservePaper,
+            )
+            myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = preservePaper)
             myview.invalidate()//resetViewToLSTP()
         }
         // ded rotate
@@ -2437,8 +2488,14 @@ class MainActivity : AppCompatActivity(),
         val previousNumber = list.lastTapNumber
         val previousSide = list.lastTapSide
         val point = getPressedInModel()
-        val hit = list.getTapNumber(point, TAPRANGE)
-        if (hit == 0 || list.lastTapSide < 0) {
+        val paperHit = myview.paperNumberAt(point)
+        val hit = if (paperHit != null) {
+            list.lastTapSide = 3
+            list.lastTapNumber = paperHit
+            paperHit
+        } else list.getTapNumber(point, TAPRANGE)
+        if (hit == 0 || list.lastTapSide < 0 || (myview.isPaperPlacementVisible && paperHit == null && list.lastTapSide == 3)) {
+            list.lastTapSide = -1
             nearestEdge(point)?.let { (number, side) ->
                 list.lastTapNumber = number
                 list.lastTapSide = side
@@ -2723,7 +2780,10 @@ class MainActivity : AppCompatActivity(),
         lifecycleScope.launch {
             val ready = withDrawingProgress(getString(R.string.drawing_exporting, "XLSX")) {
                 drawingExport.export(
-                    snapshot = { Triple(trianglelist.clone(), myDeductionList.clone(), rosenname) },
+                    snapshot = {
+                        val route = findViewById<EditText>(R.id.rosenname).text.toString()
+                        Triple(trianglelist.clone(), myDeductionList.clone(), route)
+                    },
                     createWriter = { it },
                     open = { openFileOutput(PRIVATE_FILENAME_XLSX, MODE_PRIVATE) },
                     write = { (triangles, deductions, route), out ->

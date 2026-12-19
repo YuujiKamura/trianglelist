@@ -214,7 +214,7 @@ internal object DxfPreviewRenderer {
                         drawCmds.add { canvas, paint, scale, h ->
                             paint.style = Paint.Style.FILL
                             paint.color = c
-                            paint.textSize = max(5f, th * scale * 1.15f)
+                            paint.textSize = drawingTextPaintSize(th, scale)
                             paint.textAlign = when (ha) {
                                 1, 4 -> Paint.Align.CENTER
                                 2 -> Paint.Align.RIGHT

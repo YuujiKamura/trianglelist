@@ -97,8 +97,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     var lastArrangedTriangles: List<com.jpaver.trianglelist.editmodel.Triangle> = emptyList()
         private set
 
-    /** 路線の書き出しで帯の配置 (scene) を作った回数。SIMPLE は帯の数 + 切り直した数を超えない。 */
+    /** 路線の書き出しで帯の配置 (scene) を作った回数。帯の切り直しや末尾の結合試行も含む。 */
+    internal var editorPaperPrimitives: List<DrawPrim> = emptyList()
+        private set
+
     internal var routeSceneBuilds = 0
+        private set
+    internal var routeTailMergeTrials = 0
+    internal var routeSingleSheetTrials = 0
+    internal var routeTwoBandTrials = 0
         private set
     /** SIMPLE で配置のあとに用紙からはみ出して半分に切り直した回数。 */
     internal var routeResplits = 0
@@ -147,6 +154,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     private fun saveRecorded(work: ExportWork) {
+        editorPaperPrimitives = emptyList()
 
         if (!paperSpaceAutoLayout) {
             saveLegacyModelSpaceFrame()
@@ -203,13 +211,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れ、各区間を置いた用紙の文字の向き (ADR 0011) で
         // 寸法を置き直す (ADR 0012)。向きを変えずに判定すると、回した区間で文字が重なる
-        val arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>) -> Unit = { seamNumbers, rights, fixed ->
+        val arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>, Set<Int>?, Boolean) -> Unit = { seamNumbers, rights, fixed, movable, extraClearance ->
             if (arrangeLabels) work.time(ExportWork.ARRANGE) {
                 val labels = EditList<CycleShape>()
                 shapesForLayout.forEach { labels.add(it) }
                 work.labelArrangeRuns++
                 work.labelArrangeShapes += labels.size()
-                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, fixedFlags = fixed, viewRight = { rights[it] }, solver = placementSolver)
+                LabelArrange.run(labels, textscale_, enabled = true, seamSideA = seamNumbers, fixedFlags = fixed,
+                    viewRight = { rights[it] }, solver = placementSolver, movable = movable, allowExtraClearance = extraClearance)
                 triangles.forEach { it.applyDimTextSize(textscale_) }
             }
         }
@@ -459,6 +468,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 dxfEntity.setActiveLayer("0")
                 dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = allSheetHandles)
                 if (overview != null) drawScene(overview.ink)
+                drawScene(route?.pageLocators?.get(sheet.sheetNumber).orEmpty())
                 repeat(sheet.bands.size) { drawScene(paperSigns.next().paperSigns) }
             }
 
@@ -521,6 +531,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 dxfEntity = DxfEntity(handles, 1f, preciseModelTextHeight = true)
                 try {
                     if (overview != null) drawScene(overview.ink)
+                    drawScene(route?.pageLocators?.get(sheet.sheetNumber).orEmpty())
                     for (band in sheet.bands) {
                         val run = if (route != null) previewRuns.next() else null
                         val factor = 1000.0 * band.paperHeight / band.viewHeight
@@ -732,12 +743,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             zumennum_ = if (sheet.totalSheets > 1) "${sheet.sheetNumber}/${sheet.totalSheets}" else savedZumennum
             printscale_ = (scaleDen / 100.0).toFloat()
 
-            if (sheetIndex == 0 && overview != null) {
+            val location = route?.pageLocators?.get(sheet.sheetNumber)
+            val sheetOverview = if (sheetIndex == 0) overview?.ink else location
+            if (sheetOverview != null) {
                 unitscale_ = scaleDen.toFloat()
                 dxfEntity.setUnitScale(scaleDen.toFloat())
                 activeLayer = "0"
                 dxfEntity.setActiveLayer(activeLayer)
-                drawScene(overview.ink)
+                drawScene(sheetOverview)
             }
 
             for (band in sheet.bands) {
@@ -860,6 +873,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val overview: Overview?,
         /** 番号丸の数字 (並び順の三角形ごと) から割付図を描き直す。割付図が無ければ null。 */
         val overviewFor: ((List<Int>) -> Overview)? = null,
+        val pageLocators: Map<Int, List<DrawPrim>> = emptyMap(),
     ) {
         /** 番号丸の数字を [number] (並び順 → 書く数字) で振り直した書き出し内容。配置と割り付けはそのまま。 */
         fun renumbered(count: Int, number: (Int) -> Int): RouteOutput {
@@ -895,7 +909,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         triangleShift: PointXY,
         upperTitleBottom: Double,
         requestedDen: Double?,
-        arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>) -> Unit,
+        arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>, Set<Int>?, Boolean) -> Unit,
     ): RouteOutput {
         fun center(shape: CycleShape): PointXY {
             val vertices = shape.vertices()
@@ -1175,12 +1189,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 buildScene(indices, angle)
             }
         routeSceneBuilds = 0
+        routeTailMergeTrials = 0
+        routeSingleSheetTrials = 0
+        routeTwoBandTrials = 0
         routeResplits = 0
         lastRouteVertices = vertices
         lastRouteMeasures = emptyList()
-        fun prepareScale(den: Double) {
+        fun prepareScale(den: Double, modelTextSize: Float = dimensionTextModelSize(den)) {
             fixedInk.clear()
-            textscale_ = dimensionTextModelSize(den)
+            textscale_ = modelTextSize
             triangles.forEach { it.applyDimTextSize(textscale_) }
             seamSigns = RouteSeamSigns(conventions, den, WHITE)
             paperUnits = 1000 / den
@@ -1188,7 +1205,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             sceneCache.clear()
         }
         // 帯が決まったら、継ぎ目でもう一度書く A 辺と、各区間を置いた用紙の右で寸法を置き直す (ADR 0011, 0012)
-        fun arrangeFor(bands: List<RouteSimpleLayout.Band>) {
+        fun arrangeFor(bands: List<RouteSimpleLayout.Band>, trialBand: RouteSimpleLayout.Band? = null, extraClearance: Boolean = false) {
             val runOfIndex = IntArray(triangles.size)
             bands.forEachIndexed { run, band -> band.indices.forEach { runOfIndex[it] = run } }
             val seamNumbers = if (!conventions.repeatSeamDimension) emptySet() else parentIndex.withIndex()
@@ -1201,7 +1218,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 band.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
             }
             val fixed = mutableMapOf<Int, CollisionField>()
-            for (band in bands) {
+            for (band in trialBand?.let(::listOf) ?: bands) {
                 val ink = fixedInk.getOrPut(band) { deductionInk(band.indices, band.angle) }
                 if (ink.isEmpty()) continue
                 val field = CollisionField()
@@ -1222,7 +1239,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     for (i in childrenByOwner[index].orEmpty()) fixed[triangles.size + i + 1] = field
                 }
             }
-            arrangeSeams(seamNumbers, rights, fixed)
+            val movable = trialBand?.let { band ->
+                buildSet {
+                    for (index in band.indices) {
+                        add(index + 1)
+                        for (child in childrenByOwner[index].orEmpty()) add(triangles.size + child + 1)
+                    }
+                }
+            }
+            arrangeSeams(seamNumbers, rights, fixed, movable, extraClearance)
             shapeCache.clear()
             sceneCache.clear()
         }
@@ -1230,7 +1255,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             vertices, triangles.indices.filter { triangles[it].name.isNotBlank() }.toSet(),
             paper, outerMarginMm, upperTitleBottom, requestedDen,
             conventions = conventions,
-            prepare = ::prepareScale,
+            prepare = { prepareScale(it) },
             cleanCut = { indices, angle ->
                 if (routeLayoutMode == RouteLayoutMode.FILLET) true else {
                     val next = indices.last + 1
@@ -1276,6 +1301,190 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 return RouteSimpleLayout.Measured(band, core, ink)
             }
             fun RouteSimpleLayout.Measured.fits() = RouteSimpleLayout.fits(mm(ink), area)
+            // 再配置が必要な候補を調べる回数は、切り直しを除いて最大5回。
+            fun canTryArrangements(count: Int = 1) =
+                exportWork.labelArrangeRuns + count <= 5 + exportWork.resplitRounds
+            fun interference(scene: BandScene): IntArray {
+                val field = CollisionField()
+                val labels = mutableMapOf<Int, Pair<DrawPrim.Text, LabelBox>>()
+                val circles = mutableMapOf<Int, DrawPrim.Circle>()
+                (scene.ink + scene.marks).forEachIndexed { index, item ->
+                    when (item) {
+                        is DrawPrim.Line -> field.addEdge(index.toString(), item.p1, item.p2)
+                        is DrawPrim.Circle -> {
+                            field.addCircle(index.toString(), item.center, item.size.toDouble())
+                            circles[index] = item
+                        }
+                        is DrawPrim.Text -> {
+                            val points = routeOutline(item)
+                            if (points.size >= 4) {
+                                val box = LabelBox(points[0].calcMidPoint(points[2]),
+                                    points[0].lengthTo(points[1]), points[1].lengthTo(points[2]), item.angle)
+                                field.addBox(index.toString(), box)
+                                labels[index] = item to box
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                val counts = IntArray(4)
+                val minimumDepth = 0.05 / paperUnits
+                for ((index, label) in labels) {
+                    for (hit in field.query(label.second, index.toString())) {
+                        val circle = circles[hit.id.toInt()]
+                        if (label.first.triangle > 0 && circle?.triangle == label.first.triangle) continue
+                        if (hit.depthMm > minimumDepth) counts[hit.kind.ordinal]++
+                    }
+                }
+                for ((index, circle) in circles) {
+                    counts[3] += field.queryCircle(circle.center, circle.size.toDouble(), index.toString()).count { hit ->
+                        hit.depthMm > minimumDepth && labels[hit.id.toInt()]?.first
+                            ?.let { it.triangle > 0 && it.triangle == circle.triangle } != true
+                    }
+                }
+                return counts
+            }
+            fun planWithDetailText(baseDen: Double, original: List<RouteSimpleLayout.Measured>): RouteLayoutPlanner.Result {
+                fun plan(items: List<RouteSimpleLayout.Measured>) =
+                    RouteSimpleLayout.routePlan(baseDen, paper, usable, conventions, items)
+                var baseline = plan(original)
+                val bands = original.map { it.band }
+                val accepted = original.toMutableList()
+                if (requestedDen == null && !conventions.singleBandPerSheet &&
+                    original.size == 3 && baseline.plan.sheets.size <= 2
+                ) {
+                    val scales = PaperLayoutPlanner.STANDARD_SCALES.filter {
+                        it in 100.0..minOf(150.0, conventions.denseRouteScaleLimit, conventions.routeScaleLimit)
+                    }
+                    val candidates = RouteSimpleLayout.twoBandCandidates(vertices, usable, conventions.bandGapMm, scales)
+                    if (candidates.isNotEmpty()) {
+                        val savedScenes = prebuilt.toMap()
+                        val savedMeasures = lastRouteMeasures
+                        val baselineHits = IntArray(4)
+                        for (item in original) {
+                            paperUnits = 1000.0 / (item.scaleDen ?: baseDen)
+                            interference(savedScenes.getValue(item.band)).forEachIndexed { kind, count ->
+                                baselineHits[kind] += count
+                            }
+                        }
+                        for (candidate in candidates) {
+                            if (!canTryArrangements(candidate.size)) break
+                            val trialBands = candidate.map { it.first }
+                            val measured = mutableListOf<RouteSimpleLayout.Measured>()
+                            val trialHits = IntArray(baselineHits.size)
+                            for ((band, scale) in candidate) {
+                                routeTwoBandTrials++
+                                prepareScale(scale)
+                                arrangeFor(trialBands, band, extraClearance = true)
+                                val item = measure(band).copy(scaleDen = scale)
+                                if (!item.fits()) break
+                                interference(prebuilt.getValue(band)).forEachIndexed { kind, count ->
+                                    trialHits[kind] += count
+                                }
+                                measured += item
+                            }
+                            if (measured.size == 2 && trialHits.indices.all { trialHits[it] <= baselineHits[it] }) {
+                                val chosenDen = candidate.minOf { it.second }
+                                val result = RouteSimpleLayout.routePlan(chosenDen, paper, usable, conventions, measured)
+                                if (result.plan.sheets.size == 1) {
+                                    prepareScale(chosenDen)
+                                    return result
+                                }
+                            }
+                            prebuilt.clear()
+                            prebuilt.putAll(savedScenes)
+                            lastRouteMeasures = savedMeasures
+                        }
+                        prepareScale(baseDen)
+                    }
+                }
+                if (requestedDen == null && !conventions.singleBandPerSheet &&
+                    baseline.plan.sheets.size == 2 && original.size <= 3
+                ) {
+                    // 1枚になる場合に限り、1/50などの詳細帯を1/100で置き直す。
+                    val trials = original.indices.filter { index ->
+                        val item = original[index]
+                        // 短辺・高さは初期割付の目安。外へ配置した注記も含めた実測で判定する。
+                        (item.scaleDen ?: baseDen) < 100.0
+                    }
+                    if (trials.isNotEmpty() && canTryArrangements(trials.size)) {
+                        val scenes = trials.associateWith { prebuilt.getValue(original[it].band) }
+                        val measurements = lastRouteMeasures
+                        for (index in trials) {
+                            routeSingleSheetTrials++
+                            val item = original[index]
+                            val previousMeasures = lastRouteMeasures
+                            paperUnits = 1000.0 / (item.scaleDen ?: baseDen)
+                            val before = interference(scenes.getValue(index))
+                            prepareScale(100.0)
+                            arrangeFor(bands, item.band)
+                            val candidate = measure(item.band).copy(scaleDen = 100.0)
+                            val after = interference(prebuilt.getValue(item.band))
+                            val originalHeight = RouteSimpleLayout.bandPaperSize(item.ink, item.scaleDen ?: baseDen).second
+                            val candidateHeight = RouteSimpleLayout.bandPaperSize(candidate.ink, 100.0).second
+                            if (candidateHeight < originalHeight && candidate.fits() &&
+                                after.indices.all { after[it] <= before[it] }
+                            ) {
+                                accepted[index] = candidate
+                            } else {
+                                prebuilt[item.band] = scenes.getValue(index)
+                                lastRouteMeasures = previousMeasures
+                            }
+                        }
+                        val candidate = plan(accepted)
+                        if (candidate.plan.sheets.size == 1) {
+                            baseline = candidate
+                        } else {
+                            for ((index, scene) in scenes) prebuilt[original[index].band] = scene
+                            lastRouteMeasures = measurements
+                            original.forEachIndexed { index, item -> accepted[index] = item }
+                        }
+                        prepareScale(baseDen)
+                    }
+                }
+                val preferred = conventions.preferredDetailBandTextMm
+                    ?.takeIf { requestedDen == null && it.isFinite() && it > textMm } ?: return baseline
+                val heights = listOf(preferred, 2.8f).distinct().filter { it <= preferred && it > textMm }
+                val rows = baseline.plan.sheets.map { it.bands.size }
+                var result = baseline
+                var first = 0
+                var tried = false
+                for (rowCount in rows) {
+                    val indices = first until first + rowCount
+                    first += rowCount
+                    if (rowCount < 2) continue
+                    for (index in indices) {
+                        val item = accepted[index]
+                        val scale = item.scaleDen ?: baseDen
+                        if (scale > 100.0) continue
+                        val originalScene = prebuilt.getValue(item.band)
+                        val measurements = lastRouteMeasures
+                        tried = true
+                        paperUnits = 1000.0 / scale
+                        val before = interference(originalScene)
+                        for (height in heights) {
+                            if (!canTryArrangements()) break
+                            prepareScale(scale, (height * scale / 1000.0).toFloat())
+                            arrangeFor(bands, item.band)
+                            val candidate = measure(item.band).copy(scaleDen = scale)
+                            accepted[index] = candidate
+                            val candidatePlan = if (candidate.fits()) plan(accepted) else null
+                            val after = interference(prebuilt.getValue(item.band))
+                            if (candidatePlan != null && candidatePlan.plan.sheets.map { it.bands.size } == rows &&
+                                after.indices.all { after[it] <= before[it] }
+                            ) {
+                                result = candidatePlan
+                                break
+                            }
+                            prebuilt[item.band] = originalScene
+                            lastRouteMeasures = measurements
+                            accepted[index] = item
+                        }
+                    }
+                }
+                if (tried) prepareScale(baseDen)
+                return result
+            }
             // 縮尺が混在しても、全帯の境界を使って継ぎ目の寸法を配置する。
             tailrec fun settle(
                 groups: List<Pair<RouteSimpleLayout.Band, Double>>,
@@ -1310,6 +1519,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             if (requestedDen == null) {
                 val limit = minOf(den, wholeLimit)
                 for ((candidate, band) in RouteSimpleLayout.singleBandCandidates(vertices, area, limit)) {
+                    if (!canTryArrangements(2)) break
                     if (candidate == den && cuts.size == 1) break
                     val prevMeasures = lastRouteMeasures
                     prepareScale(candidate)
@@ -1326,46 +1536,80 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val groups = if (mixed) RouteSimpleLayout.groupedCuts(vertices, limits, area, margin, conventions)
                 else cuts.map { it to den }
             val settled = settle(groups, emptyMap())
-            if (mixed) {
-                val base = groups.minOf { it.second }
-                prepareScale(base)
-                return RouteSimpleLayout.routePlan(base, paper, usable, conventions, settled)
-            }
             val packingScales = RouteSimpleLayout.packingScales(wholeLimit, den, conventions)
-            fun tryMergeLastSpilledBand(items: List<RouteSimpleLayout.Measured>): List<RouteSimpleLayout.Measured>? {
-                if (items.size < 2) return null
+            fun tryFitLastSpilledBand(items: List<RouteSimpleLayout.Measured>): List<RouteSimpleLayout.Measured>? {
+                if (conventions.singleBandPerSheet || items.size < 2) return null
                 val availW = usable.right - usable.left
                 val availH = usable.top - usable.bottom
                 val gap = conventions.bandGapMm
-                val pages = RouteSimpleLayout.routeSheets(items, availH, gap) {
-                    RouteSimpleLayout.bandPaperSize(it.ink, it.scaleDen ?: den).second
-                }
+                fun height(item: RouteSimpleLayout.Measured) =
+                    RouteSimpleLayout.bandPaperSize(item.ink, item.scaleDen ?: den).second
+                val pages = RouteSimpleLayout.routeSheets(items, availH, gap, ::height)
                 if (pages.size < 2 || pages.last().size != 1) return null
                 val prevSheet = pages[pages.lastIndex - 1]
                 val prev = prevSheet.last()
-                val spilled = pages.last().single()
-                val mergedRange = prev.band.indices.first..spilled.band.indices.last
-                val mergedBand = RouteSimpleLayout.Band(mergedRange, RouteSimpleLayout.bandAngle(vertices, mergedRange))
-                val candidateBands = items.dropLast(2).map { it.band } + mergedBand
+                val spill = pages.last().single()
+                val range = prev.band.indices.first..spill.band.indices.last
+                val prefix = items.dropLast(2)
                 val others = prevSheet.dropLast(1)
-                val usedOtherH = if (others.isEmpty()) 0.0 else {
-                    others.sumOf { RouteSimpleLayout.bandPaperSize(it.ink, it.scaleDen ?: den).second } + gap * others.size
-                }
-                val availForMergedH = availH - usedOtherH
-                for (candDen in packingScales) {
-                    prepareScale(candDen)
-                    arrangeFor(candidateBands)
-                    val m = measure(mergedBand).copy(scaleDen = candDen)
-                    val (mw, mh) = RouteSimpleLayout.bandPaperSize(m.ink, candDen)
-                    if (mw <= availW && mh <= availForMergedH) {
-                        prepareScale(den)
-                        return items.dropLast(2) + m
+                val availableHeight = availH - others.sumOf(::height) - gap * others.size
+                val scales = if (mixed) listOf(prev.scaleDen ?: den) else packingScales
+                scaleLoop@ for (candidateScale in scales) {
+                    if (mixed && candidateScale > spill.band.indices.minOf { limits[it] }) continue
+                    val candidates = when {
+                        !mixed -> listOf(RouteSimpleLayout.Band(range, RouteSimpleLayout.bandAngle(vertices, range)))
+                        candidateScale > range.minOf { limits[it] } -> emptyList()
+                        else -> RouteSimpleLayout.tailMergeCandidates(
+                            vertices, range, candidateScale, PaperLayoutPlanner.PaperRect(0.0, availW, 0.0, availableHeight),
+                        ).toList()
+                    }
+                    val spillHeight = availableHeight - height(prev) - gap
+                    val resizeSpill = mixed && candidateScale > (spill.scaleDen ?: den) && spillHeight > 0
+                    if (candidates.isEmpty() && !resizeSpill) continue
+                    val previousMeasures = lastRouteMeasures
+                    prepareScale(candidateScale)
+                    fun tryBand(
+                        band: RouteSimpleLayout.Band,
+                        unchanged: List<RouteSimpleLayout.Measured>,
+                        roomHeight: Double,
+                    ): List<RouteSimpleLayout.Measured>? {
+                        val originalScene = prebuilt[band]
+                        val trialShapes = if (mixed) band.indices.flatMap { index ->
+                            listOf(triangles[index]) + childrenByOwner[index].orEmpty().map { children[it] }
+                        } else emptyList()
+                        val original = trialShapes.map(LabelPlacement::of)
+                        arrangeFor(unchanged.map { it.band } + band, band.takeIf { mixed })
+                        if (mixed) routeTailMergeTrials++
+                        val measured = measure(band).copy(scaleDen = candidateScale)
+                        val (width, height) = RouteSimpleLayout.bandPaperSize(measured.ink, candidateScale)
+                        if (width <= availW && height <= roomHeight) {
+                            if (!mixed) prepareScale(den)
+                            return unchanged + measured
+                        }
+                        if (mixed) {
+                            trialShapes.zip(original).forEach { (shape, placement) -> placement.applyTo(shape) }
+                            if (originalScene == null) prebuilt.remove(band) else prebuilt[band] = originalScene
+                            lastRouteMeasures = previousMeasures
+                        }
+                        return null
+                    }
+                    for (band in candidates) {
+                        if (!canTryArrangements(2)) break@scaleLoop
+                        tryBand(band, prefix, availableHeight)?.let { return it }
+                    }
+                    if (resizeSpill && canTryArrangements(2)) {
+                        tryBand(spill.band, items.dropLast(1), spillHeight)?.let { return it }
                     }
                 }
-                if (packingScales.isNotEmpty()) prepareScale(den)
+                if (!mixed && scales.isNotEmpty()) prepareScale(den)
                 return null
             }
-            val merged = if (requestedDen == null) tryMergeLastSpilledBand(settled) else null
+            val merged = if (requestedDen == null) tryFitLastSpilledBand(settled) else null
+            if (mixed) {
+                val base = groups.minOf { it.second }
+                prepareScale(base)
+                return planWithDetailText(base, merged ?: settled)
+            }
             val fitted = when {
                 merged != null -> merged
                 requestedDen == null -> RouteSimpleLayout.fitBandsToSheets(settled, den, usable, conventions, packingScales)
@@ -1388,7 +1632,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             }
             if (changedDens.isNotEmpty()) prepareScale(den)
             val adjusted = fitted.map { remeasured[it.band] ?: it }
-            return RouteSimpleLayout.routePlan(den, paper, usable, conventions, adjusted)
+            return planWithDetailText(den, adjusted)
         }
         val route = if (conventions.routePacking == RoutePacking.PACKED) {
             packedRoute().also { result ->
@@ -1410,9 +1654,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 route.plan.sheets.mapIndexed { i, page -> page.copy(layoutName = "Layout${i + 2}", sheetNumber = i + 2, totalSheets = total) }
         }
         val runSheets = sheets.flatMap { sheet -> sheet.bands.map { sheet.sheetNumber } }
+        val locators = if (overview == null) emptyMap() else routePageLocators(vertices, route, runSheets, usable)
         val runOf = IntArray(triangles.size).also { owner ->
             route.placements.forEachIndexed { run, placement -> placement.indices.forEach { owner[it] = run } }
         }
+        val editorInk = mutableListOf<DrawPrim>()
         var nextRun = 0
         var activeSignDen = route.plan.scaleDen
         seamSigns = RouteSeamSigns(conventions, activeSignDen, WHITE)
@@ -1423,6 +1669,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val placement = route.placements[run]
                 val drawing = prebuilt[RouteSimpleLayout.Band(placement.indices, placement.angle)]
                     ?: scene(placement.indices, placement.angle)
+                drawing.ink.filterNot { it is DrawPrim.Hatch }.mapTo(editorInk) {
+                    it.fromPaperAlignment(placement.angle).place(0.0, triangleShift.scale(-1.0))
+                }
                 val (annotations, geometry) = drawing.ink.partition(::isRouteAnnotation)
                 val scale = if (band.viewHeight > 0.0) 1000.0 * band.paperHeight / band.viewHeight else 1000.0 / route.plan.scaleDen
                 val bandDen = 1000.0 / scale
@@ -1463,13 +1712,14 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
             })
         })
-        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview, overviewFor)
+        editorPaperPrimitives = editorInk
+        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview, overviewFor, locators)
         val handles = (runs.indices.flatMap(::routeLayers) + calculationLayer).associateWith { handleGen.new() }
         val frozenLayers = runs.indices.map { own ->
             val visible = routeLayers(own).toSet()
             handles.filterKeys { it !in visible }.values.toList()
         }
-        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview, overviewFor)
+        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview, overviewFor, locators)
     }
 
     private fun bandScaleLabels(bands: List<PaperLayoutPlanner.ViewportBand>): List<DrawPrim> =
@@ -1480,6 +1730,48 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val y = band.paperCenterY + band.paperHeight / 2.0 - 2.0
             DrawPrim.Text("S=1:$bandDen", PointXY(x, y), WHITE, 3.5f, 0, 2)
         }
+
+    /** 用紙の下部予約領域に、全体とこの詳細ページの区間を同じ向きで描く。 */
+    private fun routePageLocators(
+        vertices: List<List<PointXY>>,
+        route: RouteLayoutPlanner.Result,
+        runSheets: List<Int>,
+        area: PaperLayoutPlanner.PaperRect,
+    ): Map<Int, List<DrawPrim>> {
+        val origin = PointXY(0.0, 0.0)
+        val angle = RouteSimpleLayout.bandAngle(vertices, vertices.indices)
+        val bounds = RouteSimpleLayout.rotateBounds(vertices.flatten(), angle)
+        val left = area.left + 2.0
+        val bottom = outerMarginCm * 10.0 + 9.0 // 用紙下端のクレジットより上
+        val captionY = minOf(area.bottom - 5.0, bottom + 43.0)
+        val mapHeight = captionY - bottom - 6.0
+        val mapWidth = minOf(100.0, (area.right - area.left) * 0.4)
+        val scale = 1.0 / maxOf(bounds.width / mapWidth, bounds.height / mapHeight)
+        val outlines = vertices.map { corners -> corners.map { point ->
+            val p = point.rotate(origin, angle)
+            PointXY(left + (p.x - bounds.left) * scale,
+                bottom + (mapHeight - bounds.height * scale) / 2 + (p.y - bounds.bottom) * scale)
+        } }
+        val pageByTriangle = IntArray(vertices.size)
+        route.placements.forEachIndexed { index, placement ->
+            placement.indices.forEach { pageByTriangle[it] = runSheets[index] }
+        }
+        fun edges(corners: List<PointXY>, color: Int) = corners.indices.map { i ->
+            DrawPrim.Line(corners[i], corners[(i + 1) % corners.size], color)
+        }
+
+        return runSheets.distinct().associateWith { page ->
+            buildList {
+                add(DrawPrim.Text("位置図", PointXY(left, captionY), WHITE, 3f, 0, 0))
+                outlines.forEachIndexed { i, corners ->
+                    if (pageByTriangle[i] != page) addAll(edges(corners, DxfConstants.Colors.GRAY))
+                }
+                outlines.forEachIndexed { i, corners ->
+                    if (pageByTriangle[i] == page) addAll(edges(corners, BLUE))
+                }
+            }
+        }
+    }
 
     private fun routeOverview(
         vertices: List<List<PointXY>>, numbers: List<Int>, route: RouteLayoutPlanner.Result,

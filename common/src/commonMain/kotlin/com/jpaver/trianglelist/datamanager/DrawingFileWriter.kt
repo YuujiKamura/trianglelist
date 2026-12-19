@@ -273,7 +273,7 @@ open class DrawingFileWriter {
         circleSize: Float
     ): List<DrawPrim> = buildList {
         val pn = tri.pointnumber
-        add(DrawPrim.Circle(pn, circleSize, color, 1f))
+        add(DrawPrim.Circle(pn, circleSize, color, triangle = tri.mynumber))
         add(DrawPrim.Text(tri.mynumber.toString(), tri.pointnumber, color, ts, align1, align2, 0.0, 1f, triangle = tri.mynumber))
         if (tri.isCollide(tri.pointnumber) == false) {
             val (pcOffsetToN, pnOffsetToC) = tri.pointNumberLeader(circleSize.toDouble())

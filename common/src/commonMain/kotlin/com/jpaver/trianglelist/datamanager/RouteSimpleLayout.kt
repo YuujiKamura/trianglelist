@@ -202,6 +202,52 @@ internal object RouteSimpleLayout {
         return (ink.width * 1000 / den + pad) to (ink.height * 1000 / den + pad)
     }
 
+    /** 頂点だけで成立する切れ目から、縮尺の組み合わせごとに幅の揃う二帯を優先する。 */
+    fun twoBandCandidates(
+        vertices: List<List<PointXY>>,
+        area: PaperLayoutPlanner.PaperRect,
+        gapMm: Double,
+        scales: List<Double>,
+    ): List<List<Pair<Band, Double>>> {
+        val cuts = (1 until vertices.size).map { split ->
+            listOf(0 until split, split until vertices.size).map { range ->
+                val band = Band(range, bandAngle(vertices, range))
+                band to rotateBounds(range.flatMap { vertices[it] }, band.angle)
+            }
+        }
+        return scales.flatMap { upper ->
+            scales.mapNotNull { lower ->
+                val denominators = listOf(upper, lower)
+                cuts.mapNotNull { cut ->
+                    val sizes = cut.zip(denominators).map { (entry, den) -> bandPaperSize(entry.second, den) }
+                    if (sizes.any { it.first > area.right - area.left } ||
+                        sizes.sumOf { it.second } + gapMm > area.top - area.bottom
+                    ) return@mapNotNull null
+                    val score = kotlin.math.abs(sizes[0].first - sizes[1].first)
+                    score to cut.zip(denominators).map { (entry, den) -> entry.first to den }
+                }.minByOrNull { it.first }?.second
+            }
+        }
+    }
+
+    /** 注記を置き直す前に、頂点だけでも空きに収まらない角度を除外する。 */
+    fun tailMergeCandidates(
+        vertices: List<List<PointXY>>,
+        range: IntRange,
+        den: Double,
+        room: PaperLayoutPlanner.PaperRect,
+    ): Sequence<Band> {
+        val points = range.flatMap { vertices[it] }
+        val axis = bandAngle(vertices, range)
+        return sequenceOf(0.0, -5.0, 5.0, -15.0, 15.0, -30.0, 30.0, -45.0, 45.0)
+            .map { axis + it }
+            .filter { angle ->
+                val (width, height) = bandPaperSize(rotateBounds(points, angle), den)
+                width <= room.right - room.left && height <= room.top - room.bottom
+            }
+            .map { Band(range, it) }
+    }
+
     /** ページ数削減のための再縮尺候補。単体が収まらない場合の初期縮尺の救済とは分ける。 */
     fun packingScales(limit: Double, baseDen: Double, conventions: DrawingConventions): List<Double> {
         if (conventions.singleBandPerSheet) return emptyList()

@@ -35,6 +35,19 @@ class RouteSimpleLayoutTest {
     }
 
     @Test
+    fun tailMergeTriesADiagonalWhenTheJoinedBandDoesNotFitHorizontally() {
+        val vertices = listOf(
+            listOf(PointXY(0.0, 0.0), PointXY(5.0, 0.0), PointXY(0.0, 1.0)),
+            listOf(PointXY(5.0, 0.0), PointXY(10.0, 0.0), PointXY(10.0, 1.0)),
+        )
+        val room = PaperLayoutPlanner.PaperRect(0.0, 84.0, 0.0, 84.0)
+        val candidates = RouteSimpleLayout.tailMergeCandidates(vertices, 0..1, 100.0, room).toList()
+        assertTrue(candidates.isNotEmpty())
+        assertTrue(candidates.all { abs(it.angle) >= 30.0 })
+        assertTrue(candidates.all { it.indices == 0..1 })
+    }
+
+    @Test
     fun triangleBoxIsTheRotatedVertexBoxOnPaperPlusTheMargin() {
         val triangle = listOf(PointXY(0.0, 0.0), PointXY(2.0, 0.0), PointXY(0.0, 1.0))
         val box = RouteSimpleLayout.triangleBox(triangle, 0.0, 3.0, 250.0)

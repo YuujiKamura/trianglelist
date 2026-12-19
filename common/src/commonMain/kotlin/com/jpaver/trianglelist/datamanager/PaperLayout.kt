@@ -95,6 +95,7 @@ class PaperLayout(
     private val writer: DxfFileWriter? = null,
     /** この紙面を書き出した時の仕事量 (図面名だけの変更で配置を回していないことの確認用)。 */
     val lastWork: ExportWork = ExportWork(),
+    val editorPaperPrimitives: List<DrawPrim> = emptyList(),
 ) {
     /**
      * 図面名だけを変えた紙面。配置と割り付けはそのまま、書き出しだけをやり直す
@@ -140,6 +141,7 @@ class PaperLayout(
                 titles = PaperTitles(writer.koujiname_, writer.rosenname_, writer.gyousyaname_, writer.zumennum_, writer.startTriNumber_),
                 writer = writer,
                 lastWork = writer.exportWork.copy(),
+                editorPaperPrimitives = writer.editorPaperPrimitives,
             )
         }
 

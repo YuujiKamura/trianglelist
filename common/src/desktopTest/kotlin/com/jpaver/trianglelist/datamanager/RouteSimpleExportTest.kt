@@ -22,6 +22,46 @@ class RouteSimpleExportTest {
     private val origin = PointXY(0.0, 0.0)
 
     @Test
+    fun detailPagesShowTheirSectionInTheBottomLeftOverview() {
+        val csv = File(dir, "case2.csv").readText(ms932)
+        val doc = CsvCodec.parse(csv)
+        val triangles = CsvCodec.build(doc)
+        val writer = DxfFileWriter(triangles)
+        val result = StringBuilder()
+        writer.writer = result
+        writer.drawingLength = triangles.measureMostLongLine()
+        writer.dedlist_ = CsvCodec.buildDeductions(doc, writer.viewscale_)
+        val pages = mutableMapOf<Int, String>()
+        writer.previewSheet = { page, drawing -> pages[page] = drawing }
+        writer.save()
+
+        val parser = DxfParser()
+        val usable = checkNotNull(writer.lastRouteUsable)
+        assertTrue(pages.size > 2)
+        assertTrue(parser.parse(pages.getValue(1)).texts.none { it.text == "位置図" })
+        val selectedPerPage = pages.filterKeys { it > 1 }.map { (_, drawing) ->
+            val sheet = parser.parse(drawing)
+            assertEquals(1, sheet.texts.count { it.text == "位置図" })
+            val inset = sheet.lines.filter { maxOf(it.x1, it.x2) < 130 && maxOf(it.y1, it.y2) < usable.bottom }
+            val context = inset.filter { it.color == 8 }
+            val selected = inset.filter { it.color == 5 }
+            assertEquals(3 * writer.lastRouteVertices.size, context.size + selected.size)
+            assertTrue(context.isNotEmpty())
+            assertTrue(selected.isNotEmpty())
+            selected
+        }
+        assertEquals(3 * writer.lastRouteVertices.size, selectedPerPage.sumOf { it.size })
+        assertEquals(selectedPerPage.size, selectedPerPage.toSet().size)
+        // フルDXFの紙面エンティティはレイアウトのブロックにも入るため、生のTEXT値を確認する。
+        assertEquals(pages.size - 1, result.lineSequence().count { it == "位置図" })
+        result.clear()
+        writer.previewSheet = null
+        writer.modelSpaceSheets = true
+        writer.rewrite()
+        assertEquals(pages.size - 1, parser.parse(result.toString()).texts.count { it.text == "位置図" })
+    }
+
+    @Test
     fun deductionFlagTextClearsStationNamesInExportedSheets() {
         val csv = File(dir, "case3.csv").readText(ms932)
         val dxf = WebDrawingExport.buildDxfText(
@@ -134,9 +174,16 @@ class RouteSimpleExportTest {
                 assertTrue(band.paperCenterY - band.paperHeight / 2 >= usable.bottom - 1e-6, "$name band $b bottom")
                 assertTrue(band.paperCenterY + band.paperHeight / 2 <= usable.top + 1e-6, "$name band $b top")
             }
-            // 配置は帯ごとに 1 回 (切り直した帯 + 単枠試行の分だけ増える)
-            assertTrue(writer.routeSceneBuilds <= bands.size + writer.routeResplits + 2,
-                "$name scene ${writer.routeSceneBuilds} > ${bands.size} + ${writer.routeResplits} + 2")
+            // 末尾の結合に成功すると、出力する帯数は計測前より 1 つ減る。
+            val tailTrials = writer.routeTailMergeTrials
+            assertTrue(tailTrials <= 10, "$name tail merge trials $tailTrials")
+            val beforeTailMerge = bands.size + if (tailTrials > 0) 1 else 0
+            assertTrue(writer.routeSingleSheetTrials <= 3, "$name single sheet trials")
+            assertTrue(writer.routeTwoBandTrials <= 8, "$name two-band trials")
+            val originalBandCount = bands.size + if (writer.routeTwoBandTrials > 0 && bands.size == 2) 1 else 0
+            val sceneBudget = beforeTailMerge + originalBandCount - bands.size + writer.routeResplits + 2 +
+                tailTrials + writer.routeSingleSheetTrials + writer.routeTwoBandTrials
+            assertTrue(writer.routeSceneBuilds <= sceneBudget, "$name scene ${writer.routeSceneBuilds} > $sceneBudget")
             // 三角形の欠けと二重表示
             val shown = shownCounts(writer)
             val missing = shown.count { it == 0 }

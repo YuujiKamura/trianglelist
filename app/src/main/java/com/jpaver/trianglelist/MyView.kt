@@ -21,6 +21,7 @@ import com.jpaver.trianglelist.viewmodel.RotateGestureDetector
 import com.jpaver.trianglelist.viewmodel.ScaleGestureCallback
 import com.jpaver.trianglelist.viewmodel.ViewTranslateManager
 import com.jpaver.trianglelist.datamanager.PdfWriter
+import com.jpaver.trianglelist.datamanager.DrawPrim
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.EditList
@@ -484,7 +485,112 @@ class MyView(context: Context, attrs: AttributeSet?) :
 
     fun getTriangleList() : TriangleList { return trianglelist }
 
-    fun setDeductionList(dedlist: DeductionList, scale: Float){
+    private var paperInk: List<DrawPrim> = emptyList()
+    private var paperNumbers = emptyMap<Int, DrawPrim.Circle>()
+    private var paperRotation = 0f
+    internal val isPaperPlacementVisible get() = paperInk.isNotEmpty()
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var measurePaperDraw = false
+    internal var paperDrawingRevision = 0
+        private set
+
+    internal fun showPaperPlacement(ink: List<DrawPrim>) {
+        paperInk = ink
+        paperNumbers = ink.filterIsInstance<DrawPrim.Circle>().filter { it.triangle > 0 }.associateBy { it.triangle }
+        paperRotation = 0f
+        measurePaperDraw = ink.isNotEmpty()
+        invalidate()
+    }
+
+    internal fun rotatePaperPlacement(degrees: Float) {
+        paperDrawingRevision++
+        paperRotation = (paperRotation + degrees) % 360f
+    }
+
+    private fun clearPaperPlacement() {
+        paperDrawingRevision++
+        paperInk = emptyList()
+        paperNumbers = emptyMap()
+        paperRotation = 0f
+        measurePaperDraw = false
+    }
+
+    private fun paperNumberCenter(circle: DrawPrim.Circle): PointXY =
+        circle.center.rotate(PointXY(0.0, 0.0), paperRotation.toDouble()).scale(myScale.toDouble())
+
+    internal fun paperNumberAt(point: PointXY): Int? {
+        val tolerance = 10.0 * resources.displayMetrics.density / zoomSize
+        return paperNumbers.values.mapNotNull { circle ->
+            val distance = paperNumberCenter(circle).lengthTo(point)
+            if (distance <= maxOf(circle.size * myScale.toDouble(), tolerance)) circle.triangle to distance else null
+        }.minByOrNull { it.second }?.first
+    }
+
+    private fun drawPaperPlacement(canvas: Canvas) {
+        val started = if (measurePaperDraw) System.nanoTime() else 0L
+        val scale = myScale
+        fun x(p: PointXY) = (p.x * scale).toFloat()
+        fun y(p: PointXY) = (-p.y * scale).toFloat()
+        canvas.save()
+        canvas.rotate(-paperRotation)
+        for (primitive in paperInk) {
+            val color = when (primitive) {
+                is DrawPrim.Line -> primitive.color
+                is DrawPrim.Circle -> primitive.color
+                is DrawPrim.Rect -> primitive.color
+                is DrawPrim.Text -> primitive.color
+                is DrawPrim.Hatch -> continue
+            }
+            paperPaint.color = when (color) {
+                1 -> Color.rgb(255, 85, 85)
+                5 -> Color.rgb(103, 158, 255)
+                else -> Color.WHITE
+            }
+            paperPaint.style = Paint.Style.STROKE
+            paperPaint.strokeWidth = 1f
+            when (primitive) {
+                is DrawPrim.Line -> canvas.drawLine(x(primitive.p1), y(primitive.p1), x(primitive.p2), y(primitive.p2), paperPaint)
+                is DrawPrim.Circle -> canvas.drawCircle(x(primitive.center), y(primitive.center), primitive.size * scale, paperPaint)
+                is DrawPrim.Rect -> {
+                    val hw = primitive.sizeX * scale / 2f
+                    val hh = primitive.sizeY * scale / 2f
+                    val cx = x(primitive.center)
+                    val cy = y(primitive.center)
+                    canvas.drawRect(cx - hw, cy - hh, cx + hw, cy + hh, paperPaint)
+                }
+                is DrawPrim.Text -> {
+                    paperPaint.style = Paint.Style.FILL
+                    paperPaint.textSize = drawingTextPaintSize(primitive.size, scale)
+                    paperPaint.textAlign = when (primitive.alignH) {
+                        1, 4 -> Paint.Align.CENTER
+                        2 -> Paint.Align.RIGHT
+                        else -> Paint.Align.LEFT
+                    }
+                    val fm = paperPaint.fontMetrics
+                    val dy = when (primitive.alignV) {
+                        3 -> -fm.ascent
+                        2 -> -(fm.ascent + fm.descent) / 2f
+                        else -> 0f
+                    }
+                    canvas.save()
+                    canvas.translate(x(primitive.pos), y(primitive.pos))
+                    val textAngle = if (primitive.triangle > 0) -paperRotation else primitive.angle.toFloat()
+                    canvas.rotate(-textAngle)
+                    canvas.drawText(primitive.text, 0f, dy, paperPaint)
+                    canvas.restore()
+                }
+                is DrawPrim.Hatch -> Unit
+            }
+        }
+        canvas.restore()
+        if (started != 0L) {
+            measurePaperDraw = false
+            Log.d("PaperEditor", "draw primitives=${paperInk.size} ms=${(System.nanoTime() - started) / 1e6}")
+        }
+    }
+
+    fun setDeductionList(dedlist: DeductionList, scale: Float, preservePaperPlacement: Boolean = false) {
+        if (!preservePaperPlacement) clearPaperPlacement()
         dedlist.lastTapIndex_ = myDeductionList.lastTapIndex_ //逆に状態をコピー?
         myDeductionList = dedlist.clone()
         myDeductionList.setScale( scale )
@@ -503,13 +609,18 @@ class MyView(context: Context, attrs: AttributeSet?) :
         }
     }
 
-    fun setTriangleList(editlist: EditList<*>, setscale: Float, moveCenter: Boolean = true, isArrange: Boolean = true, restoreLabels: Boolean = false){
+    fun setTriangleList(
+        editlist: EditList<*>, setscale: Float, moveCenter: Boolean = true, isArrange: Boolean = true,
+        restoreLabels: Boolean = false, preservePaperPlacement: Boolean = false,
+    ) {
         //if( myTriangleList.size() > 0 ) trilistStored_ = myTriangleList.clone()
         (editlist as TriangleList)
         myScale = setscale    // 描画倍率は外から指定する
+        updateDrawingTextPaints(updateDimensionPaths = false)
         // 形が変わった三角形の周りだけ置き直す (遠くは今の配置のまま)。復元時は保存した配置を使う。
         // 一度に大きく変わった (先頭の辺長の変更で全体が動いた等) 大きな図面は非同期プレビューに任せる。
         val shapes = shapeSignatures(editlist)
+        if (!preservePaperPlacement && (shapes != arrangedShapes || !restoreLabels)) clearPaperPlacement()
         // 自動配置の ON/OFF や文字の大きさが変わったら、形は同じでも全部置き直す
         val key = "${com.jpaver.trianglelist.label.LabelArrangePolicy.enabled}/${drawingTextScale()}"
         if (isArrange && !restoreLabels) {
@@ -638,7 +749,14 @@ class MyView(context: Context, attrs: AttributeSet?) :
         // 背景の塗りつぶし
         canvas.drawColor(Color.argb(255, zero, zero, zero))
 
-        drawEntities(canvas, paintTri, paintTexS, paintRed, darkColors_, trianglelist, myDeductionList )
+        if (paperInk.isEmpty()) {
+            drawEntities(canvas, paintTri, paintTexS, paintRed, darkColors_, trianglelist, myDeductionList)
+        } else {
+            drawShadowTriangle(canvas, trianglelist)
+            drawPaperPlacement(canvas)
+            drawBlinkLine(canvas, trianglelist)
+            drawInitialAffordancePulse(canvas, trianglelist)
+        }
         drawCrossLines(canvas, pressedInModel, paintRed )
     }
 // endregion onDraw
@@ -767,7 +885,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
     }
 
     fun drawShadowTriangle(canvas: Canvas, trilist: TriangleList){
-        if( trilist.lastTapNumber < 1 || isPrintPDF_ == true || trilist.lastTapSide < 1 || trilist.isDoubleTap == false ) return
+        if( trilist.lastTapNumber < 1 || isPrintPDF_ == true || trilist.lastTapSide !in 1..2 || trilist.isDoubleTap == false ) return
 
         val parent = trilist.get(trilist.lastTapNumber )
         val lastTapSide = trilist.lastTapSide
@@ -900,12 +1018,14 @@ class MyView(context: Context, attrs: AttributeSet?) :
         }
         if( line != null ) drawLine( line.first, line.second, paintYellow, canvas )
 
-        val circleSize = paintTexS.textSize *0.8f
+        val paperCircle = paperNumbers[tri.mynumber]
+        val numberCenter = paperCircle?.let(::paperNumberCenter) ?: tri.pointnumber
+        val circleSize = paperCircle?.let { it.size * myScale } ?: (paintTexS.textSize * 0.8f)
         paintYellow.style = Paint.Style.STROKE
 
         if( tri.mynumber == myTriangleList.lastTapNumber && isPrintPDF_ == false ) canvas.drawCircle(
-            tri.pointnumber.x.toFloat(),
-            (-tri.pointnumber.y).toFloat(),
+            numberCenter.x.toFloat(),
+            (-numberCenter.y).toFloat(),
             circleSize,
             paintYellow
         )
@@ -1065,8 +1185,10 @@ class MyView(context: Context, attrs: AttributeSet?) :
 
     /** 図面文字サイズ (model 単位) を指定して、画面の文字サイズをその値に合わせる。 */
     fun setDrawingTextScale(modelSize: Float) {
-        if (modelSize <= 0f) return
-        setAllTextSize(modelSize / 0.016f)
+        if (!modelSize.isFinite() || modelSize <= 0f) return
+        textSize = modelSize / 0.016f
+        updateDrawingTextPaints()
+        invalidate()
     }
 
     fun adjustTextSize(ts: Float): Float = when {
@@ -1075,25 +1197,25 @@ class MyView(context: Context, attrs: AttributeSet?) :
         else -> ts
     }
 
-    fun setAllTextSize(ts: Float){
-
-        textSize = adjustTextSize( ts )
-
-        paintTexS.textSize = textSize
-        paintBlue.textSize = textSize
-        paintBlue.strokeWidth = textSize * 0.1f
-        paintRed.textSize = textSize
-        paintRed.strokeWidth = textSize * 0.1f
-        paintYellow.strokeWidth = textSize * 0.2f
-        paintYellow.textSize = textSize
-
-        paintTexM.textSize = textSize
-        textSpacer_ = textSize * 0.2f
-        trianglelist.setDimPathTextSize( textSize )
-
-
+    fun setAllTextSize(ts: Float) {
+        textSize = adjustTextSize(ts)
+        updateDrawingTextPaints()
         invalidate()
-        Log.d( "CadView", "TextSize changed to:" + textSize )
+    }
+
+    private fun updateDrawingTextPaints(updateDimensionPaths: Boolean = true) {
+        // 図形は既に myScale 倍。ジェスチャーのズームは Canvas が両方に適用する。
+        val size = drawingTextPaintSize(drawingTextScale(), myScale)
+        paintTexS.textSize = size
+        paintBlue.textSize = size
+        paintBlue.strokeWidth = size * 0.1f
+        paintRed.textSize = size
+        paintRed.strokeWidth = size * 0.1f
+        paintYellow.textSize = size
+        paintYellow.strokeWidth = size * 0.2f
+        paintTexM.textSize = size
+        textSpacer_ = size * 0.2f
+        if (updateDimensionPaths) trianglelist.setDimPathTextSize(size)
     }
 
     //endregion logs
