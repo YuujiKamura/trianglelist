@@ -13,6 +13,10 @@ import com.jpaver.trianglelist.preview.ProjectPresetItem
 import com.jpaver.trianglelist.preview.ProjectSettingsScreen
 import com.jpaver.trianglelist.preview.ProjectSettingsState
 import com.jpaver.trianglelist.preview.ShareFileTypes
+import com.jpaver.trianglelist.preview.SummaryCardScreen
+import com.jpaver.trianglelist.preview.SummaryCardSpec
+import com.jpaver.trianglelist.preview.SummaryCardState
+import com.jpaver.trianglelist.preview.SummaryCardTri
 import com.jpaver.trianglelist.preview.WhatsNewContent
 import com.jpaver.trianglelist.preview.WhatsNewScreen
 import com.jpaver.trianglelist.preview.shareFileExtensions
@@ -100,6 +104,20 @@ fun main() {
             ),
         )
         val whatsNewContent = WhatsNewContent(versionName = "7.93-preview")
+        val summaryCardState = SummaryCardState(
+            spec = SummaryCardSpec(
+                title = "小峯2丁目 舗装補修",
+                date = "2026-12-20",
+                areaSqm = 47.9,
+                count = 10,
+                tris = listOf(
+                    SummaryCardTri(1, listOf(0.0 to 0.0, 5.2 to 0.0, 2.4 to 4.1)),
+                    SummaryCardTri(2, listOf(5.2 to 0.0, 10.1 to 0.4, 7.6 to 4.5)),
+                    SummaryCardTri(3, listOf(2.4 to 4.1, 5.2 to 0.0, 7.6 to 4.5)),
+                ),
+            ),
+            anonymize = true,
+        )
 
         window.defaultCloseOperation = WindowConstants.EXIT_ON_CLOSE
         window.setSize(412, 915)
@@ -169,6 +187,15 @@ fun main() {
                     )
                     return@setContent
                 }
+                "card" -> {
+                    SummaryCardScreen(
+                        state = summaryCardState,
+                        onShareImage = { anon -> lastAction.value = "card_image:$anon" },
+                        onShareLink = { anon -> lastAction.value = "card_link:$anon" },
+                        onClose = { activeScreen.value = "paper" },
+                    )
+                    return@setContent
+                }
             }
             val activePage = if (selectedPass.value) passPage.value else freePage.value
             AutoLayoutCompareContent(
@@ -214,7 +241,7 @@ fun main() {
                             response = when {
                                 command == "state" ->
                                     "ok screen=${activeScreen.value} pass=${selectedPass.value} page=$curPage/${current.pages.size} action=${lastAction.value} selected=${shareSelection.value.joinToString(",")}"
-                                command in listOf("screen compare", "screen share", "screen paper", "screen settings", "screen whatsnew") -> {
+                                command in listOf("screen compare", "screen share", "screen paper", "screen settings", "screen whatsnew", "screen card") -> {
                                     val next = command.removePrefix("screen ")
                                     if (next == "share" && activeScreen.value != "share") {
                                         shareSelection.value = savedShareSelection.value
@@ -278,7 +305,7 @@ fun main() {
                                     shouldQuit = true
                                     "ok bye"
                                 }
-                                else -> "error commands: state, screen compare|share|paper|settings|whatsnew, select <extensions>, confirm, toggle, tab free|pass, prev, next, capture [name], quit"
+                                else -> "error commands: state, screen compare|share|paper|settings|whatsnew|card, select <extensions>, confirm, toggle, tab free|pass, prev, next, capture [name], quit"
                             }
                         }
                         response

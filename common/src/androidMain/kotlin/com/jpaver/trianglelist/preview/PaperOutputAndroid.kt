@@ -16,9 +16,10 @@ fun createPaperOutputView(
     onSave: (Set<String>) -> Unit,
     onCancel: () -> Unit,
     onProjectSettings: (() -> Unit)? = null,
+    onSummaryCard: (() -> Unit)? = null,
 ): View = ComposeView(context).apply {
     setContent {
-        PaperOutputScreen(state, strings, onFormChange, onView, onShare, onSave, onCancel, onProjectSettings)
+        PaperOutputScreen(state, strings, onFormChange, onView, onShare, onSave, onCancel, onProjectSettings, onSummaryCard)
     }
 }
 

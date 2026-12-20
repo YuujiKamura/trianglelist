@@ -1262,6 +1262,7 @@ class MainActivity : AppCompatActivity(),
                     onTitleApplied = { refreshPages(delayMs = 0) },
                 )
             },
+            onSummaryCard = { showSummaryCardDialog(state) },
         ))
         // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
         dialog.window?.decorView?.let { decor ->

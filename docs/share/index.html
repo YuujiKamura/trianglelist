@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>展開図プレビュー｜TriangleList</title>
+<style>
+  :root {
+    --ink: #1d2430; --sub: #5b6575; --line: #d9dee6; --bg: #f5f7fa; --card: #ffffff;
+    --accent: #1f6feb; --fill: #e8f0fe; --edge: #2b3a55; --ok: #1a7f37; --ng: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+    -webkit-text-size-adjust: 100%; }
+  main { max-width: 720px; min-width: 0; margin: 0 auto; padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); }
+  header h1 { font-size: 15px; font-weight: 600; color: var(--sub); margin: 4px 2px 10px; letter-spacing: .02em; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 12px; margin-bottom: 12px; min-width: 0; }
+  .title { font-size: 18px; font-weight: 700; margin: 0 0 10px; word-break: break-word; }
+  .stats { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1.15fr); gap: 6px; }
+  .stat { background: var(--bg); border-radius: 10px; padding: 10px 4px; text-align: center; min-width: 0; }
+  .stat .k { font-size: 12px; color: var(--sub); }
+  .stat .v { font-size: 22px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat .v small { font-size: 13px; font-weight: 600; margin-left: 2px; }
+  .stat.date .v { font-size: 14px; padding-top: 6px; white-space: normal; word-break: break-all; }
+  .check { margin-top: 10px; font-size: 13px; color: var(--sub); }
+  .check b { font-variant-numeric: tabular-nums; }
+  .ok { color: var(--ok); font-weight: 700; }
+  .ng { color: var(--ng); font-weight: 700; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  #figure { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #figure svg { width: 100%; max-width: none; height: auto; display: block; touch-action: pan-y pinch-zoom; background: #fff; }
+  .hint { font-size: 12px; color: var(--sub); margin-top: 6px; }
+  .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { font-size: 12px; color: var(--sub); font-weight: 600; background: var(--bg); position: sticky; top: 0; }
+  td:first-child, th:first-child { text-align: center; }
+  tfoot td { font-weight: 700; border-top: 2px solid var(--ink); border-bottom: none; }
+  .formula { font-size: 12px; color: var(--sub); margin-top: 8px; line-height: 1.6; }
+  .cta { display: block; text-align: center; background: var(--accent); color: #fff; text-decoration: none;
+    font-weight: 700; font-size: 16px; padding: 14px 12px; border-radius: 12px; }
+  .cta:active { opacity: .85; }
+  button.sample { display: block; width: 100%; margin-top: 10px; padding: 12px; font-size: 15px; border-radius: 12px;
+    border: 1px solid var(--line); background: var(--card); color: var(--ink); font-weight: 600; }
+  .msg { font-size: 14px; line-height: 1.7; }
+  .msg.err { color: var(--ng); }
+  .foot { font-size: 11px; color: var(--sub); text-align: center; margin-top: 14px; line-height: 1.6; }
+  [hidden] { display: none !important; }
+  @media (max-width: 360px) { .stat .v { font-size: 18px; } .stat.date .v { font-size: 12px; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>TriangleList 展開図プレビュー</h1></header>
+
+  <section class="card" id="summary" hidden>
+    <p class="title" id="title" hidden></p>
+    <div class="stats">
+      <div class="stat"><div class="k">合計面積</div><div class="v"><span id="area">-</span><small>㎡</small></div></div>
+      <div class="stat"><div class="k">箇所数</div><div class="v"><span id="count">-</span><small>箇所</small></div></div>
+      <div class="stat date"><div class="k">日付</div><div class="v" id="date">-</div></div>
+    </div>
+    <div class="check" id="check"></div>
+  </section>
+
+  <section class="card" id="figure-card" hidden>
+    <h2>展開図</h2>
+    <div id="figure"></div>
+    <div class="hint">丸数字は三角形の番号、線の上の数字は辺の長さ（m）です。ピンチで拡大、横に長い図は左右にスクロールできます。</div>
+  </section>
+
+  <section class="card" id="table-card" hidden>
+    <h2>検算（ヘロンの公式）</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>No</th><th>a (m)</th><th>b (m)</th><th>c (m)</th><th>面積 (㎡)</th></tr></thead>
+        <tbody id="rows"></tbody>
+        <tfoot><tr><td>計</td><td></td><td></td><td></td><td id="sum">-</td></tr></tfoot>
+      </table>
+    </div>
+    <div class="formula">面積 = √( s(s−a)(s−b)(s−c) )、s = (a+b+c) ÷ 2。<br>この表の面積はページの中で辺の長さから計算し直した値です。</div>
+  </section>
+
+  <section class="card" id="message" hidden><div class="msg" id="msgtext"></div></section>
+
+  <section>
+    <a class="cta" href="https://play.google.com/store/apps/details?id=com.jpaver.myapplication" target="_blank" rel="noopener">TriangleListで計測・編集する（Google Play）</a>
+    <button class="sample" id="sample" type="button" hidden>サンプルを表示する</button>
+  </section>
+
+  <p class="foot">このページはデータをサーバへ送りません。図と数値はリンクの中（#以降）だけから作っています。</p>
+</main>
+
+<script>
+"use strict";
+// ---------- 純粋な部分（Node でも読める） ----------
+var TL = (function () {
+  var MAX_HASH = 200000;   // #d= の長さの上限（文字）
+  var MAX_TRIS = 500;
+
+  function b64urlToBytes(s) {
+    if (typeof s !== "string" || !/^[A-Za-z0-9_-]*={0,2}$/.test(s)) throw new Error("リンクの文字が壊れています");
+    s = s.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    var bin = (typeof atob === "function") ? atob(s) : Buffer.from(s, "base64").toString("binary");
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64url(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    var b64 = (typeof btoa === "function") ? btoa(bin) : Buffer.from(bin, "binary").toString("base64");
+    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function encode(obj) { return bytesToB64url(new TextEncoder().encode(JSON.stringify(obj))); }
+
+  function num(v, name) {
+    var n = typeof v === "string" ? Number(v) : v;
+    if (typeof n !== "number" || !isFinite(n)) throw new Error(name + " が数値ではありません");
+    return n;
+  }
+
+  function validate(d) {
+    if (!d || typeof d !== "object") throw new Error("データの形が違います");
+    if (d.v !== 1) throw new Error("対応していない版です（v=" + String(d.v) + "）");
+    if (!Array.isArray(d.tris) || d.tris.length === 0) throw new Error("三角形がありません");
+    if (d.tris.length > MAX_TRIS) throw new Error("三角形が多すぎます（" + d.tris.length + "）");
+    var tris = d.tris.map(function (t, i) {
+      var label = "三角形" + (i + 1);
+      if (!t || typeof t !== "object") throw new Error(label + " の形が違います");
+      if (!Array.isArray(t.pts) || t.pts.length !== 3) throw new Error(label + " の頂点が3つありません");
+      return {
+        no: t.no == null ? i + 1 : t.no,
+        a: num(t.a, label + " の a"), b: num(t.b, label + " の b"), c: num(t.c, label + " の c"),
+        area: t.area == null ? null : num(t.area, label + " の面積"),
+        pts: t.pts.map(function (p, k) {
+          if (!Array.isArray(p) || p.length < 2) throw new Error(label + " の頂点" + (k + 1) + " が違います");
+          return [num(p[0], label + " の x"), num(p[1], label + " の y")];
+        })
+      };
+    });
+    return {
+      v: 1, anon: d.anon !== false,              // 指定が無ければ匿名扱い（題名を出さない）
+      title: typeof d.title === "string" ? d.title : "",
+      date: typeof d.date === "string" ? d.date : "",
+      area: d.area == null ? null : num(d.area, "area"),
+      count: d.count == null ? tris.length : num(d.count, "count"),
+      tris: tris
+    };
+  }
+
+  function decodeHash(hash) {
+    var m = /(?:^#|[#&])d=([^&]*)/.exec(hash || "");
+    if (!m) return null;
+    if (m[1].length > MAX_HASH) throw new Error("リンクが長すぎます");
+    var bytes = b64urlToBytes(decodeURIComponent(m[1]));
+    var text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return validate(JSON.parse(text));
+  }
+
+  function heron(a, b, c) {
+    var s = (a + b + c) / 2, v = s * (s - a) * (s - b) * (s - c);
+    return v > 0 ? Math.sqrt(v) : 0;
+  }
+
+  function dist(p, q) { return Math.hypot(p[0] - q[0], p[1] - q[1]); }
+
+  // 頂点から測った3辺に a・b・c を当てる（並び順の約束に頼らず、差が一番小さい当て方）
+  function matchEdges(t) {
+    var e = [[0, 1], [1, 2], [2, 0]];
+    var L = e.map(function (k) { return dist(t.pts[k[0]], t.pts[k[1]]); });
+    var vals = [t.a, t.b, t.c], perms = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+    var best = null, bestErr = Infinity;
+    perms.forEach(function (pm) {
+      var err = 0;
+      for (var i = 0; i < 3; i++) err += Math.abs(L[i] - vals[pm[i]]);
+      if (err < bestErr) { bestErr = err; best = pm; }
+    });
+    return e.map(function (k, i) { return { i0: k[0], i1: k[1], value: vals[best[i]], measured: L[i] }; });
+  }
+
+  function fmt(n, d) { return n == null ? "-" : n.toLocaleString("ja-JP", { minimumFractionDigits: d, maximumFractionDigits: d }); }
+
+  // 展開図の SVG（文字列）。y は上が正（測量の向き）として上下を反転して描く
+  function buildSvg(data, W) {
+    W = W || 440;                                  // スマホの幅（約 340px）に近い座標幅にして、字が縮みすぎないようにする
+    var xs = [], ys = [];
+    data.tris.forEach(function (t) { t.pts.forEach(function (p) { xs.push(p[0]); ys.push(p[1]); }); });
+    var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+    var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    var spanX = Math.max(maxX - minX, 1e-6), spanY = Math.max(maxY - minY, 1e-6);
+    var pad = 30;
+    // 横長の図は、辺の中央値に「00.00」が書ける幅まで広げる（画面では横にスクロール）。上限 2400
+    var edgesM = [];
+    data.tris.forEach(function (t) { edgesM.push(t.a, t.b, t.c); });
+    edgesM.sort(function (u, v) { return u - v; });
+    var med = edgesM[Math.floor(edgesM.length / 2)] || 1;
+    var needK = (5 * 12 * 0.58 + 12 * 0.6) * 1.6 / med;                // 字の長さの 1.6 倍（番号の丸の分の余地）
+    W = Math.round(Math.min(2400, Math.max(W, spanX * needK + 2 * pad)));
+    var H = Math.round(Math.min(Math.max(W * spanY / spanX, 220), W * 1.6));
+    var k = Math.min((W - 2 * pad) / spanX, (H - 2 * pad) / spanY);
+    var ox = (W - spanX * k) / 2, oy = (H - spanY * k) / 2;
+    function X(x) { return ox + (x - minX) * k; }
+    function Y(y) { return H - (oy + (y - minY) * k); }
+    // 字の大きさは図の大きさから決め、三角形が小さくても読める下限を付ける
+    var avgEdge = 0, ne = 0;
+    data.tris.forEach(function (t) { matchEdges(t).forEach(function (e) { avgEdge += e.measured * k; ne++; }); });
+    avgEdge /= Math.max(ne, 1);
+    var fs = Math.max(12, Math.min(16, avgEdge / 5));
+    var r = fs * 0.95;
+    var out = [];
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="展開図">');
+    data.tris.forEach(function (t) {
+      out.push('<polygon points="' + t.pts.map(function (p) { return X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1); }).join(" ") +
+        '" fill="#e8f0fe" stroke="#2b3a55" stroke-width="1.4" stroke-linejoin="round"/>');
+    });
+    var seen = {};
+    function key(p) { return p[0].toFixed(3) + "," + p[1].toFixed(3); }
+    // 番号の丸: 内心（3辺から一番遠い点）に、内接円に収まる大きさで置く
+    var circles = data.tris.map(function (t) {
+      var P = t.pts.map(function (p) { return [X(p[0]), Y(p[1])]; });
+      var la = dist(P[1], P[2]), lb = dist(P[2], P[0]), lc = dist(P[0], P[1]), per = la + lb + lc || 1;
+      var cx = (la * P[0][0] + lb * P[1][0] + lc * P[2][0]) / per, cy = (la * P[0][1] + lb * P[1][1] + lc * P[2][1]) / per;
+      var areaPx = Math.abs((P[1][0] - P[0][0]) * (P[2][1] - P[0][1]) - (P[2][0] - P[0][0]) * (P[1][1] - P[0][1])) / 2;
+      var inr = 2 * areaPx / per;
+      return { x: cx, y: cy, r: Math.max(6, Math.min(r, inr * 0.85)), no: t.no };
+    });
+    var boxes = circles.map(function (c) { return [c.x - c.r, c.y - c.r, c.x + c.r, c.y + c.r]; });
+    function hits(b) {
+      for (var i = 0; i < boxes.length; i++) {
+        var o = boxes[i];
+        if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return true;
+      }
+      return false;
+    }
+    var labels = [], skipped = 0;
+    data.tris.forEach(function (t) {
+      matchEdges(t).forEach(function (e) {
+        var p = t.pts[e.i0], q = t.pts[e.i1];
+        var id = [key(p), key(q)].sort().join("|");
+        if (seen[id]) return;                        // 隣と共有する辺は1回だけ書く
+        seen[id] = 1;
+        var x1 = X(p[0]), y1 = Y(p[1]), x2 = X(q[0]), y2 = Y(q[1]);
+        var len = Math.hypot(x2 - x1, y2 - y1);
+        var txt = fmt(e.value, 2), tw = txt.length * fs * 0.58, th = fs * 1.05;
+        if (len < tw + fs * 0.6) { skipped++; return; }   // 辺より字が長い短い辺は省く（表で読める）
+        var ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+        var ang = Math.atan2(uy, ux) * 180 / Math.PI;
+        if (ang > 90) ang -= 180; else if (ang < -90) ang += 180;
+        // 線の上に白縁つきで書く。丸や先に置いた字に重なれば、辺に沿って位置をずらす
+        var placed = null;
+        var nx = -uy, ny = ux;
+        if (ny > 0 || (ny === 0 && nx > 0)) { nx = -nx; ny = -ny; }   // 線の上側（画面の上）に寸法のように書く。線が小数点を貫かない
+        var off = th * 0.62;
+        [0.5, 0.4, 0.6, 0.32, 0.68, 0.25, 0.75].some(function (f) {
+          var tx = x1 + (x2 - x1) * f + nx * off, ty = y1 + (y2 - y1) * f + ny * off;
+          var hw = (Math.abs(ux) * tw + Math.abs(uy) * th) / 2, hh = (Math.abs(uy) * tw + Math.abs(ux) * th) / 2;
+          var b = [tx - hw, ty - hh, tx + hw, ty + hh];
+          if (!hits(b)) { placed = { x: tx, y: ty, b: b }; return true; }
+          return false;
+        });
+        if (!placed) { skipped++; return; }
+        boxes.push(placed.b);
+        labels.push('<text x="' + placed.x.toFixed(1) + '" y="' + placed.y.toFixed(1) + '" font-size="' + fs.toFixed(1) +
+          '" text-anchor="middle" dominant-baseline="central" fill="#1d2430" stroke="#fff" stroke-width="4" paint-order="stroke"' +
+          ' transform="rotate(' + ang.toFixed(1) + " " + placed.x.toFixed(1) + " " + placed.y.toFixed(1) + ')">' + txt + "</text>");
+      });
+    });
+    out.push(labels.join(""));
+    circles.forEach(function (c) {
+      out.push('<circle cx="' + c.x.toFixed(1) + '" cy="' + c.y.toFixed(1) + '" r="' + c.r.toFixed(1) + '" fill="#1f6feb"/>');
+      out.push('<text x="' + c.x.toFixed(1) + '" y="' + c.y.toFixed(1) + '" font-size="' + Math.min(fs * 0.95, c.r * 1.3).toFixed(1) +
+        '" text-anchor="middle" dominant-baseline="central" fill="#fff" font-weight="700">' + esc(String(c.no)) + "</text>");
+    });
+    out.push("</svg>");
+    return { svg: out.join(""), width: W, height: H, scale: k, fontSize: fs, labels: labels.length, skipped: skipped };
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+  }
+
+  // サンプル（中心を共有して扇形に6枚つないだ三角形）
+  function sampleData() {
+    var tris = [], R = 6.0, n = 6, a0 = 0.35;
+    for (var i = 0; i < n; i++) {
+      var t0 = a0 + i * 0.42, t1 = a0 + (i + 1) * 0.42;
+      var pts = [[0, 0], [R * Math.cos(t0), R * Math.sin(t0)], [R * Math.cos(t1), R * Math.sin(t1)]];
+      var a = +dist(pts[0], pts[1]).toFixed(2), b = +dist(pts[1], pts[2]).toFixed(2), c = +dist(pts[2], pts[0]).toFixed(2);
+      tris.push({ no: i + 1, a: a, b: b, c: c, area: +heron(a, b, c).toFixed(3), pts: pts.map(function (p) { return [+p[0].toFixed(3), +p[1].toFixed(3)]; }) });
+    }
+    var area = tris.reduce(function (s, t) { return s + t.area; }, 0);
+    return { v: 1, anon: false, title: "サンプル 扇形の舗装", date: "2026-12-20", area: +area.toFixed(2), count: tris.length, tris: tris };
+  }
+
+  return { b64urlToBytes: b64urlToBytes, bytesToB64url: bytesToB64url, encode: encode, decodeHash: decodeHash,
+           validate: validate, heron: heron, matchEdges: matchEdges, buildSvg: buildSvg, sampleData: sampleData, fmt: fmt, esc: esc };
+})();
+if (typeof module !== "undefined") module.exports = TL;
+
+// ---------- 画面 ----------
+(function () {
+  if (typeof document === "undefined") return;
+  function $(id) { return document.getElementById(id); }
+
+  function show(data) {
+    $("message").hidden = true;
+    $("sample").hidden = true;
+    var titleEl = $("title");
+    if (!data.anon && data.title) { titleEl.textContent = data.title; titleEl.hidden = false; } else { titleEl.hidden = true; }
+    var sum = 0, rows = [];
+    data.tris.forEach(function (t) {
+      var h = TL.heron(t.a, t.b, t.c);
+      sum += h;
+      rows.push("<tr><td>" + TL.esc(t.no) + "</td><td>" + TL.fmt(t.a, 2) + "</td><td>" + TL.fmt(t.b, 2) + "</td><td>" + TL.fmt(t.c, 2) +
+        "</td><td>" + TL.fmt(h, 2) + "</td></tr>");
+    });
+    var area = data.area == null ? sum : data.area;
+    $("area").textContent = TL.fmt(area, 2);
+    $("count").textContent = String(data.count);
+    $("date").textContent = data.date || "-";
+    var diff = Math.abs(sum - area);
+    $("check").innerHTML = data.area == null
+      ? "合計面積は辺の長さから計算しました。"
+      : "辺の長さからの検算 <b>" + TL.fmt(sum, 2) + " ㎡</b> … " +
+        (diff <= 0.01 * Math.max(1, data.tris.length) ? '<span class="ok">一致</span>' : '<span class="ng">差 ' + TL.fmt(sum - area, 2) + " ㎡</span>");
+    $("rows").innerHTML = rows.join("");
+    $("sum").textContent = TL.fmt(sum, 2);
+    var fig = TL.buildSvg(data, 440);
+    $("figure").innerHTML = fig.svg;
+    var svgEl = $("figure").querySelector("svg");
+    if (fig.width > 440) svgEl.style.width = Math.round(fig.width * 0.78) + "px";   // 字が読める大きさのまま横にスクロール
+    ["summary", "figure-card", "table-card"].forEach(function (id) { $(id).hidden = false; });
+    document.title = (data.anon || !data.title ? "展開図" : data.title) + "｜TriangleList";
+  }
+
+  function message(text, isErr) {
+    ["summary", "figure-card", "table-card"].forEach(function (id) { $(id).hidden = true; });
+    $("msgtext").textContent = text;
+    $("msgtext").className = "msg" + (isErr ? " err" : "");
+    $("message").hidden = false;
+    $("sample").hidden = false;
+  }
+
+  function render() {
+    var data;
+    try { data = TL.decodeHash(location.hash); }
+    catch (e) { message("リンクのデータを読めませんでした：" + e.message, true); return; }
+    if (!data) { message("このページは、TriangleList から共有された展開図を見るためのページです。共有されたリンクを開くと、図と面積の検算が表示されます。", false); return; }
+    show(data);
+  }
+
+  $("sample").addEventListener("click", function () { location.hash = "d=" + TL.encode(TL.sampleData()); });
+  window.addEventListener("hashchange", render);
+  render();
+})();
+</script>
+</body>
+</html>

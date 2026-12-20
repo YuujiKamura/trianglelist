@@ -122,6 +122,7 @@ fun PaperOutputScreen(
     onSave: (Set<String>) -> Unit,
     onCancel: () -> Unit,
     onProjectSettings: (() -> Unit)? = null,
+    onSummaryCard: (() -> Unit)? = null,
 ) {
     var page by remember { mutableStateOf(0) }
     fun update(f: PaperOutputForm) {
@@ -139,6 +140,12 @@ fun PaperOutputScreen(
                 Column(Modifier.weight(1f, fill = false).verticalScroll(scrollState)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.h6)
+                        if (onSummaryCard != null) {
+                            TextButton(
+                                onClick = onSummaryCard,
+                                modifier = Modifier.testTag("paper_output_summary_card"),
+                            ) { Text("SNSカード") }
+                        }
                         if (onProjectSettings != null) {
                             TextButton(onClick = onProjectSettings) { Text(strings.projectSettings) }
                         }
