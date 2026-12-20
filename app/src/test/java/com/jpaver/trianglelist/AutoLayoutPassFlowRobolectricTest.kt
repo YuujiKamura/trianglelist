@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
@@ -312,7 +313,7 @@ class AutoLayoutPassFlowRobolectricTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val act = openOutputDialog(scenario, setOf("DXF"))
             val before = act.paperLayouts.computed
-            redrawAfter(act) { composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick() }
+            redrawAfter(act) { composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performScrollTo().performClick() }
 
             assertEquals("逆順を変えたのに紙面を作り直していない", before + 1, act.paperLayouts.computed)
         }

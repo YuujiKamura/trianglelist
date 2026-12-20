@@ -135,11 +135,29 @@ fun PaperOutputScreen(
         Surface {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 // 入力は縦に流し、閲覧・共有・保存のボタンは小さい画面でも常に見える下端に置く
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                val scrollState = rememberScrollState()
+                Column(Modifier.weight(1f, fill = false).verticalScroll(scrollState)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.h6)
                         if (onProjectSettings != null) {
                             TextButton(onClick = onProjectSettings) { Text(strings.projectSettings) }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.textSize, style = MaterialTheme.typography.subtitle2)
+                        Spacer(Modifier.width(12.dp))
+                        var open by remember { mutableStateOf(false) }
+                        fun label(mm: Float?) = if (mm == null) strings.textSizeAuto else "%.1f mm".format(mm)
+                        Box {
+                            OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag("paper_output_text_size")) {
+                                Text(label(form.textSizeMm))
+                            }
+                            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                                for (mm in PaperOutputForm.textSizeChoicesWith(form.textSizeMm)) {
+                                    DropdownMenuItem(onClick = { open = false; update(form.copy(textSizeMm = mm)) }) { Text(label(mm)) }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -170,6 +188,25 @@ fun PaperOutputScreen(
                     }
                     if (state.summary.isNotEmpty()) {
                         Text(state.summary, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.body2)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(strings.formatsLabel, style = MaterialTheme.typography.subtitle2)
+                    for (rowFormats in PaperOutput.formats.chunked(3)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            rowFormats.forEach { format ->
+                                Row(
+                                    Modifier.weight(1f).heightIn(min = 44.dp).toggleable(
+                                        value = format in state.formats,
+                                        role = Role.Checkbox,
+                                    ) { checked -> state.formats = if (checked) state.formats + format else state.formats - format },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(format in state.formats, onCheckedChange = null)
+                                    Text(format, Modifier.padding(start = 6.dp))
+                                }
+                            }
+                            repeat(3 - rowFormats.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -208,37 +245,14 @@ fun PaperOutputScreen(
                     field(strings.route, form.route, "paper_output_route") { form.copy(route = it) }
                     field(strings.contractor, form.contractor, "paper_output_contractor") { form.copy(contractor = it) }
                     field(strings.number, form.number, "paper_output_number") { form.copy(number = it) }
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(strings.textSize, style = MaterialTheme.typography.subtitle2)
-                        Spacer(Modifier.width(12.dp))
-                        var open by remember { mutableStateOf(false) }
-                        fun label(mm: Float?) = if (mm == null) strings.textSizeAuto else "%.1f mm".format(mm)
-                        Box {
-                            OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag("paper_output_text_size")) {
-                                Text(label(form.textSizeMm))
-                            }
-                            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                                for (mm in PaperOutputForm.textSizeChoicesWith(form.textSizeMm)) {
-                                    DropdownMenuItem(onClick = { open = false; update(form.copy(textSizeMm = mm)) }) { Text(label(mm)) }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(strings.formatsLabel, style = MaterialTheme.typography.subtitle2)
-                    PaperOutput.formats.forEach { format ->
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(
-                                value = format in state.formats,
-                                role = Role.Checkbox,
-                            ) { checked -> state.formats = if (checked) state.formats + format else state.formats - format },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(format in state.formats, onCheckedChange = null)
-                            Text(format, Modifier.padding(start = 12.dp))
-                        }
-                    }
+                }
+                if (scrollState.canScrollForward) {
+                    Text(
+                        "▼ 下に項目あり（スクロール）",
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.primary,
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 val selected = state.formats
