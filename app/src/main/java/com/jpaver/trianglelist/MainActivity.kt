@@ -370,12 +370,10 @@ class MainActivity : AppCompatActivity(),
         val view = bindingMain.root
 
         setSupportActionBar(bindingMain.toolbar)
-        supportActionBar?.apply {
-            title = "更新: Enter確定・現場設定辞書"
-            subtitle = "タップで操作ガイドを表示"
-        }
-        bindingMain.toolbar.setOnClickListener { showQuickGuideDialog() }
+        supportActionBar?.title = "TriangleList  •  新機能・ガイド"
+        bindingMain.toolbar.setOnClickListener { showWhatsNewDialog() }
         setContentView(view)
+        view.post { showWhatsNewIfNeeded() }
 
         // Android 15 edge-to-edge: ステータスバーアイコンを暗色に設定
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -47,7 +47,7 @@ class StateTransitionGuardsRobolectricTest {
     }
 
     @Test
-    fun toolbarClickOpensQuickGuideWithoutClearingModel() {
+    fun toolbarClickOpensWhatsNewAndGuideWithoutClearingModel() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { act ->
                 val before = act.trianglelist.size()
@@ -56,6 +56,18 @@ class StateTransitionGuardsRobolectricTest {
                 val dialog = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
                 assertTrue(dialog.isShowing)
                 assertEquals(before, act.trianglelist.size())
+                fun findByDesc(v: View?, desc: String): View? {
+                    if (v == null) return null
+                    if (v.contentDescription == desc) return v
+                    if (v is ViewGroup) {
+                        for (i in 0 until v.childCount) findByDesc(v.getChildAt(i), desc)?.let { return it }
+                    }
+                    return null
+                }
+                checkNotNull(findByDesc(dialog.window?.decorView, "whats_new_guide")).performClick()
+                ShadowLooper.idleMainLooper()
+                val guide = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
+                assertTrue(guide.isShowing)
             }
         }
     }
