@@ -760,6 +760,39 @@ class MainActivity : AppCompatActivity(),
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
                 val i = intent ?: return
+                if (i.action == "com.jpaver.trianglelist.DUMP_STATE") {
+                    val outFile = java.io.File(getExternalFilesDir(null), "live_state.json")
+                    val json = buildString {
+                        append('{')
+                        append("\"count\":").append(trianglelist.size()).append(',')
+                        append("\"area\":").append(trianglelist.getArea()).append(',')
+                        append("\"selected\":").append(trianglelist.selectedNumber).append(',')
+                        append("\"triangles\":[")
+                        var firstTri = true
+                        trianglelist.forEach { t ->
+                            if (!firstTri) append(',')
+                            firstTri = false
+                            append('{')
+                            append("\"num\":").append(t.mynumber).append(',')
+                            append("\"name\":\"").append(t.name.replace("\"", "\\\"")).append("\",")
+                            append("\"a\":").append(t.length.getOrNull(0) ?: 0f).append(',')
+                            append("\"b\":").append(t.length.getOrNull(1) ?: 0f).append(',')
+                            append("\"c\":").append(t.length.getOrNull(2) ?: 0f).append(',')
+                            append("\"parent\":").append(t.parentnumber).append(',')
+                            append("\"side\":").append(t.connectionSide).append(',')
+                            append("\"type\":").append(t.connectionType_).append(',')
+                            append("\"area\":").append(t.getArea()).append(',')
+                            append("\"p0\":[").append(t.point[0].x).append(',').append(t.point[0].y).append("],")
+                            append("\"p1\":[").append(t.pointAB.x).append(',').append(t.pointAB.y).append("],")
+                            append("\"p2\":[").append(t.pointBC.x).append(',').append(t.pointBC.y).append(']')
+                            append('}')
+                        }
+                        append("]}")
+                    }
+                    outFile.writeText(json, Charsets.UTF_8)
+                    Log.i("SolverTune", "dumped count=${trianglelist.size()} area=${trianglelist.getArea()} to ${outFile.absolutePath}")
+                    return
+                }
                 val overrideFile = java.io.File(getExternalFilesDir(null), "solver_profile.json")
                 if (i.getBooleanExtra("reset", false)) {
                     overrideFile.delete()
@@ -796,7 +829,9 @@ class MainActivity : AppCompatActivity(),
         androidx.core.content.ContextCompat.registerReceiver(
             this,
             receiver,
-            android.content.IntentFilter("com.jpaver.trianglelist.TUNE_SOLVER"),
+            android.content.IntentFilter("com.jpaver.trianglelist.TUNE_SOLVER").apply {
+                addAction("com.jpaver.trianglelist.DUMP_STATE")
+            },
             androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
         lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
