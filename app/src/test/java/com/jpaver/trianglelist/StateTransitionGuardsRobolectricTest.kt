@@ -8,8 +8,10 @@ import android.widget.EditText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,19 +58,13 @@ class StateTransitionGuardsRobolectricTest {
                 val dialog = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
                 assertTrue(dialog.isShowing)
                 assertEquals(before, act.trianglelist.size())
-                fun findByDesc(v: View?, desc: String): View? {
-                    if (v == null) return null
-                    if (v.contentDescription == desc) return v
-                    if (v is ViewGroup) {
-                        for (i in 0 until v.childCount) findByDesc(v.getChildAt(i), desc)?.let { return it }
-                    }
-                    return null
-                }
-                checkNotNull(findByDesc(dialog.window?.decorView, "whats_new_guide")).performClick()
-                ShadowLooper.idleMainLooper()
-                val guide = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
-                assertTrue(guide.isShowing)
             }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("whats_new_guide").performClick()
+            composeTestRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+            val guide = checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
+            assertTrue(guide.isShowing)
         }
     }
 
@@ -107,21 +103,10 @@ class StateTransitionGuardsRobolectricTest {
             composeTestRule.waitForIdle()
             ShadowLooper.idleMainLooper()
 
-            fun findEdit(v: View, desc: String): EditText? {
-                if (v is EditText && v.contentDescription == desc) return v
-                if (v is ViewGroup) {
-                    for (i in 0 until v.childCount) findEdit(v.getChildAt(i), desc)?.let { return it }
-                }
-                return null
-            }
-
             // 1. キャンセル時は反映しない
-            scenario.onActivity {
-                val dlg = ShadowAlertDialog.getLatestAlertDialog()
-                val root = checkNotNull(dlg.window?.decorView)
-                checkNotNull(findEdit(root, "project_input")).setText("キャンセル工事")
-                dlg.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
-            }
+            composeTestRule.onNodeWithTag("project_input").performTextReplacement("キャンセル工事")
+            composeTestRule.onNodeWithTag("project_settings_cancel").performClick()
+            composeTestRule.waitForIdle()
             ShadowLooper.idleMainLooper()
             assertEquals("", checkNotNull(act.paperOutputState).form.project)
 
@@ -129,13 +114,10 @@ class StateTransitionGuardsRobolectricTest {
             composeTestRule.onNodeWithText(act.getString(R.string.project_output_settings)).performClick()
             composeTestRule.waitForIdle()
             ShadowLooper.idleMainLooper()
-            scenario.onActivity {
-                val dlg = ShadowAlertDialog.getLatestAlertDialog()
-                val root = checkNotNull(dlg.window?.decorView)
-                checkNotNull(findEdit(root, "project_input")).setText("履歴テスト工事")
-                checkNotNull(findEdit(root, "route_input")).setText("履歴テスト路線")
-                dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-            }
+            composeTestRule.onNodeWithTag("project_input").performTextReplacement("履歴テスト工事")
+            composeTestRule.onNodeWithTag("route_input").performTextReplacement("履歴テスト路線")
+            composeTestRule.onNodeWithTag("project_settings_ok").performClick()
+            composeTestRule.waitForIdle()
             ShadowLooper.idleMainLooper()
             assertEquals("履歴テスト工事", checkNotNull(act.paperOutputState).form.project)
             val store = ProjectOutputSettings(PreferenceManager.getDefaultSharedPreferences(act))
