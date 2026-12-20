@@ -1058,7 +1058,7 @@ class MainActivity : AppCompatActivity(),
             val ink = loadEditorPaperInk(drawingSnapshot(params))
             if (isFinishing || isDestroyed || !myview.isPaperPlacementVisible) return@launch
             if (myview.paperDrawingRevision != revision) return@launch
-            myview.showPaperPlacement(ink, textMm)
+            myview.showPaperPlacement(ink, textMm, preserveRotation = true)
         }
     }
 
@@ -2666,8 +2666,10 @@ class MainActivity : AppCompatActivity(),
             list.lastTapSide = 3
             list.lastTapNumber = paperHit
             paperHit
+        } else if (myview.isPaperPlacementVisible) {
+            0
         } else list.getTapNumber(point, TAPRANGE)
-        if (hit == 0 || list.lastTapSide < 0 || (myview.isPaperPlacementVisible && paperHit == null && list.lastTapSide == 3)) {
+        if (!myview.isPaperPlacementVisible && (hit == 0 || list.lastTapSide < 0)) {
             list.lastTapSide = -1
             nearestEdge(point)?.let { (number, side) ->
                 list.lastTapNumber = number

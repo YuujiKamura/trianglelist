@@ -486,6 +486,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
     fun getTriangleList() : TriangleList { return trianglelist }
 
     private var paperInk: List<DrawPrim> = emptyList()
+    private var paperHatchPaths: List<Pair<Path, Int>> = emptyList()
     private var paperNumbers = emptyMap<Int, DrawPrim.Circle>()
     private var paperRotation = 0f
     internal val isPaperPlacementVisible get() = paperInk.isNotEmpty()
@@ -500,12 +501,24 @@ class MyView(context: Context, attrs: AttributeSet?) :
     internal var paperDrawingRevision = 0
         private set
 
-    internal fun showPaperPlacement(ink: List<DrawPrim>, textMm: Float? = null) {
+    internal fun showPaperPlacement(ink: List<DrawPrim>, textMm: Float? = null, preserveRotation: Boolean = false) {
         paperInk = ink
         paperInkTextMm = textMm
         paperTextSizeMm = textMm
+        val scale = myScale
+        paperHatchPaths = ink.filterIsInstance<DrawPrim.Hatch>().mapNotNull { primitive ->
+            if (primitive.points.size < 3) return@mapNotNull null
+            val path = Path().apply {
+                moveTo((primitive.points[0].x * scale).toFloat(), (-primitive.points[0].y * scale).toFloat())
+                for (i in 1 until primitive.points.size) {
+                    lineTo((primitive.points[i].x * scale).toFloat(), (-primitive.points[i].y * scale).toFloat())
+                }
+                close()
+            }
+            path to primitive.colorIdx
+        }
         paperNumbers = ink.filterIsInstance<DrawPrim.Circle>().filter { it.triangle > 0 }.associateBy { it.triangle }
-        paperRotation = 0f
+        if (!preserveRotation) paperRotation = 0f
         measurePaperDraw = ink.isNotEmpty()
         invalidate()
     }
@@ -524,6 +537,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
     private fun clearPaperPlacement() {
         paperDrawingRevision++
         paperInk = emptyList()
+        paperHatchPaths = emptyList()
         paperInkTextMm = null
         paperTextSizeMm = null
         paperNumbers = emptyMap()
@@ -550,22 +564,14 @@ class MyView(context: Context, attrs: AttributeSet?) :
         fun y(p: PointXY) = (-p.y * scale).toFloat()
         canvas.save()
         canvas.rotate(-paperRotation)
+        paperPaint.style = Paint.Style.FILL
+        for ((path, colorIdx) in paperHatchPaths) {
+            paperPaint.color = darkColors_[colorIdx.coerceIn(0, darkColors_.lastIndex)]
+            canvas.drawPath(path, paperPaint)
+        }
+        val selectedNum = trianglelist.selectedNumber
         for (primitive in paperInk) {
-            if (primitive is DrawPrim.Hatch) {
-                if (primitive.points.size >= 3) {
-                    paperPaint.color = darkColors_[primitive.colorIdx.coerceIn(0, darkColors_.lastIndex)]
-                    paperPaint.style = Paint.Style.FILL
-                    val path = Path().apply {
-                        moveTo(x(primitive.points[0]), y(primitive.points[0]))
-                        for (i in 1 until primitive.points.size) {
-                            lineTo(x(primitive.points[i]), y(primitive.points[i]))
-                        }
-                        close()
-                    }
-                    canvas.drawPath(path, paperPaint)
-                }
-                continue
-            }
+            if (primitive is DrawPrim.Hatch) continue
             val color = when (primitive) {
                 is DrawPrim.Line -> primitive.color
                 is DrawPrim.Circle -> primitive.color
@@ -573,13 +579,15 @@ class MyView(context: Context, attrs: AttributeSet?) :
                 is DrawPrim.Text -> primitive.color
                 is DrawPrim.Hatch -> 0
             }
-            paperPaint.color = when (color) {
-                1 -> Color.rgb(255, 85, 85)
-                5 -> Color.rgb(103, 158, 255)
+            val isSelectedCircle = primitive is DrawPrim.Circle && primitive.triangle > 0 && primitive.triangle == selectedNum
+            paperPaint.color = when {
+                isSelectedCircle -> Color.YELLOW
+                color == 1 -> Color.rgb(255, 85, 85)
+                color == 5 -> Color.rgb(103, 158, 255)
                 else -> Color.WHITE
             }
             paperPaint.style = Paint.Style.STROKE
-            paperPaint.strokeWidth = 1f
+            paperPaint.strokeWidth = if (isSelectedCircle) 3f else 1f
             when (primitive) {
                 is DrawPrim.Line -> canvas.drawLine(x(primitive.p1), y(primitive.p1), x(primitive.p2), y(primitive.p2), paperPaint)
                 is DrawPrim.Circle -> canvas.drawCircle(x(primitive.center), y(primitive.center),
@@ -785,9 +793,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
         if (paperInk.isEmpty()) {
             drawEntities(canvas, paintTri, paintTexS, paintRed, darkColors_, trianglelist, myDeductionList)
         } else {
-            drawShadowTriangle(canvas, trianglelist)
             drawPaperPlacement(canvas)
-            drawBlinkLine(canvas, trianglelist)
             drawInitialAffordancePulse(canvas, trianglelist)
         }
         drawCrossLines(canvas, pressedInModel, paintRed )
