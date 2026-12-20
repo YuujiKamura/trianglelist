@@ -219,8 +219,7 @@ class AutoLayoutPassFlowRobolectricTest {
             val act = openOutputDialog(scenario, setOf("DXF"))
             composeTestRule.onNodeWithTag("paper_output_start").performTextReplacement("5")
             composeTestRule.onNodeWithText(act.getString(R.string.paper_output_reverse_label)).performClick()
-            composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("出力フォーム工事")
-            composeTestRule.onNodeWithTag("paper_output_route").performTextReplacement("出力フォーム路線")
+            editTitleInProjectSettings(act, project = "出力フォーム工事", route = "出力フォーム路線")
             pressSave(act)
             val save = checkNotNull(nextSaveScreen(act)) { "保存先の選択が開かない" }
             val p = checkNotNull(act.passedPaperGate())
@@ -252,6 +251,32 @@ class AutoLayoutPassFlowRobolectricTest {
         }
     }
 
+    private fun editTitleInProjectSettings(act: MainActivity, project: String? = null, route: String? = null) {
+        composeTestRule.onNodeWithText(act.getString(R.string.project_output_settings)).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        ShadowLooper.idleMainLooper()
+        fun findEdit(v: View?, desc: String): EditText? {
+            if (v == null) return null
+            if (v is EditText && v.contentDescription == desc) return v
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) findEdit(v.getChildAt(i), desc)?.let { return it }
+            }
+            return null
+        }
+        val dialog = checkNotNull(
+            org.robolectric.shadows.ShadowAlertDialog.getShownDialogs().asReversed().firstOrNull { d ->
+                val ad = d as? android.app.AlertDialog ?: return@firstOrNull false
+                val r = org.robolectric.Shadows.shadowOf(ad).view ?: ad.window?.decorView
+                findEdit(r, "project_input") != null
+            } as? android.app.AlertDialog,
+        ) { "現場設定ダイアログが開かない" }
+        val root = checkNotNull(org.robolectric.Shadows.shadowOf(dialog).view ?: dialog.window?.decorView)
+        project?.let { checkNotNull(findEdit(root, "project_input")).setText(it) }
+        route?.let { checkNotNull(findEdit(root, "route_input")).setText(it) }
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+    }
+
     private fun redrawAfter(act: MainActivity, change: () -> Unit) {
         val state = checkNotNull(act.paperOutputState)
         val oldPages = checkNotNull(state.pages)
@@ -277,7 +302,7 @@ class AutoLayoutPassFlowRobolectricTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val act = openOutputDialog(scenario, setOf("DXF"))
             val before = act.paperLayouts.computed
-            redrawAfter(act) { composeTestRule.onNodeWithTag("paper_output_project").performTextReplacement("別の工事") }
+            redrawAfter(act) { editTitleInProjectSettings(act, project = "別の工事") }
 
             assertEquals("図面名を変えただけで紙面を作り直した", before, act.paperLayouts.computed)
 
@@ -348,7 +373,17 @@ class AutoLayoutPassFlowRobolectricTest {
             composeTestRule.onNodeWithText(act.getString(R.string.project_output_settings)).performClick()
             scenario.onActivity {
                 val picker = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
-                picker.listView.performItemClick(null, 0, 0)
+                fun findButton(v: View, desc: String): android.widget.Button? {
+                    if (v is android.widget.Button && v.contentDescription == desc) return v
+                    if (v is android.view.ViewGroup) {
+                        for (i in 0 until v.childCount) findButton(v.getChildAt(i), desc)?.let { return it }
+                    }
+                    return null
+                }
+                checkNotNull(findButton(checkNotNull(picker.window?.decorView), "preset_load_btn")).performClick()
+                val popup = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu()
+                org.robolectric.Shadows.shadowOf(popup).onMenuItemClickListener.onMenuItemClick(popup.menu.getItem(0))
+                picker.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
             }
             assertEquals(original.copy(project = "舗装工事", route = "市道", contractor = "施工会社"), state.form)
             assertEquals(setOf("SFC"), state.formats)

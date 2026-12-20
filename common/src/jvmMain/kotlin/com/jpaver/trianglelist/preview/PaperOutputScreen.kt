@@ -231,20 +231,17 @@ fun PaperOutputScreen(
                         }
                     }
                     if (!valid) Text(strings.startNumberError, color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption)
-                    @Composable
-                    fun field(label: String, value: String, tag: String, change: (String) -> PaperOutputForm) {
-                        OutlinedTextField(
-                            value = value,
-                            onValueChange = { update(change(it.take(50))) },
-                            label = { Text(label) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag(tag),
+                    val titleSummary = listOf(form.project, form.route, form.contractor, form.number)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" / ")
+                    if (titleSummary.isNotEmpty() || onProjectSettings != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (titleSummary.isNotEmpty()) titleSummary else "${strings.project}・${strings.route}未設定（${strings.projectSettings}）",
+                            style = MaterialTheme.typography.caption,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                         )
                     }
-                    field(strings.project, form.project, "paper_output_project") { form.copy(project = it) }
-                    field(strings.route, form.route, "paper_output_route") { form.copy(route = it) }
-                    field(strings.contractor, form.contractor, "paper_output_contractor") { form.copy(contractor = it) }
-                    field(strings.number, form.number, "paper_output_number") { form.copy(number = it) }
                 }
                 if (scrollState.canScrollForward) {
                     Text(

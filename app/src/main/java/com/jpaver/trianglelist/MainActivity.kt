@@ -370,6 +370,11 @@ class MainActivity : AppCompatActivity(),
         val view = bindingMain.root
 
         setSupportActionBar(bindingMain.toolbar)
+        supportActionBar?.apply {
+            title = "更新: Enter確定・現場設定辞書"
+            subtitle = "タップで操作ガイドを表示"
+        }
+        bindingMain.toolbar.setOnClickListener { showQuickGuideDialog() }
         setContentView(view)
 
         // Android 15 edge-to-edge: ステータスバーアイコンを暗色に設定
@@ -971,6 +976,7 @@ class MainActivity : AppCompatActivity(),
                 if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
             }
         }
+        ProjectOutputSettings(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)).recordForm(f)
     }
 
     /**
@@ -1247,12 +1253,16 @@ class MainActivity : AppCompatActivity(),
             },
             onCancel = { dialog.dismiss() },
             onProjectSettings = {
-                showProjectOutputSettings(state) { preset ->
-                    state.form = preset.applyTo(state.form)
-                    state.formats = preset.formats
-                    state.filenamePrefix = preset.filenamePrefix
-                    refreshPages(delayMs = 0)
-                }
+                showProjectOutputSettings(
+                    state,
+                    applyPreset = { preset ->
+                        state.form = preset.applyTo(state.form)
+                        state.formats = preset.formats
+                        state.filenamePrefix = preset.filenamePrefix
+                        refreshPages(delayMs = 0)
+                    },
+                    onTitleApplied = { refreshPages(delayMs = 0) },
+                )
             },
         ))
         // ダイアログの窓は Activity の木の外にあるので、Compose が使う lifecycle を明示的に渡す。
