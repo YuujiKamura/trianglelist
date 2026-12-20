@@ -1214,7 +1214,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
      * 配置の判定も書き出しもこの 1 つの値を使う ── 別々の式を持つと
      * 「入る前提で決めた配置」と「実際に書く文字」がずれる (2026-08-27 実測で 1.37〜1.92 倍)。
      */
-    fun drawingTextScale(): Float = textSize * 0.016f
+    fun drawingTextScale(): Float = textSize * com.jpaver.trianglelist.label.SolverProfilePolicy.active.screenTextScaleRatio.toFloat()
 
     /** 図面文字サイズ (model 単位) を指定して、画面の文字サイズをその値に合わせる。 */
     fun setDrawingTextScale(modelSize: Float) {

@@ -44,9 +44,9 @@ object DimensionPlacer {
         val flip: Double = 0.5,
         val slide: Double = 2.0,
         // 旗揚げは寄せ・浮かせ・番号丸の振り直しより必ず重い (引き出しすぎを避ける、2026-12-12 user)
-        val flag: Double = 15.0,
-        val liftPerStep: Double = 0.8,
-        val slidePerStep: Double = 0.6,
+        val flag: Double = SolverProfilePolicy.active.flagCost,
+        val liftPerStep: Double = SolverProfilePolicy.active.liftPerStep,
+        val slidePerStep: Double = SolverProfilePolicy.active.slidePerStep,
         // 旗揚げ (flag) の嫌いより強く: 手で旗にした辺は重ならない限り旗のまま
         val keepManual: Double = -20.0,
     )
@@ -149,10 +149,11 @@ object DimensionPlacer {
                 val edge = shape.edges()[side]
                 val edgeLen = edge.left.lengthTo(edge.right)
                 val options = if (manual) manualOptions(current.code) else {
+                    val prof = SolverProfilePolicy.active
                     val regular = optionsForEdge(edgeLen, baseBox.widthMm, h)
                     if (!allowExtraClearance) regular else regular + listOf(false, true).flatMap { flipped ->
-                        listOf(4, 6, 8).flatMap { level ->
-                            listOf(0, -2, 2).map { step -> Option(0, level, step, flipped) }
+                        prof.screenExtraLiftLevels.flatMap { level ->
+                            prof.screenExtraSlideSteps.map { step -> Option(0, level, step, flipped) }
                         }
                     }
                 }

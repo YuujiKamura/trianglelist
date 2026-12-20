@@ -16,6 +16,13 @@ data class SolverProfile(
     val anglePenaltyDeg: Double = 0.25,
     val minInsideClearanceRatio: Double = 0.0,
     val useTextWidthForDimFlags: Boolean = false,
+    val screenExtraLiftLevels: List<Int> = listOf(4, 8, 12, 16),
+    val screenExtraSlideSteps: List<Int> = listOf(0, -4, 4),
+    val flagCost: Double = 15.0,
+    val liftPerStep: Double = 0.8,
+    val slidePerStep: Double = 0.6,
+    val neighborMargin: Double = 6.0,
+    val screenTextScaleRatio: Double = 0.016,
 ) {
     fun toJson(): String = buildString {
         append('{')
@@ -29,30 +36,47 @@ data class SolverProfile(
         append("\"leaderLengthWeight\":").append(leaderLengthWeight).append(',')
         append("\"anglePenaltyDeg\":").append(anglePenaltyDeg).append(',')
         append("\"minInsideClearanceRatio\":").append(minInsideClearanceRatio).append(',')
-        append("\"useTextWidthForDimFlags\":").append(useTextWidthForDimFlags)
+        append("\"useTextWidthForDimFlags\":").append(useTextWidthForDimFlags).append(',')
+        append("\"screenExtraLiftLevels\":[").append(screenExtraLiftLevels.joinToString(",")).append("],")
+        append("\"screenExtraSlideSteps\":[").append(screenExtraSlideSteps.joinToString(",")).append("],")
+        append("\"flagCost\":").append(flagCost).append(',')
+        append("\"liftPerStep\":").append(liftPerStep).append(',')
+        append("\"slidePerStep\":").append(slidePerStep).append(',')
+        append("\"neighborMargin\":").append(neighborMargin).append(',')
+        append("\"screenTextScaleRatio\":").append(screenTextScaleRatio)
         append('}')
     }
 
     companion object {
-        fun fromJson(json: String): SolverProfile {
+        fun fromJson(json: String, base: SolverProfile = SolverProfile()): SolverProfile {
             val root = MiniJsonParser(json).parseObject()
-            val d = SolverProfile()
             fun numList(key: String, fallback: List<Double>): List<Double> {
                 val raw = root[key] as? List<*> ?: return fallback
                 return raw.mapNotNull { (it as? Number)?.toDouble() }.ifEmpty { fallback }
             }
+            fun intList(key: String, fallback: List<Int>): List<Int> {
+                val raw = root[key] as? List<*> ?: return fallback
+                return raw.mapNotNull { (it as? Number)?.toInt() }.ifEmpty { fallback }
+            }
             return SolverProfile(
-                name = (root["name"] as? String) ?: d.name,
-                twoStage = (root["twoStage"] as? Boolean) ?: d.twoStage,
-                reserveShortEdgePenalty = (root["reserveShortEdgePenalty"] as? Number)?.toDouble() ?: d.reserveShortEdgePenalty,
-                shortEdgeRatio = (root["shortEdgeRatio"] as? Number)?.toDouble() ?: d.shortEdgeRatio,
-                circleAnglesDeg = numList("circleAnglesDeg", d.circleAnglesDeg),
-                circleReaches = numList("circleReaches", d.circleReaches),
-                maxLeaderRadiusRatio = (root["maxLeaderRadiusRatio"] as? Number)?.toDouble() ?: d.maxLeaderRadiusRatio,
-                leaderLengthWeight = (root["leaderLengthWeight"] as? Number)?.toDouble() ?: d.leaderLengthWeight,
-                anglePenaltyDeg = (root["anglePenaltyDeg"] as? Number)?.toDouble() ?: d.anglePenaltyDeg,
-                minInsideClearanceRatio = (root["minInsideClearanceRatio"] as? Number)?.toDouble() ?: d.minInsideClearanceRatio,
-                useTextWidthForDimFlags = (root["useTextWidthForDimFlags"] as? Boolean) ?: d.useTextWidthForDimFlags,
+                name = (root["name"] as? String) ?: base.name,
+                twoStage = (root["twoStage"] as? Boolean) ?: base.twoStage,
+                reserveShortEdgePenalty = (root["reserveShortEdgePenalty"] as? Number)?.toDouble() ?: base.reserveShortEdgePenalty,
+                shortEdgeRatio = (root["shortEdgeRatio"] as? Number)?.toDouble() ?: base.shortEdgeRatio,
+                circleAnglesDeg = numList("circleAnglesDeg", base.circleAnglesDeg),
+                circleReaches = numList("circleReaches", base.circleReaches),
+                maxLeaderRadiusRatio = (root["maxLeaderRadiusRatio"] as? Number)?.toDouble() ?: base.maxLeaderRadiusRatio,
+                leaderLengthWeight = (root["leaderLengthWeight"] as? Number)?.toDouble() ?: base.leaderLengthWeight,
+                anglePenaltyDeg = (root["anglePenaltyDeg"] as? Number)?.toDouble() ?: base.anglePenaltyDeg,
+                minInsideClearanceRatio = (root["minInsideClearanceRatio"] as? Number)?.toDouble() ?: base.minInsideClearanceRatio,
+                useTextWidthForDimFlags = (root["useTextWidthForDimFlags"] as? Boolean) ?: base.useTextWidthForDimFlags,
+                screenExtraLiftLevels = intList("screenExtraLiftLevels", base.screenExtraLiftLevels),
+                screenExtraSlideSteps = intList("screenExtraSlideSteps", base.screenExtraSlideSteps),
+                flagCost = (root["flagCost"] as? Number)?.toDouble() ?: base.flagCost,
+                liftPerStep = (root["liftPerStep"] as? Number)?.toDouble() ?: base.liftPerStep,
+                slidePerStep = (root["slidePerStep"] as? Number)?.toDouble() ?: base.slidePerStep,
+                neighborMargin = (root["neighborMargin"] as? Number)?.toDouble() ?: base.neighborMargin,
+                screenTextScaleRatio = (root["screenTextScaleRatio"] as? Number)?.toDouble() ?: base.screenTextScaleRatio,
             )
         }
     }

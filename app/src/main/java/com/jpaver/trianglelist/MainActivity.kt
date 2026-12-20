@@ -349,12 +349,8 @@ class MainActivity : AppCompatActivity(),
             "Mode: deductionMode=$deductionMode, autoArrange=$autoArrange\n$tri\n$ded"
         }
         CrashDiagnostics.log("onCreate")
-        runCatching {
-            assets.open("human_rhythm_profile.json").bufferedReader(Charsets.UTF_8).use {
-                com.jpaver.trianglelist.label.SolverProfilePolicy.active =
-                    com.jpaver.trianglelist.label.SolverProfile.fromJson(it.readText())
-            }
-        }
+        loadSolverProfile()
+        if (BuildConfig.DEBUG) registerSolverTuneReceiver()
 
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
@@ -742,6 +738,72 @@ class MainActivity : AppCompatActivity(),
         myview.setTriangleList(trianglelist, viewscale, moveCenter = false, preservePaperPlacement = myview.isPaperPlacementVisible)
         refreshPaperPlacementIfVisible()
         myview.invalidate()
+    }
+
+    private fun loadSolverProfile() {
+        val base = runCatching {
+            assets.open("human_rhythm_profile.json").bufferedReader(Charsets.UTF_8).use {
+                com.jpaver.trianglelist.label.SolverProfile.fromJson(it.readText())
+            }
+        }.getOrDefault(com.jpaver.trianglelist.label.SolverProfile())
+        val overrideFile = if (BuildConfig.DEBUG) java.io.File(getExternalFilesDir(null), "solver_profile.json") else null
+        com.jpaver.trianglelist.label.SolverProfilePolicy.active = if (overrideFile != null && overrideFile.isFile) {
+            runCatching {
+                com.jpaver.trianglelist.label.SolverProfile.fromJson(overrideFile.readText(Charsets.UTF_8), base)
+            }.getOrDefault(base)
+        } else {
+            base
+        }
+    }
+
+    private fun registerSolverTuneReceiver() {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                val i = intent ?: return
+                val overrideFile = java.io.File(getExternalFilesDir(null), "solver_profile.json")
+                if (i.getBooleanExtra("reset", false)) {
+                    overrideFile.delete()
+                    loadSolverProfile()
+                } else {
+                    val json = i.getStringExtra("json")
+                    if (!json.isNullOrBlank()) {
+                        runCatching {
+                            val next = com.jpaver.trianglelist.label.SolverProfile.fromJson(
+                                json,
+                                com.jpaver.trianglelist.label.SolverProfilePolicy.active,
+                            )
+                            com.jpaver.trianglelist.label.SolverProfilePolicy.active = next
+                            overrideFile.writeText(next.toJson(), Charsets.UTF_8)
+                        }.onFailure { e ->
+                            Log.w("SolverTune", "Failed to parse json: ${e.message}")
+                            return
+                        }
+                    } else {
+                        loadSolverProfile()
+                    }
+                }
+                val t0 = System.nanoTime()
+                if (com.jpaver.trianglelist.label.LabelArrangePolicy.enabled) {
+                    trianglelist.arrangeLabelsForDrawing(myview.drawingTextScale())
+                }
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+                myview.setTriangleList(trianglelist, viewscale, moveCenter = false, preservePaperPlacement = myview.isPaperPlacementVisible)
+                refreshPaperPlacementIfVisible()
+                myview.invalidate()
+                Log.i("SolverTune", "ms=%.1f profile=%s".format(elapsedMs, com.jpaver.trianglelist.label.SolverProfilePolicy.active.toJson()))
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            receiver,
+            android.content.IntentFilter("com.jpaver.trianglelist.TUNE_SOLVER"),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
+        lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+                runCatching { unregisterReceiver(receiver) }
+            }
+        })
     }
 
     internal fun launchIntentBasedOnFileType(fileType: String, mimeType: String, fileExtension: String) {

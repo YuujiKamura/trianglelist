@@ -73,10 +73,18 @@ class AppScreenArrangeTest {
 
         val paper = ModelOverlapAnalyzer.analyze(source.also { it.arrangeLabelsForDrawing() }, textSize = paperTs)
         val screen = ModelOverlapAnalyzer.analyze(source, textSize = screenTs)
-        println("[ratio] 紙=%.3f 画面=%.3f 比=%.2f倍 / 衝突 紙=%d 画面=%d".format(
-            paperTs, screenTs, ratio, paper.collisionKindByText.size, screen.collisionKindByText.size))
+        val screenArranged = source.clone().also { it.arrangeLabelsForDrawing(screenTs) }
+        val screenAfter = ModelOverlapAnalyzer.analyze(screenArranged, textSize = screenTs)
+        val t0 = System.nanoTime()
+        screenArranged.arrangeLabelsAround(screenTs, setOf(1))
+        val aroundMs = (System.nanoTime() - t0) / 1e6
+        println("[ratio] 紙=%.3f 画面=%.3f 比=%.2f倍 / 衝突 紙=%d 画面(紙配置)=%d 画面(画面配置)=%d runAround=%.1fms".format(
+            paperTs, screenTs, ratio, paper.collisionKindByText.size, screen.collisionKindByText.size,
+            screenAfter.collisionKindByText.size, aroundMs))
 
         assertTrue(ratio > 1f, "画面の方が文字が小さいなら前提が変わっている: $ratio")
+        assertTrue(screenAfter.collisionKindByText.size <= screen.collisionKindByText.size,
+            "画面サイズ配置で衝突が増えた: ${screen.collisionKindByText.size} -> ${screenAfter.collisionKindByText.size}")
     }
 
     @Test

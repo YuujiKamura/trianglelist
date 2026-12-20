@@ -132,6 +132,7 @@ object LabelArrange {
         textSize: Float,
         focus: Set<Int>,
         enabled: Boolean = LabelArrangePolicy.enabled,
+        allowExtraClearance: Boolean = false,
     ) {
         if (textSize <= 0f || focus.isEmpty()) return
         val near = neighborhood(list, focus, textSize)
@@ -141,7 +142,7 @@ object LabelArrange {
             return
         }
         NumberCircleEscape.apply(list, NumberCircleEscape.solve(list, textSize, movable = near))
-        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, movable = near))
+        DimensionPlacer.apply(list, DimensionPlacer.solve(list, textSize, movable = near, allowExtraClearance = allowExtraClearance))
     }
 
     /** 近所の広さ (文字高の倍数)。旗揚げ・寄せ・引き出した番号丸が届く範囲。 */
@@ -156,7 +157,7 @@ object LabelArrange {
         focus: Set<Int>,
         textSize: Float,
     ): Set<Int> {
-        val margin = textSize * NEIGHBOR_MARGIN
+        val margin = textSize * SolverProfilePolicy.active.neighborMargin
         val boxes = mutableMapOf<Int, DoubleArray>()
         list.forEachItemIndexed { num, shape ->
             val pts = shape.vertices()

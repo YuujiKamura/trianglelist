@@ -421,7 +421,7 @@ open class TriangleList : EditList<Triangle> {
      */
     fun arrangeLabelsAround(ts: Float, changed: Set<Int>) {
         if (ts <= 0f || changed.isEmpty()) return
-        com.jpaver.trianglelist.label.LabelArrange.runAround(this, ts, changed)
+        com.jpaver.trianglelist.label.LabelArrange.runAround(this, ts, changed, allowExtraClearance = true)
         forEach { triangle ->
             triangle.setDimPath(ts)
             triangle.setDimPoint()
@@ -432,7 +432,7 @@ open class TriangleList : EditList<Triangle> {
         if (ts <= 0f) return
         // 手順は LabelArrange が持つ (巻き戻し → 番号 → 寸法)。書き出し経路と同じ入口を
         // 通すことで「画面と図面で配置が違う」を構造で防ぐ
-        com.jpaver.trianglelist.label.LabelArrange.run(this, ts)
+        com.jpaver.trianglelist.label.LabelArrange.run(this, ts, allowExtraClearance = true)
 
         // 判定は余白込みの少し大きい文字で行う (NumberCircleEscape.DEFAULT_CLEARANCE) ため、
         // その過程で dimHeight が判定用サイズのまま残る。画面は tri.dimHeight を使って
