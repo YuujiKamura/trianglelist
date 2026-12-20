@@ -7,6 +7,7 @@ data class PaperGateParams(
     val textSizeMm: Float?,
     /** 無料版は 1 枚に 1 区間、パス版は複数区間を詰める。 */
     val singleBandPerSheet: Boolean,
+    val autoDetailText: Boolean = textSizeMm == null,
 ) {
     /** 開始番号のほかは同じ = 同じ紙面 (開始番号は番号丸の数字だけを変える)。 */
     fun sameLayout(other: PaperGateParams): Boolean = copy(startNumber = other.startNumber) == other

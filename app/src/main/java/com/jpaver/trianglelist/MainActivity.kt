@@ -739,7 +739,8 @@ class MainActivity : AppCompatActivity(),
         com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = enabled
         prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, enabled) }
         invalidateOptionsMenu()
-        myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
+        myview.setTriangleList(trianglelist, viewscale, moveCenter = false, preservePaperPlacement = myview.isPaperPlacementVisible)
+        refreshPaperPlacementIfVisible()
         myview.invalidate()
     }
 
@@ -805,7 +806,7 @@ class MainActivity : AppCompatActivity(),
     private fun drawingSnapshot(p: com.jpaver.trianglelist.datamanager.PaperGateParams) = DrawingSnapshot(
         trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
         koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
-        filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet,
+        filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet, p.autoDetailText,
     )
 
     /** 今の図面で関門を通っていればその設定。 */
@@ -899,6 +900,71 @@ class MainActivity : AppCompatActivity(),
         setTitles()
     }
 
+    private var paperTextRefreshJob: kotlinx.coroutines.Job? = null
+    private var paperTextChangedAt = 0L
+
+    private fun stepPaperTextSize(increase: Boolean) {
+        val form = currentPaperOutputForm()
+        val fallback = if (myview.paperTextSizeMm == null && form.textSizeMm == null) resolvePaperParams(form) else null
+        val current = myview.paperTextSizeMm ?: form.textSizeMm ?: fallback?.textSizeMm ?: return
+        val choices = com.jpaver.trianglelist.datamanager.PaperOutputForm.textSizeChoices.filterNotNull()
+        val autoUpper = com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD.preferredDetailBandTextMm
+        val upper = if (form.textSizeMm == null) maxOf(current, autoUpper ?: current) else current
+        val next = if (increase) choices.firstOrNull { it > upper + 0.001f }
+            else choices.lastOrNull { it < current - 0.001f }
+        if (next == null) return
+        applyPaperOutputForm(form.copy(textSizeMm = next))
+        myview.previewPaperTextSize(current, next)
+        paperTextChangedAt = android.os.SystemClock.uptimeMillis()
+        if (paperTextRefreshJob?.isActive == true) return
+        paperTextRefreshJob = lifecycleScope.launch {
+            while (myview.isPaperPlacementVisible) {
+                // 連打の間は描画だけ更新し、落ち着いた値で紙面を作る。
+                var remaining = paperTextChangedAt + 250 - android.os.SystemClock.uptimeMillis()
+                while (remaining > 0L) {
+                    kotlinx.coroutines.delay(remaining)
+                    remaining = paperTextChangedAt + 250 - android.os.SystemClock.uptimeMillis()
+                }
+                if (!myview.isPaperPlacementVisible) break
+                val requested = myview.paperTextSizeMm ?: break
+                val params = resolvePaperParams(currentPaperOutputForm()) ?: break
+                val revision = myview.paperDrawingRevision
+                val started = System.nanoTime()
+                val ink = loadEditorPaperInk(drawingSnapshot(params))
+                if (isFinishing || isDestroyed || !myview.isPaperPlacementVisible) break
+                if (myview.paperDrawingRevision != revision || myview.paperTextSizeMm != requested) continue
+                if (ink.isNotEmpty()) {
+                    myview.showPaperPlacement(ink, requested)
+                    Log.d("PaperEditor", "text layout mm=$requested ms=${(System.nanoTime() - started) / 1e6}")
+                }
+                break
+            }
+        }
+    }
+
+    private suspend fun loadEditorPaperInk(snapshot: DrawingSnapshot) =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { heldPaperLayout(snapshot).editorPaperPrimitives }.getOrNull().orEmpty()
+        }
+
+    private var paperEditRefreshJob: kotlinx.coroutines.Job? = null
+
+    /** レイアウト表示中の編集操作では通常表示へ戻さず、新しいモデル状態から紙面を非同期で再計算して差し替える。 */
+    private fun refreshPaperPlacementIfVisible() {
+        if (!myview.isPaperPlacementVisible) return
+        val params = resolvePaperParams(currentPaperOutputForm()) ?: return
+        val revision = myview.paperDrawingRevision
+        val textMm = myview.paperTextSizeMm ?: params.textSizeMm
+        paperTextRefreshJob?.cancel()
+        paperEditRefreshJob?.cancel()
+        paperEditRefreshJob = lifecycleScope.launch {
+            val ink = loadEditorPaperInk(drawingSnapshot(params))
+            if (isFinishing || isDestroyed || !myview.isPaperPlacementVisible) return@launch
+            if (myview.paperDrawingRevision != revision) return@launch
+            myview.showPaperPlacement(ink, textMm)
+        }
+    }
+
     private fun showPaperPlacementInEditor() {
         if (layoutPreviewInProgress) return
         val params = resolvePaperParams(currentPaperOutputForm()) ?: return
@@ -908,24 +974,19 @@ class MainActivity : AppCompatActivity(),
         val started = System.nanoTime()
         layoutPreviewInProgress = true
         lifecycleScope.launch {
-            val layout = try {
-                withDrawingProgress(getString(R.string.drawing_preparing_preview)) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        runCatching { heldPaperLayout(snapshot) }.getOrNull()
-                    }
-                }
+            val ink = try {
+                withDrawingProgress(getString(R.string.drawing_preparing_preview)) { loadEditorPaperInk(snapshot) }
             } finally {
                 layoutPreviewInProgress = false
             }
             if (myview.paperDrawingRevision != revision || isFinishing || isDestroyed) return@launch
-            val ink = layout?.editorPaperPrimitives.orEmpty()
             val layoutMs = (System.nanoTime() - started) / 1e6
             if (ink.isEmpty()) {
                 showToast("表示できる路線の紙面配置がありません")
                 return@launch
             }
             val applyStarted = System.nanoTime()
-            myview.showPaperPlacement(ink)
+            myview.showPaperPlacement(ink, params.textSizeMm)
             Log.d("PaperEditor", "layout ms=$layoutMs computed=${paperLayouts.computed - before} apply ms=${(System.nanoTime() - applyStarted) / 1e6}")
         }
     }
@@ -1110,7 +1171,8 @@ class MainActivity : AppCompatActivity(),
                 com.jpaver.trianglelist.label.LabelArrangePolicy.enabled = next
                 item.isChecked = next
                 prefSetting.edit { putBoolean(PREF_AUTO_ARRANGE, next) }
-                myview.setTriangleList(trianglelist, viewscale, moveCenter = false)
+                myview.setTriangleList(trianglelist, viewscale, moveCenter = false, preservePaperPlacement = myview.isPaperPlacementVisible)
+                refreshPaperPlacementIfVisible()
                 myview.invalidate()
                 return true
             }
@@ -1636,8 +1698,10 @@ class MainActivity : AppCompatActivity(),
 
             getList(deductionMode).remove(eraseNum)
 
-            myview.setDeductionList(myDeductionList, viewscale)
-            myview.setTriangleList(trianglelist, viewscale)
+            val keepPaper = myview.isPaperPlacementVisible
+            myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = keepPaper)
+            myview.setTriangleList(trianglelist, viewscale, preservePaperPlacement = keepPaper)
+            refreshPaperPlacementIfVisible()
 
             editorResetBy(getList(deductionMode))
         }
@@ -1676,7 +1740,8 @@ class MainActivity : AppCompatActivity(),
         setCommonFabListener(fab_nijyuualign) {
             if(!deductionMode && trianglelist.lastTapNumber > 1 ){
                 trianglelist.rotateCurrentTriLCR()
-                myview.setTriangleList(trianglelist, viewscale, false )
+                myview.setTriangleList(trianglelist, viewscale, false, preservePaperPlacement = myview.isPaperPlacementVisible)
+                refreshPaperPlacementIfVisible()
                 myview.resetView(myview.toLastTapTriangle())
                 editorResetBy(getList(deductionMode))
             }
@@ -1714,9 +1779,10 @@ class MainActivity : AppCompatActivity(),
                     myview.invalidate()
                 } else {
                     trianglelist = trilistUndo.clone()
-                    myview.setTriangleList(trilistUndo, viewscale)
+                    myview.setTriangleList(trilistUndo, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
                     myview.resetViewToLastTapTriangle()
                 }
+                refreshPaperPlacementIfVisible()
                 previewUndo = null
 
                 trilistUndo.trilist.clear()
@@ -1738,20 +1804,24 @@ class MainActivity : AppCompatActivity(),
                 trianglelist.get(myview.trianglelist.selectedNumber).mycolor = colorindex
 
                 myview.setFillColor(colorindex, trianglelist.selectedNumber)
+                refreshPaperPlacementIfVisible()
             }
         }
 
         setCommonFabListener(fab_texplus) {
-            myview.textSize += 5f
-            myview.setAllTextSize(myview.textSize)
-            myview.invalidate()
+            if (myview.isPaperPlacementVisible) stepPaperTextSize(increase = true)
+            else {
+                myview.setAllTextSize(myview.textSize + 5f)
+                myview.invalidate()
+            }
         }
 
         setCommonFabListener(fab_texminus) {
-            myview.textSize -= 5f
-            myview.setAllTextSize(myview.textSize)
-
-            myview.invalidate()
+            if (myview.isPaperPlacementVisible) stepPaperTextSize(increase = false)
+            else {
+                myview.setAllTextSize(myview.textSize - 5f)
+                myview.invalidate()
+            }
         }
 
         setCommonFabListener(fab_rot_l) {
@@ -1886,11 +1956,13 @@ class MainActivity : AppCompatActivity(),
         }
     }
     private fun setListByDedMode( moveCenter: Boolean = true ){
+        val keepPaper = myview.isPaperPlacementVisible
         whenTriDed({
-            myview.setTriangleList( trianglelist, viewscale, moveCenter )
+            myview.setTriangleList( trianglelist, viewscale, moveCenter, preservePaperPlacement = keepPaper )
         },{
-            myview.setDeductionList(myDeductionList, viewscale)
+            myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = keepPaper)
         })
+        refreshPaperPlacementIfVisible()
     }
     private fun setListAndResetView(resetViewMethod:() -> Unit, moveCenter: Boolean = true ) {
         editorResetBy(getList(deductionMode))
@@ -1899,11 +1971,13 @@ class MainActivity : AppCompatActivity(),
     }
 
     fun setDeductionlist(){
-        myview.setDeductionList(myDeductionList, viewscale)
+        myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
+        refreshPaperPlacementIfVisible()
     }
 
     fun setTrianglelist(){
-        myview.setTriangleList(trianglelist, viewscale, false)
+        myview.setTriangleList(trianglelist, viewscale, false, preservePaperPlacement = myview.isPaperPlacementVisible)
+        refreshPaperPlacementIfVisible()
     }
 
     fun flagDeduction(){
@@ -1967,7 +2041,8 @@ class MainActivity : AppCompatActivity(),
             val current_deduction_number = myview.myDeductionList.lastTapIndex_+1
             val current_deduction = myDeductionList.get(current_deduction_number)
             current_deduction.rotateShape( current_deduction.point, (-degrees).toDouble() )
-            myview.setDeductionList(myDeductionList, viewscale)
+            myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
+            refreshPaperPlacementIfVisible()
             myview.invalidate()
         }
     }
@@ -2014,7 +2089,7 @@ class MainActivity : AppCompatActivity(),
 
     fun finalizeReplace(){
         // 三角形モードでは setListAndResetView が配置する。
-        if (deductionMode) myview.setTriangleList(trianglelist, viewscale)
+        if (deductionMode) myview.setTriangleList(trianglelist, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
         setListAndResetView( { whenTriDed( {myview.resetView(myview.toLastTapTriangle())}, {myview.invalidate()} ) } )
         setTitles()
 
@@ -2142,8 +2217,9 @@ class MainActivity : AppCompatActivity(),
         if( ded == null ) return false
         myDeductionList.add( ded.clone() )
 
-        myview.setDeductionList(myDeductionList, viewscale)
+        myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
         myview.trianglelist.dedmapping(myDeductionList, -1)
+        refreshPaperPlacementIfVisible()
         lastParams = params
 
         logFabController()
@@ -3012,6 +3088,8 @@ class MainActivity : AppCompatActivity(),
                     koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
                     filename, myview.drawingTextScale(), textSizeMm, myview.isDebug_,
                     singleBandPerSheet = false,
+                    autoDetailText = passedPaperGate()?.takeIf { it.textSizeMm == textSizeMm }
+                        ?.autoDetailText ?: (textSizeMm == null),
                 )
             },
             createWriter = createWriter,

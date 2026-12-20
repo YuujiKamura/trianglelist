@@ -21,7 +21,10 @@ internal class DrawingFormat<W : DrawingFileWriter>(
             DxfFileWriter(
                 drawing.triangles,
                 conventions = com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD.copy(
-                    singleBandPerSheet = drawing.singleBandPerSheet
+                    singleBandPerSheet = drawing.singleBandPerSheet,
+                    preferredDetailBandTextMm = if (drawing.autoDetailText) {
+                        com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD.preferredDetailBandTextMm
+                    } else null,
                 )
             ).apply {
                 // 個別指定がない場合は編集画面の「寸法 mm」を引き継ぐ。
@@ -72,6 +75,7 @@ internal class DrawingSnapshot(
     val textSizeMm: Float?,
     val debug: Boolean,
     val singleBandPerSheet: Boolean = false,
+    val autoDetailText: Boolean = textSizeMm == null,
 ) {
     val triangles = triangles.clone()
     val deductions = deductions.clone()
@@ -113,7 +117,7 @@ internal class DrawingSnapshot(
     val paperKey: String by lazy {
         val params = listOf(
             // filename は DXF の中身に出ないので含めない (形式ごとに名前が変わっても同じ紙面)
-            reverse, paperTextMm,
+            reverse, paperTextMm, autoDetailText,
             debug, singleBandPerSheet, info, triangleTitle.describe(), deductionTitle.describe(),
         ).joinToString("\u001f")
         com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)

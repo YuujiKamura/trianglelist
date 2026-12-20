@@ -430,6 +430,70 @@ class AutoLayoutPassFlowRobolectricTest {
     }
 
     @Test
+    fun paperPlacementTextFabsKeepTheOverlayAndSavePaperTextSize() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var prefs: android.content.SharedPreferences
+            val sizeKey = "dxf_dimension_text_size_mm"
+            var legacyTextSize = 0f
+            scenario.onActivity { activity ->
+                setupSplitRoute(activity)
+                prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity)
+                prefs.edit().putFloat(sizeKey, 2.5f).apply()
+                val view = activity.findViewById<MyView>(R.id.my_view)
+                legacyTextSize = view.textSize
+                view.showPaperPlacement(listOf(
+                    com.jpaver.trianglelist.datamanager.DrawPrim.Line(PointXY(0f, 0f), PointXY(2f, 1f), 7),
+                ))
+            }
+            scenario.onActivity { activity ->
+                val view = activity.findViewById<MyView>(R.id.my_view)
+                val computations = activity.paperLayouts.computed
+                for ((fab, expected) in listOf(R.id.fab_texplus to 3.5f, R.id.fab_texminus to 2.5f)) {
+                    activity.findViewById<View>(fab).performClick()
+                    assertEquals(expected, view.paperTextSizeMm ?: 0f, 0f)
+                    assertEquals(expected, prefs.getFloat(sizeKey, 0f), 0f)
+                    assertTrue(view.isPaperPlacementVisible)
+                    assertFalse(ShadowDialog.getShownDialogs().any { it.isShowing })
+                    assertEquals(legacyTextSize, view.textSize, 0f)
+                    assertEquals(computations, activity.paperLayouts.computed)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun paperPlacementStaysVisibleAcrossEditsAndColorChange() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                setupSplitRoute(activity)
+                val view = activity.findViewById<MyView>(R.id.my_view)
+                view.showPaperPlacement(listOf(
+                    com.jpaver.trianglelist.datamanager.DrawPrim.Hatch(
+                        listOf(PointXY(0f, 0f), PointXY(2f, 0f), PointXY(1f, 1f)), 7, 4
+                    ),
+                    com.jpaver.trianglelist.datamanager.DrawPrim.Line(PointXY(0f, 0f), PointXY(2f, 1f), 7),
+                ))
+                assertTrue(view.isPaperPlacementVisible)
+
+                activity.findViewById<View>(R.id.fab_fillcolor).performClick()
+                assertTrue("fill color change keeps layout view", view.isPaperPlacementVisible)
+
+                activity.findViewById<View>(R.id.fab_dimsidew).performClick()
+                assertTrue("dim W toggle keeps layout view", view.isPaperPlacementVisible)
+
+                activity.findViewById<View>(R.id.fab_dimsideh).performClick()
+                assertTrue("dim H toggle keeps layout view", view.isPaperPlacementVisible)
+
+                activity.performDelete()
+                assertTrue("delete keeps layout view", view.isPaperPlacementVisible)
+
+                activity.findViewById<View>(R.id.fab_undo).performClick()
+                assertTrue("undo keeps layout view", view.isPaperPlacementVisible)
+            }
+        }
+    }
+
+    @Test
     fun paperPlacementSurvivesZoomAndWholeDrawingRotation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->

@@ -489,16 +489,30 @@ class MyView(context: Context, attrs: AttributeSet?) :
     private var paperNumbers = emptyMap<Int, DrawPrim.Circle>()
     private var paperRotation = 0f
     internal val isPaperPlacementVisible get() = paperInk.isNotEmpty()
+    internal var paperTextSizeMm: Float? = null
+        private set
+    private var paperInkTextMm: Float? = null
+    private val paperTextRatio get() = paperTextSizeMm?.let { target ->
+        paperInkTextMm?.takeIf { it > 0f }?.let { target / it }
+    } ?: 1f
     private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var measurePaperDraw = false
     internal var paperDrawingRevision = 0
         private set
 
-    internal fun showPaperPlacement(ink: List<DrawPrim>) {
+    internal fun showPaperPlacement(ink: List<DrawPrim>, textMm: Float? = null) {
         paperInk = ink
+        paperInkTextMm = textMm
+        paperTextSizeMm = textMm
         paperNumbers = ink.filterIsInstance<DrawPrim.Circle>().filter { it.triangle > 0 }.associateBy { it.triangle }
         paperRotation = 0f
         measurePaperDraw = ink.isNotEmpty()
+        invalidate()
+    }
+
+    internal fun previewPaperTextSize(fromMm: Float, toMm: Float) {
+        if (paperInkTextMm == null) paperInkTextMm = fromMm
+        paperTextSizeMm = toMm
         invalidate()
     }
 
@@ -510,6 +524,8 @@ class MyView(context: Context, attrs: AttributeSet?) :
     private fun clearPaperPlacement() {
         paperDrawingRevision++
         paperInk = emptyList()
+        paperInkTextMm = null
+        paperTextSizeMm = null
         paperNumbers = emptyMap()
         paperRotation = 0f
         measurePaperDraw = false
@@ -522,24 +538,40 @@ class MyView(context: Context, attrs: AttributeSet?) :
         val tolerance = 10.0 * resources.displayMetrics.density / zoomSize
         return paperNumbers.values.mapNotNull { circle ->
             val distance = paperNumberCenter(circle).lengthTo(point)
-            if (distance <= maxOf(circle.size * myScale.toDouble(), tolerance)) circle.triangle to distance else null
+            if (distance <= maxOf(circle.size * paperTextRatio * myScale.toDouble(), tolerance)) circle.triangle to distance else null
         }.minByOrNull { it.second }?.first
     }
 
     private fun drawPaperPlacement(canvas: Canvas) {
         val started = if (measurePaperDraw) System.nanoTime() else 0L
         val scale = myScale
+        val textRatio = paperTextRatio
         fun x(p: PointXY) = (p.x * scale).toFloat()
         fun y(p: PointXY) = (-p.y * scale).toFloat()
         canvas.save()
         canvas.rotate(-paperRotation)
         for (primitive in paperInk) {
+            if (primitive is DrawPrim.Hatch) {
+                if (primitive.points.size >= 3) {
+                    paperPaint.color = darkColors_[primitive.colorIdx.coerceIn(0, darkColors_.lastIndex)]
+                    paperPaint.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(x(primitive.points[0]), y(primitive.points[0]))
+                        for (i in 1 until primitive.points.size) {
+                            lineTo(x(primitive.points[i]), y(primitive.points[i]))
+                        }
+                        close()
+                    }
+                    canvas.drawPath(path, paperPaint)
+                }
+                continue
+            }
             val color = when (primitive) {
                 is DrawPrim.Line -> primitive.color
                 is DrawPrim.Circle -> primitive.color
                 is DrawPrim.Rect -> primitive.color
                 is DrawPrim.Text -> primitive.color
-                is DrawPrim.Hatch -> continue
+                is DrawPrim.Hatch -> 0
             }
             paperPaint.color = when (color) {
                 1 -> Color.rgb(255, 85, 85)
@@ -550,7 +582,8 @@ class MyView(context: Context, attrs: AttributeSet?) :
             paperPaint.strokeWidth = 1f
             when (primitive) {
                 is DrawPrim.Line -> canvas.drawLine(x(primitive.p1), y(primitive.p1), x(primitive.p2), y(primitive.p2), paperPaint)
-                is DrawPrim.Circle -> canvas.drawCircle(x(primitive.center), y(primitive.center), primitive.size * scale, paperPaint)
+                is DrawPrim.Circle -> canvas.drawCircle(x(primitive.center), y(primitive.center),
+                    primitive.size * scale * (if (primitive.triangle > 0) textRatio else 1f), paperPaint)
                 is DrawPrim.Rect -> {
                     val hw = primitive.sizeX * scale / 2f
                     val hh = primitive.sizeY * scale / 2f
@@ -560,7 +593,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
                 }
                 is DrawPrim.Text -> {
                     paperPaint.style = Paint.Style.FILL
-                    paperPaint.textSize = drawingTextPaintSize(primitive.size, scale)
+                    paperPaint.textSize = drawingTextPaintSize(primitive.size * textRatio, scale)
                     paperPaint.textAlign = when (primitive.alignH) {
                         1, 4 -> Paint.Align.CENTER
                         2 -> Paint.Align.RIGHT
@@ -1020,7 +1053,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
 
         val paperCircle = paperNumbers[tri.mynumber]
         val numberCenter = paperCircle?.let(::paperNumberCenter) ?: tri.pointnumber
-        val circleSize = paperCircle?.let { it.size * myScale } ?: (paintTexS.textSize * 0.8f)
+        val circleSize = paperCircle?.let { it.size * myScale * paperTextRatio } ?: (paintTexS.textSize * 0.8f)
         paintYellow.style = Paint.Style.STROKE
 
         if( tri.mynumber == myTriangleList.lastTapNumber && isPrintPDF_ == false ) canvas.drawCircle(

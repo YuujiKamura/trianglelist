@@ -1669,7 +1669,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val placement = route.placements[run]
                 val drawing = prebuilt[RouteSimpleLayout.Band(placement.indices, placement.angle)]
                     ?: scene(placement.indices, placement.angle)
-                drawing.ink.filterNot { it is DrawPrim.Hatch }.mapTo(editorInk) {
+                drawing.ink.mapTo(editorInk) {
                     it.fromPaperAlignment(placement.angle).place(0.0, triangleShift.scale(-1.0))
                 }
                 val (annotations, geometry) = drawing.ink.partition(::isRouteAnnotation)
