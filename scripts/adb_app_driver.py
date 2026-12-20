@@ -117,6 +117,17 @@ def cmd_dump_state(args: argparse.Namespace) -> None:
     print(json.dumps(state, ensure_ascii=False, indent=2))
 
 
+def cmd_wait_idle(args: argparse.Namespace) -> None:
+    deadline = time.time() + args.timeout
+    while time.time() < deadline:
+        state = pull_live_state(args.adb, args.serial, args.pkg)
+        if not state.get("relayoutBusy", False):
+            print(f"idle view={state.get('view', 'unknown')} count={state.get('count')}")
+            return
+        time.sleep(0.25)
+    raise SystemExit(f"Timed out waiting for relayoutBusy=false ({args.timeout}s)")
+
+
 def cmd_screenshot(args: argparse.Namespace) -> None:
     data = run_adb(args.adb, args.serial, "exec-out", "screencap", "-p", binary=True)
     Path(args.out).write_bytes(data)
@@ -207,6 +218,10 @@ def main() -> None:
     s_txt.set_defaults(func=cmd_set_text, enter=True)
 
     sub.add_parser("dump-state").set_defaults(func=cmd_dump_state)
+
+    s_wait = sub.add_parser("wait-idle")
+    s_wait.add_argument("--timeout", type=float, default=10.0)
+    s_wait.set_defaults(func=cmd_wait_idle)
 
     s_shot = sub.add_parser("screenshot")
     s_shot.add_argument("out")

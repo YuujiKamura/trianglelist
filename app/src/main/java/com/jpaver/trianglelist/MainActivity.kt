@@ -575,6 +575,34 @@ class MainActivity : AppCompatActivity(),
                 myview.invalidate()
             }
         })
+
+        bindEnterToCommit(ela1, editorline1_lengthB, elc1, ela2, editorline2_lengthB, editorline2_lengthC)
+    }
+
+    private fun bindEnterToCommit(vararg fields: EditText) {
+        val imeActions = setOf(
+            android.view.inputmethod.EditorInfo.IME_ACTION_DONE,
+            android.view.inputmethod.EditorInfo.IME_ACTION_GO,
+            android.view.inputmethod.EditorInfo.IME_ACTION_SEND,
+        )
+        for (field in fields) {
+            field.setOnEditorActionListener { _, actionId, event ->
+                val isEnterKey = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                    event.action == android.view.KeyEvent.ACTION_UP
+                if (actionId in imeActions || isEnterKey) {
+                    fabReplace()
+                    true
+                } else false
+            }
+            field.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                    event.action == android.view.KeyEvent.ACTION_UP
+                ) {
+                    fabReplace()
+                    true
+                } else false
+            }
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -762,8 +790,13 @@ class MainActivity : AppCompatActivity(),
                 val i = intent ?: return
                 if (i.action == "com.jpaver.trianglelist.DUMP_STATE") {
                     val outFile = java.io.File(getExternalFilesDir(null), "live_state.json")
+                    val relayoutBusy = (paperEditRefreshJob?.isActive == true) ||
+                        (paperTextRefreshJob?.isActive == true) ||
+                        layoutPreviewInProgress
                     val json = buildString {
                         append('{')
+                        append("\"view\":\"").append(if (myview.isPaperPlacementVisible) "layout" else "normal").append("\",")
+                        append("\"relayoutBusy\":").append(relayoutBusy).append(',')
                         append("\"count\":").append(trianglelist.size()).append(',')
                         append("\"area\":").append(trianglelist.getArea()).append(',')
                         append("\"selected\":").append(trianglelist.selectedNumber).append(',')
