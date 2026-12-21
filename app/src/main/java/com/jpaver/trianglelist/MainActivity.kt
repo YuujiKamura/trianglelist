@@ -3268,13 +3268,17 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun savePDF(out: OutputStream){
-        // 関門を通っていれば、保持した紙面のページをそのまま PDF にする (DXF と同じ割り付け・配置)。
-        passedPaperGate()?.let { p ->
-            val sheets = heldPaperLayout(drawingSnapshot(p)).sheets.values.toList()
-            if (sheets.isNotEmpty()) {
-                DxfPreviewRenderer.writePdf(sheets, out)
-                return
-            }
+        // 関門を通っていなくても図面出力と同じ紙面レイアウト (A3図枠・自動配置・表題欄) で PDF を生成する。
+        val params = passedPaperGate() ?: com.jpaver.trianglelist.datamanager.PaperGateParams(
+            startNumber = drawingStartNumber,
+            reverse = isNumberReverse,
+            textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
+            singleBandPerSheet = false,
+        )
+        val sheets = runCatching { heldPaperLayout(drawingSnapshot(params)).sheets.values.toList() }.getOrDefault(emptyList())
+        if (sheets.isNotEmpty()) {
+            DxfPreviewRenderer.writePdf(sheets, out)
+            return
         }
         // 書き出す前にモデルの配置を確定させる (冪等)。画面 (MyView.setTriangleList) が
         // 既に確定させているのが通常だが、**画面を経由せずに書き出す経路があっても
