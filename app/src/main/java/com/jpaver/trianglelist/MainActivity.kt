@@ -579,7 +579,14 @@ class MainActivity : AppCompatActivity(),
             }
         })
 
-        bindEnterToCommit(ela1, editorline1_lengthB, elc1, ela2, editorline2_lengthB, editorline2_lengthC)
+        bindEnterToCommit(elc1, editorline2_lengthC)
+        bindNextToCommit(ela1, editorline1_lengthB, ela2, editorline2_lengthB)
+    }
+
+    private fun bindNextToCommit(vararg fields: EditText) {
+        for (field in fields) {
+            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+        }
     }
 
     private fun bindEnterToCommit(vararg fields: EditText) {
@@ -589,6 +596,7 @@ class MainActivity : AppCompatActivity(),
             android.view.inputmethod.EditorInfo.IME_ACTION_SEND,
         )
         for (field in fields) {
+            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             field.setOnEditorActionListener { _, actionId, event ->
                 val isEnterKey = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
                     event.action == android.view.KeyEvent.ACTION_UP

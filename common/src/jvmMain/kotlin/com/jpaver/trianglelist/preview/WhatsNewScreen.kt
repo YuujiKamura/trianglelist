@@ -42,12 +42,12 @@ data class WhatsNewContent(
     val headline: String = "図面の入力と出力が\nもっと速く、見やすくなりました",
     val features: List<WhatsNewFeature> = defaultFeatures,
     val guideLabel: String = "操作ガイド",
-    val closeLabel: String = "使ってみる",
+    val closeLabel: String = "閉じる",
 ) {
     companion object {
         val defaultFeatures = listOf(
             WhatsNewFeature("📐", "通常表示の寸法ラベル自動配置", "画面の文字サイズでも重なりを抑えて見やすく配置"),
-            WhatsNewFeature("⌨️", "Enter / 完了キーでそのまま確定", "辺長を入力して完了を押すだけで図形を追加・更新"),
+            WhatsNewFeature("⌨️", "C辺の「完了（✓）」キーで確定", "C辺を入力してキーボードの完了を押すだけで図形を追加・更新"),
             WhatsNewFeature("📄", "図面出力＆現場設定が1画面に整理", "文字サイズと形式を上に配置。工事名・路線名の履歴辞書つき"),
             WhatsNewFeature("🎨", "レイアウト表示のまま軽快に編集", "塗り色と選択ハイライトを保ってスムーズに追従"),
         )
