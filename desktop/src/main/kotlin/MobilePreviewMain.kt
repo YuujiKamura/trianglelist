@@ -142,6 +142,7 @@ fun main() {
                         onSave = { lastAction.value = "paper_save:${it.joinToString(",")}" },
                         onCancel = { activeScreen.value = "compare" },
                         onProjectSettings = { activeScreen.value = "settings" },
+                        onShareSns = { target -> lastAction.value = "sns:${target.name}" },
                     )
                     return@setContent
                 }

@@ -163,4 +163,34 @@ class StateTransitionGuardsRobolectricTest {
             saveBtn.assertIsEnabled()
         }
     }
+
+    @Test
+    fun paperOutputSnsButtonsLaunchPngShareIntent() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity {
+                act = it
+                it.findViewById<View>(R.id.fab_output).performClick()
+            }
+            composeTestRule.waitForIdle()
+            val state = checkNotNull(act.paperOutputState)
+            val deadline = System.currentTimeMillis() + 15_000L
+            while (state.pages.isNullOrEmpty() && System.currentTimeMillis() < deadline) {
+                ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+                Thread.sleep(20)
+            }
+            assertFalse("紙面ページが生成されている", state.pages.isNullOrEmpty())
+
+            composeTestRule.onNodeWithTag("paper_output_sns_line").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+            val launched = checkNotNull(org.robolectric.Shadows.shadowOf(act).nextStartedActivity) { "SNS共有Intentが起動しない" }
+            @Suppress("DEPRECATION")
+            val targetIntent = if (launched.action == android.content.Intent.ACTION_CHOOSER) {
+                launched.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
+            } else launched
+            assertEquals("image/png", targetIntent?.type)
+            assertTrue(targetIntent?.getStringExtra(android.content.Intent.EXTRA_TEXT).orEmpty().contains("#TriangleList"))
+        }
+    }
 }

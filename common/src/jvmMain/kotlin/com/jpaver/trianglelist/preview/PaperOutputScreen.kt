@@ -78,6 +78,12 @@ object PaperOutput {
     fun canSave(selected: Set<String>) = selected.isNotEmpty()
 }
 
+enum class SnsTarget(val label: String, val packageName: String, val tag: String) {
+    LINE("LINE", "jp.naver.line.android", "paper_output_sns_line"),
+    X("X", "com.twitter.android", "paper_output_sns_x"),
+    INSTAGRAM("Instagram", "com.instagram.android", "paper_output_sns_instagram"),
+}
+
 /** ダイアログの状態。入力と形式は画面が書き、ページと要約は呼び出し側が紙面を作り終えたら書く。 */
 class PaperOutputState(form: PaperOutputForm, formats: Set<String>) {
     var form by mutableStateOf(form)
@@ -122,6 +128,7 @@ fun PaperOutputScreen(
     onSave: (Set<String>) -> Unit,
     onCancel: () -> Unit,
     onProjectSettings: (() -> Unit)? = null,
+    onShareSns: ((SnsTarget) -> Unit)? = null,
 ) {
     var page by remember { mutableStateOf(0) }
     fun update(f: PaperOutputForm) {
@@ -241,6 +248,23 @@ fun PaperOutputScreen(
                             style = MaterialTheme.typography.caption,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                         )
+                    }
+                    if (onShareSns != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("図面画像をSNSで共有", style = MaterialTheme.typography.caption, color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f))
+                        Spacer(Modifier.height(4.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val ready = !pages.isNullOrEmpty()
+                            for (target in SnsTarget.entries) {
+                                OutlinedButton(
+                                    onClick = { onShareSns(target) },
+                                    enabled = ready,
+                                    modifier = Modifier.weight(1f).testTag(target.tag),
+                                ) {
+                                    Text(target.label, maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
                 if (scrollState.canScrollForward) {
