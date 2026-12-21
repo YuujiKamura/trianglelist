@@ -163,34 +163,4 @@ class StateTransitionGuardsRobolectricTest {
             saveBtn.assertIsEnabled()
         }
     }
-
-    @Test
-    fun summaryCardSharesEncodedUrlAndRespectsAnonSwitch() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var act: MainActivity
-            scenario.onActivity {
-                act = it
-                it.findViewById<View>(R.id.fab_output).performClick()
-            }
-            composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("paper_output_summary_card").performClick()
-            composeTestRule.waitForIdle()
-            ShadowLooper.idleMainLooper()
-
-            // デフォルト匿名モードでWebリンク共有すると #d= を含むChooserが起動する
-            composeTestRule.onNodeWithTag("summary_card_share_link").performScrollTo().performClick()
-            composeTestRule.waitForIdle()
-            ShadowLooper.idleMainLooper()
-            val chooser = checkNotNull(org.robolectric.Shadows.shadowOf(act).nextStartedActivity) { "共有Chooserが起動しない" }
-            @Suppress("DEPRECATION")
-            val inner = chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
-            val sharedText = inner?.getStringExtra(android.content.Intent.EXTRA_TEXT).orEmpty()
-            assertTrue("共有文に #d= フラグメントが含まれる (actual=$sharedText)", "#d=" in sharedText)
-
-            // 匿名スイッチ切替と閉じるがクラッシュしない
-            composeTestRule.onNodeWithTag("summary_card_anon_switch").performScrollTo().performClick()
-            composeTestRule.onNodeWithTag("summary_card_close").performScrollTo().performClick()
-            composeTestRule.waitForIdle()
-        }
-    }
 }
