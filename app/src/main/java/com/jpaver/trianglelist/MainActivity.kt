@@ -55,7 +55,6 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.jpaver.trianglelist.databinding.ActivityMainBinding
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.HeaderValues
-import com.jpaver.trianglelist.datamanager.PdfWriter
 import com.jpaver.trianglelist.datamanager.XlsxWriter
 import com.jpaver.trianglelist.editmodel.ConnParam
 import com.jpaver.trianglelist.editmodel.Deduction
@@ -3283,66 +3282,16 @@ class MainActivity : AppCompatActivity(),
             textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
             singleBandPerSheet = false,
         )
-        val sheets = runCatching { heldPaperLayout(drawingSnapshot(params)).sheets.values.toList() }.getOrDefault(emptyList())
-        if (sheets.isNotEmpty()) {
-            DxfPreviewRenderer.writePdf(sheets, out)
-            return
-        }
-        // 書き出す前にモデルの配置を確定させる (冪等)。画面 (MyView.setTriangleList) が
-        // 既に確定させているのが通常だが、**画面を経由せずに書き出す経路があっても
-        // 図面が崩れない**ようにここでも呼ぶ ── 配置が view 側の呼び出しに依存したままだと、
-        // 画面更新のタイミング次第で書き出しの中身が変わる (2026-08-27)
-        trianglelist.arrangeLabelsForDrawing(myview.drawingTextScale())
-        val writer = PdfWriter(
-                trianglelist.getPrintScale(1f),
-                trianglelist
-        )
-        writer.out_ = out
-        writer.deductionList_ = myDeductionList
-
-        // 0.5 = 元 JIS 物理基準 0.4 (= paper 3.5mm 文字 / pt 換算) を目視 +25% 調整した値。 詳細は ADR 0001。
-        writer.textscale_ = myview.textSize * 0.5f / writer.printScale_
-        writer.initPaints()
-        writer.titleTri_ = titleTriStr
-        writer.titleDed_ = titleDedStr
-        writer.zumeninfo = rStr
-        writer.setNames(koujiname, rosenname, gyousyaname, zumennum)
-
-        //my_view.isAreaOff_ = false
-        writer.isRulerOff_ = true
-
-        writer.startNewPage(
-                writer.sizeX_.toInt(),
-                writer.sizeY_.toInt(),
-                writer.currentPageIndex_
-        )
-        writer.translateCenter()
-
-        val viewPointer =
-        myview.drawPDF(
-                writer,
-                writer.currentCanvas_,
-                writer.paintTri_,
-                writer.paintTexS_,
-                writer.paintRed_,
-                writer.textscale_,//my_view.myTriangleList.getPrintTextScale(my_view.myScale, "pdf"),
-                experience
-        )
-
-        // translate back by view pointer
-        writer.translate(writer.currentCanvas_, -viewPointer.x.toFloat(), -viewPointer.y.toFloat())
-        writer.writeTitleFrame(writer.currentCanvas_)
-        writer.closeCurrentPage()
-
-        //writer.writeAllCalcSheets()
-
-        writer.closeDocAndStream()
+        val sheets = heldPaperLayout(drawingSnapshot(params)).sheets.values.toList()
+        check(sheets.isNotEmpty()) { "PDF用レイアウトが空のため出力できません" }
+        DxfPreviewRenderer.writePdf(sheets, out)
     }
 
     //endregion
 
     //region File Private Save and Load
     private fun createNew(){
+        CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
         CrashDiagnostics.log("createNew: resetting to initial triangle")
         val tri = Triangle(5f, 5f, 5f,
             PointXY(0f, 0f), 0f)
@@ -3482,14 +3431,20 @@ class MainActivity : AppCompatActivity(),
         try {
             CrashDiagnostics.checkInvariants(trianglelist)
             setTitles()
-            BufferedWriter(OutputStreamWriter(openFileOutput(filename, MODE_PRIVATE), "windows-31j")).use { writer ->
-                val isSaved = writeCSV(writer)
-                if (isSaved) {
-                    isCSVsavedToPrivate = true
-                    lastSavedCsvName = filename
+            val sw = java.io.StringWriter()
+            val isSaved = BufferedWriter(sw).use { writer -> writeCSV(writer) }
+            if (isSaved) {
+                val bytes = sw.toString().toByteArray(charset("windows-31j"))
+                val target = File(filesDir, filename)
+                val store = CsvBackupStore(filesDir)
+                store.writeAtomic(target, bytes)
+                if (filename == PrivateCSVFileName) {
+                    store.recordGeneration(bytes)
                 }
-                return isSaved
+                isCSVsavedToPrivate = true
+                lastSavedCsvName = filename
             }
+            return isSaved
         } catch (e: IOException) {
             e.printStackTrace()
             showToast("saveCSVToPrivate: IOException")
@@ -3631,7 +3586,9 @@ class MainActivity : AppCompatActivity(),
 
         val filepath = this.filesDir.absolutePath + "/" + PrivateCSVFileName
         val file = File(filepath)
-        if( !file.exists() ) {
+        val backupStore = CsvBackupStore(filesDir)
+        if (!file.exists() || file.length() == 0L) {
+            if (tryRestoreFromBackup(backupStore)) return
             createNew()
             // 新規図面もその場で永続化する。ここで書かないと次回起動時にまた
             // 「ファイルが無い」で作り直しになり、初回に触った内容が残らない。
@@ -3658,6 +3615,10 @@ class MainActivity : AppCompatActivity(),
 
         val backup = File(filesDir, "recovery-${java.util.UUID.randomUUID()}.csv")
         val moved = file.renameTo(backup)
+        if (tryRestoreFromBackup(backupStore)) {
+            session.protectOriginalCsv = false
+            return
+        }
         session.protectOriginalCsv = !moved
         session.lastSavedCsv = null
         deductionMode = false
@@ -3666,6 +3627,24 @@ class MainActivity : AppCompatActivity(),
         if (moved) flushAutosave()
         Toast.makeText(this, if (moved) R.string.restore_recovered else R.string.restore_protected,
             Toast.LENGTH_LONG).show()
+    }
+
+    private fun tryRestoreFromBackup(store: CsvBackupStore): Boolean {
+        for (candidate in store.backups()) {
+            val ok = try {
+                candidate.bufferedReader(charset("windows-31j")).use { parseCSV(it, restoring = true) }
+            } catch (_: Exception) {
+                false
+            } catch (_: StackOverflowError) {
+                false
+            }
+            if (ok) {
+                CrashDiagnostics.log("resumeCSV: recovered from ${candidate.name}")
+                showToast("直前の自動保存データから復旧しました")
+                return true
+            }
+        }
+        return false
     }
 
     //endregion
