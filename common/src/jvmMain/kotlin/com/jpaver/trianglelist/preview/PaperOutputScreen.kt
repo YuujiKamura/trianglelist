@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -78,10 +80,10 @@ object PaperOutput {
     fun canSave(selected: Set<String>) = selected.isNotEmpty()
 }
 
-enum class SnsTarget(val label: String, val packageName: String, val tag: String) {
-    LINE("LINE", "jp.naver.line.android", "paper_output_sns_line"),
-    X("X", "com.twitter.android", "paper_output_sns_x"),
-    INSTAGRAM("Instagram", "com.instagram.android", "paper_output_sns_instagram"),
+enum class SnsTarget(val label: String, val shortLabel: String, val packageName: String, val tag: String) {
+    LINE("LINE", "LINE", "jp.naver.line.android", "paper_output_sns_line"),
+    X("X", "X", "com.twitter.android", "paper_output_sns_x"),
+    INSTAGRAM("Instagram", "Insta", "com.instagram.android", "paper_output_sns_instagram"),
 }
 
 /** ダイアログの状態。入力と形式は画面が書き、ページと要約は呼び出し側が紙面を作り終えたら書く。 */
@@ -129,6 +131,7 @@ fun PaperOutputScreen(
     onCancel: () -> Unit,
     onProjectSettings: (() -> Unit)? = null,
     onShareSns: ((SnsTarget) -> Unit)? = null,
+    snsIcons: Map<SnsTarget, ImageBitmap> = emptyMap(),
 ) {
     var page by remember { mutableStateOf(0) }
     fun update(f: PaperOutputForm) {
@@ -202,7 +205,7 @@ fun PaperOutputScreen(
                         Row(Modifier.fillMaxWidth()) {
                             rowFormats.forEach { format ->
                                 Row(
-                                    Modifier.weight(1f).heightIn(min = 44.dp).toggleable(
+                                    Modifier.weight(1f).heightIn(min = 36.dp).toggleable(
                                         value = format in state.formats,
                                         role = Role.Checkbox,
                                     ) { checked -> state.formats = if (checked) state.formats + format else state.formats - format },
@@ -249,23 +252,6 @@ fun PaperOutputScreen(
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                         )
                     }
-                    if (onShareSns != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("図面画像をSNSで共有", style = MaterialTheme.typography.caption, color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f))
-                        Spacer(Modifier.height(4.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val ready = !pages.isNullOrEmpty()
-                            for (target in SnsTarget.entries) {
-                                OutlinedButton(
-                                    onClick = { onShareSns(target) },
-                                    enabled = ready,
-                                    modifier = Modifier.weight(1f).testTag(target.tag),
-                                ) {
-                                    Text(target.label, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
                 }
                 if (scrollState.canScrollForward) {
                     Text(
@@ -274,6 +260,40 @@ fun PaperOutputScreen(
                         style = MaterialTheme.typography.caption,
                         color = MaterialTheme.colors.primary,
                     )
+                }
+                if (onShareSns != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val ready = !state.pages.isNullOrEmpty()
+                        Text(
+                            "SNS共有",
+                            style = MaterialTheme.typography.caption,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                        )
+                        for (target in SnsTarget.entries) {
+                            OutlinedButton(
+                                onClick = { onShareSns(target) },
+                                enabled = ready,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 36.dp).testTag(target.tag),
+                            ) {
+                                val icon = snsIcons[target]
+                                if (icon != null) {
+                                    Image(
+                                        bitmap = icon,
+                                        contentDescription = target.label,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(target.shortLabel, maxLines = 1)
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 val selected = state.formats

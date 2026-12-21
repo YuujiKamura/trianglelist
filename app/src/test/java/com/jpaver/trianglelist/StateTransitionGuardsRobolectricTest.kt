@@ -181,7 +181,7 @@ class StateTransitionGuardsRobolectricTest {
             }
             assertFalse("紙面ページが生成されている", state.pages.isNullOrEmpty())
 
-            composeTestRule.onNodeWithTag("paper_output_sns_line").performScrollTo().performClick()
+            composeTestRule.onNodeWithTag("paper_output_sns_line").performClick()
             composeTestRule.waitForIdle()
             ShadowLooper.idleMainLooper()
             val launched = checkNotNull(org.robolectric.Shadows.shadowOf(act).nextStartedActivity) { "SNS共有Intentが起動しない" }
