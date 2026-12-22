@@ -101,7 +101,7 @@ class EditorTable {
         prm.b = toFloatIgnoreDot(sb)
         prm.c = toFloatIgnoreDot(sc)
         prm.pl = line.pl.selectedItemPosition
-        prm.type = line.pl.selectedItem.toString()
+        prm.type = line.pl.selectedItem?.toString() ?: ""
 
         return prm.copy()
     }

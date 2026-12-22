@@ -48,6 +48,9 @@ class MainActivityDesktopJourneyTest {
 
     private sealed interface WindowAction {
         data class Tap(val x: Int, val y: Int) : WindowAction
+        data class Text(val value: String) : WindowAction
+        data class Score(val script: String) : WindowAction
+        data object Enter : WindowAction
         data object Compare : WindowAction
         data object Back : WindowAction
         data object Close : WindowAction
@@ -71,6 +74,12 @@ class MainActivityDesktopJourneyTest {
                     exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
                     livePage.toByteArray()
                 }
+                requestedPath == "/score" && exchange.requestMethod == "POST" &&
+                    exchange.requestHeaders.getFirst("X-TriangleList-Live") == "1" -> {
+                    val script = exchange.requestBody.readAllBytes().decodeToString()
+                    actions.offer(WindowAction.Score(script))
+                    "ok".toByteArray()
+                }
                 requestedPath == "/action" && exchange.requestMethod == "POST" &&
                     exchange.requestHeaders.getFirst("X-TriangleList-Live") == "1" -> {
                     val command = exchange.requestBody.readNBytes(80).decodeToString().split(" ")
@@ -78,6 +87,8 @@ class MainActivityDesktopJourneyTest {
                         "compare" -> WindowAction.Compare
                         "back" -> WindowAction.Back
                         "close" -> WindowAction.Close
+                        "enter" -> WindowAction.Enter
+                        "text" -> WindowAction.Text(command.drop(1).joinToString(" "))
                         "tap" -> {
                             val x = command.getOrNull(1)?.toIntOrNull()
                             val y = command.getOrNull(2)?.toIntOrNull()
@@ -133,6 +144,51 @@ class MainActivityDesktopJourneyTest {
                                 activity.onOptionsItemSelected(RoboMenuItem(R.id.action_paper_output))
                             }
                             WindowAction.Back -> dialog?.onBackPressed()
+                            WindowAction.Enter -> {
+                                val focused = (dialog?.currentFocus ?: activity.currentFocus)
+                                if (focused != null) {
+                                    focused.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+                                    focused.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+                                }
+                            }
+                            is WindowAction.Text -> {
+                                val focused = (dialog?.currentFocus ?: activity.currentFocus) as? android.widget.EditText
+                                focused?.setText(action.value)
+                                focused?.setSelection(action.value.length)
+                            }
+                            is WindowAction.Score -> {
+                                val steps = UiOperationScore.parse(action.script)
+                                for (step in steps) {
+                                    when (step) {
+                                        is UiOperationScore.Step.Tap -> {
+                                            val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
+                                            if (id != 0) activity.findViewById<android.view.View>(id)?.performClick()
+                                        }
+                                        is UiOperationScore.Step.SetText -> {
+                                            val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
+                                            if (id != 0) {
+                                                val edit = activity.findViewById<android.widget.EditText>(id)
+                                                edit?.requestFocus()
+                                                edit?.setText(step.value)
+                                            }
+                                        }
+                                        is UiOperationScore.Step.Select -> {
+                                            val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
+                                            if (id != 0) {
+                                                activity.findViewById<android.widget.Spinner>(id)?.setSelection(step.position)
+                                            }
+                                        }
+                                        is UiOperationScore.Step.Enter -> {
+                                            val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
+                                            if (id != 0) {
+                                                val edit = activity.findViewById<android.widget.EditText>(id)
+                                                edit?.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+                                                edit?.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             is WindowAction.Tap -> {
                                 val window = dialog?.window ?: activity.window
                                 val time = SystemClock.uptimeMillis()
@@ -164,11 +220,19 @@ class MainActivityDesktopJourneyTest {
         <button onclick="send('compare')">DXF出力比較</button>
         <button onclick="send('back')">戻る</button>
         <button onclick="send('close')">終了</button>
+        <input id="txt" placeholder="数値" style="width:72px;padding:6px">
+        <button onclick="sendText()">入力</button>
+        <button onclick="send('enter')">確定</button>
         <img id="screen" alt="Androidアプリの画面">
         <script>
         const screenImage = document.getElementById("screen");
         function send(command) {
           return fetch("/action", {method:"POST",headers:{"X-TriangleList-Live":"1"},body:command});
+        }
+        function sendText() {
+          const el = document.getElementById("txt");
+          send("text " + el.value);
+          el.value = "";
         }
         async function refresh() {
           try {
