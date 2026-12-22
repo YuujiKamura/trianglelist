@@ -72,6 +72,7 @@ class MainActivityDesktopJourneyTest {
         val actions = LinkedBlockingQueue<QueuedAction>()
         val frame = AtomicReference<ByteArray>()
         val stateJson = AtomicReference("{}")
+        val primitivesJson = AtomicReference("{}")
         val frameVersion = AtomicLong(0)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
@@ -96,6 +97,11 @@ class MainActivityDesktopJourneyTest {
                     exchange.responseHeaders.set("Cache-Control", "no-store")
                     stateJson.get().toByteArray()
                 }
+                requestedPath == "/primitives" && exchange.requestMethod == "GET" -> {
+                    exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+                    exchange.responseHeaders.set("Cache-Control", "no-store")
+                    primitivesJson.get().toByteArray()
+                }
                 requestedPath == "/" && exchange.requestMethod == "GET" -> {
                     exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
                     livePage.toByteArray()
@@ -105,7 +111,7 @@ class MainActivityDesktopJourneyTest {
                     val script = exchange.requestBody.readAllBytes().decodeToString()
                     val item = QueuedAction(WindowAction.Score(script))
                     actions.offer(item)
-                    item.done.await(5, TimeUnit.SECONDS)
+                    item.done.await(20, TimeUnit.SECONDS)
                     exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
                     stateJson.get().toByteArray()
                 }
@@ -188,6 +194,25 @@ class MainActivityDesktopJourneyTest {
                             stateJson.set(
                                 """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
                             )
+                            val list = activity.trianglelist
+                            val cur = list.retrieveCurrent()
+                            val sb = StringBuilder()
+                            sb.append("{\"ver\":").append(ver)
+                                .append(",\"triCount\":").append(list.size())
+                                .append(",\"area\":").append(area)
+                                .append(",\"tris\":[")
+                            for (idx in 1..list.size()) {
+                                if (idx > 1) sb.append(',')
+                                val t = list.get(idx)
+                                sb.append("{\"n\":").append(idx)
+                                    .append(",\"cur\":").append(idx == cur)
+                                    .append(",\"p0\":[").append(t.pointCA.x).append(',').append(t.pointCA.y).append(']')
+                                    .append(",\"p1\":[").append(t.pointAB.x).append(',').append(t.pointAB.y).append(']')
+                                    .append(",\"p2\":[").append(t.pointBC.x).append(',').append(t.pointBC.y).append(']')
+                                    .append(",\"l\":[").append(t.length.getOrNull(0) ?: 0f).append(',').append(t.length.getOrNull(1) ?: 0f).append(',').append(t.length.getOrNull(2) ?: 0f).append("]}")
+                            }
+                            sb.append("]}")
+                            primitivesJson.set(sb.toString())
                         } finally {
                             bitmap.recycle()
                         }
