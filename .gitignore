@@ -77,6 +77,8 @@ __pycache__/
 /screenshot*.jpg
 /*_eye.jpg
 /*.bak
+tools/*.exe
+tools/*.pdb
 
 # 一時的な CLAUDE 編集稿 (汚染バックアップ・新規稿の出力等)。 CLAUDE.md 本体は対象外
 /CLAUDE_*.md

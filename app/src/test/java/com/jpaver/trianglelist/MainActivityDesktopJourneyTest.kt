@@ -206,6 +206,8 @@ class MainActivityDesktopJourneyTest {
                                 val t = list.get(idx)
                                 sb.append("{\"n\":").append(idx)
                                     .append(",\"cur\":").append(idx == cur)
+                                    .append(",\"pn\":").append(t.parentnumber)
+                                    .append(",\"side\":").append(t.connectionSide)
                                     .append(",\"p0\":[").append(t.pointCA.x).append(',').append(t.pointCA.y).append(']')
                                     .append(",\"p1\":[").append(t.pointAB.x).append(',').append(t.pointAB.y).append(']')
                                     .append(",\"p2\":[").append(t.pointBC.x).append(',').append(t.pointBC.y).append(']')
