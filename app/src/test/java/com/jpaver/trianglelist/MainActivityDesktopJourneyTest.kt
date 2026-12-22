@@ -50,6 +50,8 @@ class MainActivityDesktopJourneyTest {
 
     private sealed interface WindowAction {
         data class Tap(val x: Int, val y: Int) : WindowAction
+        data class Drag(val x1: Int, val y1: Int, val x2: Int, val y2: Int) : WindowAction
+        data class Pinch(val cx: Int, val cy: Int, val scale: Float) : WindowAction
         data class Text(val value: String) : WindowAction
         data class Score(val script: String) : WindowAction
         data object Enter : WindowAction
@@ -121,6 +123,19 @@ class MainActivityDesktopJourneyTest {
                             val x = command.getOrNull(1)?.toIntOrNull()
                             val y = command.getOrNull(2)?.toIntOrNull()
                             if (x != null && y != null) WindowAction.Tap(x, y) else null
+                        }
+                        "drag" -> {
+                            val x1 = command.getOrNull(1)?.toIntOrNull()
+                            val y1 = command.getOrNull(2)?.toIntOrNull()
+                            val x2 = command.getOrNull(3)?.toIntOrNull()
+                            val y2 = command.getOrNull(4)?.toIntOrNull()
+                            if (x1 != null && y1 != null && x2 != null && y2 != null) WindowAction.Drag(x1, y1, x2, y2) else null
+                        }
+                        "pinch" -> {
+                            val cx = command.getOrNull(1)?.toIntOrNull()
+                            val cy = command.getOrNull(2)?.toIntOrNull()
+                            val scale = command.getOrNull(3)?.toFloatOrNull()
+                            if (cx != null && cy != null && scale != null) WindowAction.Pinch(cx, cy, scale) else null
                         }
                         else -> null
                     }
@@ -231,6 +246,14 @@ class MainActivityDesktopJourneyTest {
                                         }
                                     }
                                 }
+                                is WindowAction.Drag -> {
+                                    val window = dialog?.window ?: activity.window
+                                    UiOperationScore.dispatchDrag(window.decorView, action.x1.toFloat(), action.y1.toFloat(), action.x2.toFloat(), action.y2.toFloat())
+                                }
+                                is WindowAction.Pinch -> {
+                                    val window = dialog?.window ?: activity.window
+                                    UiOperationScore.dispatchPinch(window.decorView, action.cx.toFloat(), action.cy.toFloat(), action.scale)
+                                }
                                 WindowAction.Close -> Unit
                             }
                         }
@@ -291,11 +314,27 @@ class MainActivityDesktopJourneyTest {
             inFlight = false;
           }
         }
-        screenImage.onclick = event => {
+        let dragStart = null;
+        function toDev(event) {
           const box = screenImage.getBoundingClientRect();
-          const x = Math.floor((event.clientX - box.left) * screenImage.naturalWidth * 2 / box.width);
-          const y = Math.floor((event.clientY - box.top) * screenImage.naturalHeight * 2 / box.height);
-          send("tap " + x + " " + y);
+          return [
+            Math.floor((event.clientX - box.left) * screenImage.naturalWidth * 2 / box.width),
+            Math.floor((event.clientY - box.top) * screenImage.naturalHeight * 2 / box.height)
+          ];
+        }
+        screenImage.onmousedown = event => { dragStart = toDev(event); };
+        screenImage.onmouseup = event => {
+          if (!dragStart) return;
+          const [x1, y1] = dragStart;
+          const [x2, y2] = toDev(event);
+          dragStart = null;
+          if (Math.hypot(x2 - x1, y2 - y1) > 12) send("drag " + x1 + " " + y1 + " " + x2 + " " + y2);
+          else send("tap " + x2 + " " + y2);
+        };
+        screenImage.onwheel = event => {
+          event.preventDefault();
+          const [cx, cy] = toDev(event);
+          send("pinch " + cx + " " + cy + " " + (event.deltaY < 0 ? 1.35 : 0.74));
         };
         refresh();
         setInterval(refresh, 250);

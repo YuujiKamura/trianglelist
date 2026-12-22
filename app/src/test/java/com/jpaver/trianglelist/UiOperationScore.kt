@@ -1,6 +1,8 @@
 package com.jpaver.trianglelist
 
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.Spinner
@@ -25,6 +27,8 @@ internal object UiOperationScore {
         data class SetText(val viewId: String, val value: String) : Step
         data class Select(val viewId: String, val position: Int) : Step
         data class Enter(val viewId: String) : Step
+        data class Drag(val x1: Float, val y1: Float, val x2: Float, val y2: Float) : Step
+        data class Pinch(val cx: Float, val cy: Float, val scale: Float) : Step
         data object Reset : Step
     }
 
@@ -39,6 +43,8 @@ internal object UiOperationScore {
                 "set" -> steps.add(Step.SetText(parts[1], parts.drop(2).joinToString(" ")))
                 "select" -> steps.add(Step.Select(parts[1], parts[2].toInt()))
                 "enter" -> steps.add(Step.Enter(parts[1]))
+                "drag" -> steps.add(Step.Drag(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat(), parts[4].toFloat()))
+                "pinch" -> steps.add(Step.Pinch(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat()))
                 "reset" -> steps.add(Step.Reset)
                 "first" -> {
                     // first <lenA> <lenB> <lenC> : 1個目を上書き修正（新規状態から）
@@ -140,10 +146,64 @@ internal object UiOperationScore {
                     edit.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
                     edit.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                 }
+                is Step.Drag -> dispatchDrag(activity.window.decorView, step.x1, step.y1, step.x2, step.y2)
+                is Step.Pinch -> dispatchPinch(activity.window.decorView, step.cx, step.cy, step.scale)
                 Step.Reset -> activity.onDialogNegativeClick(null)
             }
             idle()
         }
+    }
+
+    fun dispatchDrag(target: View, x1: Float, y1: Float, x2: Float, y2: Float, steps: Int = 8) {
+        val down = SystemClock.uptimeMillis()
+        val downEv = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x1, y1, 0)
+        try {
+            target.dispatchTouchEvent(downEv)
+        } finally {
+            downEv.recycle()
+        }
+        for (i in 1..steps) {
+            val t = i.toFloat() / steps
+            val moveEv = MotionEvent.obtain(down, down + i * 16L, MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0)
+            try {
+                target.dispatchTouchEvent(moveEv)
+            } finally {
+                moveEv.recycle()
+            }
+        }
+        val upEv = MotionEvent.obtain(down, down + (steps + 1) * 16L, MotionEvent.ACTION_UP, x2, y2, 0)
+        try {
+            target.dispatchTouchEvent(upEv)
+        } finally {
+            upEv.recycle()
+        }
+    }
+
+    fun dispatchPinch(target: View, cx: Float, cy: Float, scale: Float, steps: Int = 6) {
+        val down = SystemClock.uptimeMillis()
+        val startSpan = 120f
+        val endSpan = (startSpan * scale).coerceIn(20f, 500f)
+        val pProps = arrayOf(
+            MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
+            MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER },
+        )
+        fun coords(span: Float) = arrayOf(
+            MotionEvent.PointerCoords().apply { x = cx - span; y = cy; pressure = 1f; size = 1f },
+            MotionEvent.PointerCoords().apply { x = cx + span; y = cy; pressure = 1f; size = 1f },
+        )
+        val d0 = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, cx - startSpan, cy, 0)
+        try { target.dispatchTouchEvent(d0) } finally { d0.recycle() }
+        val d1 = MotionEvent.obtain(down, down + 8L, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, pProps, coords(startSpan), 0, 0, 1f, 1f, 0, 0, 0, 0)
+        try { target.dispatchTouchEvent(d1) } finally { d1.recycle() }
+        for (i in 1..steps) {
+            val span = startSpan + (endSpan - startSpan) * (i.toFloat() / steps)
+            val mv = MotionEvent.obtain(down, down + 8L + i * 16L, MotionEvent.ACTION_MOVE, 2, pProps, coords(span), 0, 0, 1f, 1f, 0, 0, 0, 0)
+            try { target.dispatchTouchEvent(mv) } finally { mv.recycle() }
+        }
+        val u1 = MotionEvent.obtain(down, down + 120L, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, pProps, coords(endSpan), 0, 0, 1f, 1f, 0, 0, 0, 0)
+        try { target.dispatchTouchEvent(u1) } finally { u1.recycle() }
+        val u0 = MotionEvent.obtain(down, down + 136L, MotionEvent.ACTION_UP, cx - endSpan, cy, 0)
+        try { target.dispatchTouchEvent(u0) } finally { u0.recycle() }
     }
 }
 
