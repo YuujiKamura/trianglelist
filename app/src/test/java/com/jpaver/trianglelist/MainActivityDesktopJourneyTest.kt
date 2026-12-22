@@ -53,6 +53,7 @@ class MainActivityDesktopJourneyTest {
         data class Text(val value: String) : WindowAction
         data class Score(val script: String) : WindowAction
         data object Enter : WindowAction
+        data object Reset : WindowAction
         data object Compare : WindowAction
         data object Back : WindowAction
         data object Close : WindowAction
@@ -68,6 +69,7 @@ class MainActivityDesktopJourneyTest {
         assumeTrue(System.getenv("TRIANGLELIST_LIVE_ACTIVITY") == "1")
         val actions = LinkedBlockingQueue<QueuedAction>()
         val frame = AtomicReference<ByteArray>()
+        val stateJson = AtomicReference("{}")
         val frameVersion = AtomicLong(0)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
@@ -87,6 +89,11 @@ class MainActivityDesktopJourneyTest {
                         frame.get()
                     }
                 }
+                requestedPath == "/state" && exchange.requestMethod == "GET" -> {
+                    exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+                    exchange.responseHeaders.set("Cache-Control", "no-store")
+                    stateJson.get().toByteArray()
+                }
                 requestedPath == "/" && exchange.requestMethod == "GET" -> {
                     exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
                     livePage.toByteArray()
@@ -97,7 +104,8 @@ class MainActivityDesktopJourneyTest {
                     val item = QueuedAction(WindowAction.Score(script))
                     actions.offer(item)
                     item.done.await(5, TimeUnit.SECONDS)
-                    "ok".toByteArray()
+                    exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+                    stateJson.get().toByteArray()
                 }
                 requestedPath == "/action" && exchange.requestMethod == "POST" &&
                     exchange.requestHeaders.getFirst("X-TriangleList-Live") == "1" -> {
@@ -107,6 +115,7 @@ class MainActivityDesktopJourneyTest {
                         "back" -> WindowAction.Back
                         "close" -> WindowAction.Close
                         "enter" -> WindowAction.Enter
+                        "reset" -> WindowAction.Reset
                         "text" -> WindowAction.Text(command.drop(1).joinToString(" "))
                         "tap" -> {
                             val x = command.getOrNull(1)?.toIntOrNull()
@@ -119,7 +128,8 @@ class MainActivityDesktopJourneyTest {
                         val item = QueuedAction(it)
                         actions.offer(item)
                         item.done.await(5, TimeUnit.SECONDS)
-                        "ok".toByteArray()
+                        exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+                        stateJson.get().toByteArray()
                     }
                 }
                 else -> null
@@ -155,7 +165,14 @@ class MainActivityDesktopJourneyTest {
                             val png = ByteArrayOutputStream()
                             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
                             frame.set(png.toByteArray())
-                            frameVersion.incrementAndGet()
+                            val ver = frameVersion.incrementAndGet()
+                            val focusedId = (dialog?.currentFocus ?: activity.currentFocus)?.id
+                                ?.takeIf { it > 0 }
+                                ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
+                            val area = String.format(java.util.Locale.US, "%.2f", activity.trianglelist.getArea())
+                            stateJson.set(
+                                """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
+                            )
                         } finally {
                             bitmap.recycle()
                         }
@@ -186,6 +203,7 @@ class MainActivityDesktopJourneyTest {
                                     activity.onOptionsItemSelected(RoboMenuItem(R.id.action_paper_output))
                                 }
                                 WindowAction.Back -> dialog?.onBackPressed()
+                                WindowAction.Reset -> activity.onDialogNegativeClick(null)
                                 WindowAction.Enter -> {
                                     val focused = (dialog?.currentFocus ?: activity.currentFocus)
                                     if (focused != null) {
@@ -199,37 +217,7 @@ class MainActivityDesktopJourneyTest {
                                     focused?.setSelection(action.value.length)
                                 }
                                 is WindowAction.Score -> {
-                                    val steps = UiOperationScore.parse(action.script)
-                                    for (step in steps) {
-                                        when (step) {
-                                            is UiOperationScore.Step.Tap -> {
-                                                val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
-                                                if (id != 0) activity.findViewById<android.view.View>(id)?.performClick()
-                                            }
-                                            is UiOperationScore.Step.SetText -> {
-                                                val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
-                                                if (id != 0) {
-                                                    val edit = activity.findViewById<android.widget.EditText>(id)
-                                                    edit?.requestFocus()
-                                                    edit?.setText(step.value)
-                                                }
-                                            }
-                                            is UiOperationScore.Step.Select -> {
-                                                val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
-                                                if (id != 0) {
-                                                    activity.findViewById<android.widget.Spinner>(id)?.setSelection(step.position)
-                                                }
-                                            }
-                                            is UiOperationScore.Step.Enter -> {
-                                                val id = activity.resources.getIdentifier(step.viewId, "id", activity.packageName)
-                                                if (id != 0) {
-                                                    val edit = activity.findViewById<android.widget.EditText>(id)
-                                                    edit?.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
-                                                    edit?.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
-                                                }
-                                            }
-                                        }
-                                    }
+                                    UiOperationScore.play(activity, UiOperationScore.parse(action.script)) {}
                                 }
                                 is WindowAction.Tap -> {
                                     val window = dialog?.window ?: activity.window
@@ -262,18 +250,22 @@ class MainActivityDesktopJourneyTest {
         <style>body{font:16px system-ui;background:#181a1d;color:white;margin:16px}
         button{margin:0 8px 8px 0;padding:8px}img{display:block;height:auto;max-width:100%;cursor:pointer}</style>
         <button onclick="send('compare')">DXF出力比較</button>
+        <button onclick="send('reset')">新規</button>
         <button onclick="send('back')">戻る</button>
         <button onclick="send('close')">終了</button>
+        <span id="meta" style="font-size:12px;color:#9aa0a6;margin-left:4px"></span><br>
         <input id="txt" placeholder="数値" style="width:72px;padding:6px" onkeydown="if(event.key==='Enter'){sendText().then(()=>send('enter'))}">
         <button onclick="sendText()">入力</button>
         <button onclick="send('enter')">確定</button>
         <img id="screen" alt="Androidアプリの画面">
         <script>
         const screenImage = document.getElementById("screen");
+        const metaEl = document.getElementById("meta");
         let lastEtag = "";
         let inFlight = false;
         async function send(command) {
-          await fetch("/action", {method:"POST",headers:{"X-TriangleList-Live":"1"},body:command});
+          const r = await fetch("/action", {method:"POST",headers:{"X-TriangleList-Live":"1"},body:command});
+          if (r.ok) { try { const s = await r.json(); metaEl.textContent = s.triCount + "個 / " + s.area + "m²"; } catch {} }
           await refresh();
         }
         async function sendText() {

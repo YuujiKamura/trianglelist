@@ -25,6 +25,7 @@ internal object UiOperationScore {
         data class SetText(val viewId: String, val value: String) : Step
         data class Select(val viewId: String, val position: Int) : Step
         data class Enter(val viewId: String) : Step
+        data object Reset : Step
     }
 
     fun parse(text: String): List<Step> {
@@ -38,6 +39,7 @@ internal object UiOperationScore {
                 "set" -> steps.add(Step.SetText(parts[1], parts.drop(2).joinToString(" ")))
                 "select" -> steps.add(Step.Select(parts[1], parts[2].toInt()))
                 "enter" -> steps.add(Step.Enter(parts[1]))
+                "reset" -> steps.add(Step.Reset)
                 "first" -> {
                     // first <lenA> <lenB> <lenC> : 1個目を上書き修正（新規状態から）
                     steps.add(Step.Tap("editLengthA2"))
@@ -106,8 +108,12 @@ internal object UiOperationScore {
         return parse(lines.joinToString("\n")) to ref
     }
 
-    fun play(activity: MainActivity, steps: List<Step>) {
-        ShadowLooper.idleMainLooper()
+    fun play(
+        activity: MainActivity,
+        steps: List<Step>,
+        idle: () -> Unit = { ShadowLooper.idleMainLooper() },
+    ) {
+        idle()
         for (step in steps) {
             when (step) {
                 is Step.Tap -> {
@@ -134,8 +140,9 @@ internal object UiOperationScore {
                     edit.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
                     edit.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                 }
+                Step.Reset -> activity.onDialogNegativeClick(null)
             }
-            ShadowLooper.idleMainLooper()
+            idle()
         }
     }
 }
