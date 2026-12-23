@@ -294,7 +294,7 @@ int main(int argc, char** argv) {
                     dst[0] = src[2]; // B
                     dst[1] = src[1]; // G
                     dst[2] = src[0]; // R
-                    dst[3] = src[3]; // A
+                    dst[3] = 0xFF;   // opaque A so DirectComposition never bleeds through
                     src += 4;
                     dst += 4;
                 }

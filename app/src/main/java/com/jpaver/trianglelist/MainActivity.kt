@@ -965,10 +965,13 @@ class MainActivity : AppCompatActivity(),
             reverse = gate?.reverse ?: isNumberReverse,
             project = koujiname, route = rosenname, contractor = gyousyaname, number = zumennum,
             textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
-            scaleMinDen = gate?.scaleMinDen ?: appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN),
+            scaleMinDen = gate?.scaleMinDen ?: appDxfScaleMinDen(),
             scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
         )
     }
+
+    private fun appDxfScaleMinDen(): Double? =
+        if (!prefSetting.contains(PREF_DXF_SCALE_MIN_DEN)) 100.0 else appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN)
 
     private fun appDxfScaleDen(key: String): Double? =
         prefSetting.getFloat(key, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 }
@@ -988,7 +991,7 @@ class MainActivity : AppCompatActivity(),
                 currentDoc = currentDoc.copy(textSizeMm = mm)
                 if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
             }
-            f.scaleMinDen?.let { putFloat(PREF_DXF_SCALE_MIN_DEN, it.toFloat()) } ?: remove(PREF_DXF_SCALE_MIN_DEN)
+            putFloat(PREF_DXF_SCALE_MIN_DEN, f.scaleMinDen?.toFloat() ?: 0f)
             f.scaleMaxDen?.let { putFloat(PREF_DXF_SCALE_MAX_DEN, it.toFloat()) } ?: remove(PREF_DXF_SCALE_MAX_DEN)
         }
         ProjectOutputSettings(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)).recordForm(f)
@@ -3256,7 +3259,7 @@ class MainActivity : AppCompatActivity(),
                     singleBandPerSheet = false,
                     autoDetailText = gate?.takeIf { it.textSizeMm == textSizeMm }
                         ?.autoDetailText ?: (textSizeMm == null),
-                    scaleMinDen = gate?.scaleMinDen ?: appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN),
+                    scaleMinDen = gate?.scaleMinDen ?: appDxfScaleMinDen(),
                     scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
                 )
             },
@@ -3301,7 +3304,7 @@ class MainActivity : AppCompatActivity(),
             reverse = isNumberReverse,
             textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
             singleBandPerSheet = false,
-            scaleMinDen = appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN),
+            scaleMinDen = appDxfScaleMinDen(),
             scaleMaxDen = appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
         )
         val sheets = heldPaperLayout(drawingSnapshot(params)).sheets.values.toList()

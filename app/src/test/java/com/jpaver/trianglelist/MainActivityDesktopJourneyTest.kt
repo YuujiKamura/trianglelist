@@ -184,6 +184,7 @@ class MainActivityDesktopJourneyTest {
                         val height = view.height / 2
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         val canvas = Canvas(bitmap)
+                        canvas.drawColor(android.graphics.Color.WHITE)
                         canvas.scale(0.5f, 0.5f)
                         view.draw(canvas)
                         val baseLoc = IntArray(2)
