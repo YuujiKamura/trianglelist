@@ -168,6 +168,10 @@ class MainActivityDesktopJourneyTest {
         val addressFile = File("build/mobile-activity-journey/live-url.txt")
         addressFile.parentFile.mkdirs()
         addressFile.writeText("http://127.0.0.1:${server.address.port}/")
+        val rawFrameFile = File("build/mobile-activity-journey/frame.rgba")
+        var rawRaf: java.io.RandomAccessFile? = null
+        var rawMap: java.nio.MappedByteBuffer? = null
+        var rawCapacity = 0
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val looper = shadowOf(Looper.getMainLooper())
@@ -183,10 +187,31 @@ class MainActivityDesktopJourneyTest {
                         canvas.scale(0.5f, 0.5f)
                         view.draw(canvas)
                         try {
+                            val ver = frameVersion.incrementAndGet()
+                            val byteCount = width * height * 4
+                            val totalBytes = 16 + byteCount
+                            if (rawMap == null || rawCapacity < totalBytes) {
+                                rawRaf?.close()
+                                val raf = java.io.RandomAccessFile(rawFrameFile, "rw")
+                                raf.setLength(totalBytes.toLong())
+                                val mapped = raf.channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, totalBytes.toLong())
+                                mapped.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                rawRaf = raf
+                                rawMap = mapped
+                                rawCapacity = totalBytes
+                            }
+                            rawMap?.let { buf ->
+                                buf.position(0)
+                                buf.putInt(0x544C4458) // "TLDX"
+                                buf.putInt(width)
+                                buf.putInt(height)
+                                buf.putInt(0) // commit guard: 0 while writing
+                                bitmap.copyPixelsToBuffer(buf)
+                                buf.putInt(12, ver.toInt()) // publish version last
+                            }
                             val png = ByteArrayOutputStream()
                             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
                             frame.set(png.toByteArray())
-                            val ver = frameVersion.incrementAndGet()
                             val focusedId = (dialog?.currentFocus ?: activity.currentFocus)?.id
                                 ?.takeIf { it > 0 }
                                 ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
@@ -291,6 +316,7 @@ class MainActivityDesktopJourneyTest {
                 }
             }
         } finally {
+            rawRaf?.close()
             server.stop(0)
         }
     }
