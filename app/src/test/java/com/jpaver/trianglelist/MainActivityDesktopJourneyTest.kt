@@ -172,6 +172,8 @@ class MainActivityDesktopJourneyTest {
         var rawRaf: java.io.RandomAccessFile? = null
         var rawMap: java.nio.MappedByteBuffer? = null
         var rawCapacity = 0
+        var cachedBitmap: Bitmap? = null
+        var prevPixels: ByteArray? = null
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val looper = shadowOf(Looper.getMainLooper())
@@ -182,7 +184,10 @@ class MainActivityDesktopJourneyTest {
                         if (view.width < 2 || view.height < 2) return@onActivity
                         val width = view.width / 2
                         val height = view.height / 2
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val bitmap = cachedBitmap?.takeIf { it.width == width && it.height == height } ?: run {
+                            cachedBitmap?.recycle()
+                            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { cachedBitmap = it }
+                        }
                         val canvas = Canvas(bitmap)
                         canvas.drawColor(android.graphics.Color.WHITE)
                         canvas.scale(0.5f, 0.5f)
@@ -197,64 +202,54 @@ class MainActivityDesktopJourneyTest {
                             popup.draw(canvas)
                             canvas.restore()
                         }
-                        try {
-                            val ver = frameVersion.incrementAndGet()
-                            val byteCount = width * height * 4
-                            val totalBytes = 16 + byteCount
-                            if (rawMap == null || rawCapacity < totalBytes) {
-                                rawRaf?.close()
-                                val raf = java.io.RandomAccessFile(rawFrameFile, "rw")
-                                raf.setLength(totalBytes.toLong())
-                                val mapped = raf.channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, totalBytes.toLong())
-                                mapped.order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                                rawRaf = raf
-                                rawMap = mapped
-                                rawCapacity = totalBytes
-                            }
-                            rawMap?.let { buf ->
-                                buf.position(0)
-                                buf.putInt(0x544C4458) // "TLDX"
-                                buf.putInt(width)
-                                buf.putInt(height)
-                                buf.putInt(0) // commit guard: 0 while writing
-                                bitmap.copyPixelsToBuffer(buf)
-                                buf.putInt(12, ver.toInt()) // publish version last
-                            }
-                            val png = ByteArrayOutputStream()
-                            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
-                            frame.set(png.toByteArray())
-                            val focusedId = (dialog?.currentFocus ?: activity.currentFocus)?.id
-                                ?.takeIf { it > 0 }
-                                ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
-                            val area = String.format(java.util.Locale.US, "%.2f", activity.trianglelist.getArea())
-                            val pagesCount = activity.paperOutputState?.pages?.size ?: -1
-                            stateJson.set(
-                                """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"pages":$pagesCount,"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
-                            )
-                            val list = activity.trianglelist
-                            val cur = list.retrieveCurrent()
-                            val sb = StringBuilder()
-                            sb.append("{\"ver\":").append(ver)
-                                .append(",\"triCount\":").append(list.size())
-                                .append(",\"area\":").append(area)
-                                .append(",\"tris\":[")
-                            for (idx in 1..list.size()) {
-                                if (idx > 1) sb.append(',')
-                                val t = list.get(idx)
-                                sb.append("{\"n\":").append(idx)
-                                    .append(",\"cur\":").append(idx == cur)
-                                    .append(",\"pn\":").append(t.parentnumber)
-                                    .append(",\"side\":").append(t.connectionSide)
-                                    .append(",\"p0\":[").append(t.pointCA.x).append(',').append(t.pointCA.y).append(']')
-                                    .append(",\"p1\":[").append(t.pointAB.x).append(',').append(t.pointAB.y).append(']')
-                                    .append(",\"p2\":[").append(t.pointBC.x).append(',').append(t.pointBC.y).append(']')
-                                    .append(",\"l\":[").append(t.length.getOrNull(0) ?: 0f).append(',').append(t.length.getOrNull(1) ?: 0f).append(',').append(t.length.getOrNull(2) ?: 0f).append("]}")
-                            }
-                            sb.append("]}")
-                            primitivesJson.set(sb.toString())
-                        } finally {
-                            bitmap.recycle()
+                        val byteCount = width * height * 4
+                        val curPixels = prevPixels?.takeIf { it.size == byteCount } ?: ByteArray(byteCount)
+                        val changed = prevPixels?.size != byteCount || run {
+                            val tmp = java.nio.ByteBuffer.allocate(byteCount)
+                            bitmap.copyPixelsToBuffer(tmp)
+                            val arr = tmp.array()
+                            val diff = !java.util.Arrays.equals(curPixels, arr)
+                            if (diff) System.arraycopy(arr, 0, curPixels, 0, byteCount)
+                            diff
                         }
+                        if (prevPixels == null || prevPixels!!.size != byteCount) {
+                            bitmap.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(curPixels))
+                            prevPixels = curPixels
+                        }
+                        if (!changed && frameVersion.get() > 0) return@onActivity
+
+                        val ver = frameVersion.incrementAndGet()
+                        val totalBytes = 16 + byteCount
+                        if (rawMap == null || rawCapacity < totalBytes) {
+                            rawRaf?.close()
+                            val raf = java.io.RandomAccessFile(rawFrameFile, "rw")
+                            raf.setLength(totalBytes.toLong())
+                            val mapped = raf.channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, totalBytes.toLong())
+                            mapped.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                            rawRaf = raf
+                            rawMap = mapped
+                            rawCapacity = totalBytes
+                        }
+                        rawMap?.let { buf ->
+                            buf.position(0)
+                            buf.putInt(0x544C4458) // "TLDX"
+                            buf.putInt(width)
+                            buf.putInt(height)
+                            buf.putInt(0) // commit guard: 0 while writing
+                            buf.put(curPixels)
+                            buf.putInt(12, ver.toInt()) // publish version last
+                        }
+                        val png = ByteArrayOutputStream()
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
+                        frame.set(png.toByteArray())
+                        val focusedId = (dialog?.currentFocus ?: activity.currentFocus)?.id
+                            ?.takeIf { it > 0 }
+                            ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
+                        val area = String.format(java.util.Locale.US, "%.2f", activity.trianglelist.getArea())
+                        val pagesCount = activity.paperOutputState?.pages?.size ?: -1
+                        stateJson.set(
+                            """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"pages":$pagesCount,"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
+                        )
                     }
                 }
 
