@@ -399,7 +399,7 @@ private fun <T> OptionDropdown(
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag(tag)) {
-            Text(label)
+            Text(label, maxLines = 1)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (choice in choices) {

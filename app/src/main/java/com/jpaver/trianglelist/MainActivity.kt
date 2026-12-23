@@ -2902,6 +2902,12 @@ class MainActivity : AppCompatActivity(),
             } catch (e: SecurityException) {
                 e.printStackTrace()
                 // 権限取得失敗時の処理
+            } catch (e: IllegalStateException) {
+                Log.e("FileSave", "savePDF failed", e)
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setMessage(getString(R.string.drawing_export_failed, "PDF", e.message ?: e.javaClass.simpleName))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
             }
         }
         setTitles()
@@ -3240,6 +3246,7 @@ class MainActivity : AppCompatActivity(),
                 if (progress.isShowing) progress.dismiss()
             }
         }
+        val gate = passedPaperGate()
         val result = drawingExport.export(
             snapshot = {
                 DrawingSnapshot(
@@ -3247,8 +3254,10 @@ class MainActivity : AppCompatActivity(),
                     koujiname, rosenname, gyousyaname, zumennum, drawingStartNumber, isNumberReverse,
                     filename, myview.drawingTextScale(), textSizeMm, myview.isDebug_,
                     singleBandPerSheet = false,
-                    autoDetailText = passedPaperGate()?.takeIf { it.textSizeMm == textSizeMm }
+                    autoDetailText = gate?.takeIf { it.textSizeMm == textSizeMm }
                         ?.autoDetailText ?: (textSizeMm == null),
+                    scaleMinDen = gate?.scaleMinDen ?: appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN),
+                    scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
                 )
             },
             createWriter = createWriter,
@@ -3292,6 +3301,8 @@ class MainActivity : AppCompatActivity(),
             reverse = isNumberReverse,
             textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
             singleBandPerSheet = false,
+            scaleMinDen = appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN),
+            scaleMaxDen = appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
         )
         val sheets = heldPaperLayout(drawingSnapshot(params)).sheets.values.toList()
         check(sheets.isNotEmpty()) { "PDF用レイアウトが空のため出力できません" }
@@ -3344,6 +3355,12 @@ class MainActivity : AppCompatActivity(),
             openFileOutput(filename, MODE_PRIVATE).use { savePDF(it) }
         } catch (e: IOException) {
             e.printStackTrace()
+        } catch (e: IllegalStateException) {
+            Log.e("FileSave", "savePdfToPrivate failed", e)
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(getString(R.string.drawing_export_failed, "PDF", e.message ?: e.javaClass.simpleName))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
         }
     }
 

@@ -28,7 +28,9 @@ internal class DrawingFormat<W : DrawingFileWriter>(
                     } else null,
                     scaleMinDen = drawing.scaleMinDen,
                     scaleMaxDen = drawing.scaleMaxDen,
-                    routeScaleLimit = drawing.scaleMaxDen?.let { maxOf(it, drawing.scaleMinDen ?: it) } ?: baseConv.routeScaleLimit,
+                    routeScaleLimit = drawing.scaleMaxDen?.let { maxOf(it, drawing.scaleMinDen ?: it) }
+                        ?: drawing.scaleMinDen?.let { maxOf(it, baseConv.routeScaleLimit) }
+                        ?: baseConv.routeScaleLimit,
                 )
             ).apply {
                 // 個別指定がない場合は編集画面の「寸法 mm」を引き継ぐ。

@@ -51,13 +51,13 @@ data class DrawingConventions(
 ) {
     fun effectiveScaleMinDen(): Double {
         val rawMin = scaleMinDen ?: PaperLayoutPlanner.STANDARD_SCALES.first()
-        val rawMax = scaleMaxDen ?: routeScaleLimit
+        val rawMax = scaleMaxDen ?: maxOf(routeScaleLimit, rawMin)
         return minOf(rawMin, rawMax)
     }
 
     fun effectiveScaleMaxDen(): Double {
         val rawMin = scaleMinDen ?: PaperLayoutPlanner.STANDARD_SCALES.first()
-        val rawMax = scaleMaxDen ?: routeScaleLimit
+        val rawMax = scaleMaxDen ?: maxOf(routeScaleLimit, rawMin)
         return maxOf(rawMin, rawMax)
     }
 
