@@ -371,10 +371,8 @@ class MainActivity : AppCompatActivity(),
         val view = bindingMain.root
 
         setSupportActionBar(bindingMain.toolbar)
-        supportActionBar?.title = "TriangleList  •  新機能・ガイド"
         bindingMain.toolbar.setOnClickListener { showWhatsNewDialog() }
         setContentView(view)
-        view.post { showWhatsNewIfNeeded() }
 
         // Android 15 edge-to-edge: ステータスバーアイコンを暗色に設定
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1409,7 +1407,7 @@ class MainActivity : AppCompatActivity(),
         val totalArea = roundByUnderTwo(triArea - dedArea).formattedString(2)
         // 紙面での寸法値の大きさをタイトルに畳んで出す。AppBar は 40dp 固定 (描画領域を
         // 稼ぐため activity_main.xml で意図的に低い) なので subtitle は切れる ── 1 行に収める
-        title = rStr.menseki_ + ": $totalArea m^2" + drawingTextSizeLabel()
+        title = rStr.menseki_ + ": $totalArea m^2"
         rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
     }
 
