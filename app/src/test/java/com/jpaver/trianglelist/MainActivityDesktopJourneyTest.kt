@@ -177,7 +177,8 @@ class MainActivityDesktopJourneyTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val looper = shadowOf(Looper.getMainLooper())
-                fun render() {
+                fun render(): Boolean {
+                    var rendered = false
                     scenario.onActivity { activity ->
                         val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
                         val view = (dialog?.window ?: activity.window).decorView
@@ -250,15 +251,20 @@ class MainActivityDesktopJourneyTest {
                         stateJson.set(
                             """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"pages":$pagesCount,"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
                         )
+                        rendered = true
                     }
+                    return rendered
                 }
 
                 looper.idleFor(100, TimeUnit.MILLISECONDS)
                 render()
                 var shouldClose = false
-                var dialogOpen = false
+                var lastTickNs = System.nanoTime()
+                var activeUntilNs = 0L
+                var lastFrameChangeNs = 0L
                 while (!shouldClose) {
-                    val pollMs = if (dialogOpen) 32L else 400L
+                    val nowBeforePollNs = System.nanoTime()
+                    val pollMs = if (nowBeforePollNs < activeUntilNs) 16L else 100L
                     val first = actions.poll(pollMs, TimeUnit.MILLISECONDS)
                     val batch = mutableListOf<QueuedAction>()
                     if (first != null) {
@@ -335,14 +341,20 @@ class MainActivityDesktopJourneyTest {
                             }
                         }
                     }
-                    looper.idleFor(if (dialogOpen) 32L else 16L, TimeUnit.MILLISECONDS)
-                    if (dialogOpen) {
-                        compose.mainClock.advanceTimeBy(32L)
+                    val nowNs = System.nanoTime()
+                    val elapsedMs = ((nowNs - lastTickNs) / 1_000_000L).coerceIn(1L, 250L)
+                    lastTickNs = nowNs
+                    looper.idleFor(elapsedMs, TimeUnit.MILLISECONDS)
+                    compose.mainClock.advanceTimeBy(elapsedMs)
+                    val changed = render()
+                    if (batch.isNotEmpty()) {
+                        activeUntilNs = nowNs + 500_000_000L
+                    } else if (changed) {
+                        if (nowNs - lastFrameChangeNs < 250_000_000L) {
+                            activeUntilNs = nowNs + 300_000_000L
+                        }
+                        lastFrameChangeNs = nowNs
                     }
-                    scenario.onActivity {
-                        dialogOpen = ShadowAlertDialog.getLatestDialog()?.isShowing == true
-                    }
-                    render()
                     batch.forEach { it.done.countDown() }
                 }
             }
