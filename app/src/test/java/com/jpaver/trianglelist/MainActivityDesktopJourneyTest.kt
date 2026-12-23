@@ -186,6 +186,16 @@ class MainActivityDesktopJourneyTest {
                         val canvas = Canvas(bitmap)
                         canvas.scale(0.5f, 0.5f)
                         view.draw(canvas)
+                        val baseLoc = IntArray(2)
+                        view.getLocationOnScreen(baseLoc)
+                        for (popup in activePopupViews(view, activity.window.decorView)) {
+                            val popLoc = IntArray(2)
+                            popup.getLocationOnScreen(popLoc)
+                            canvas.save()
+                            canvas.translate((popLoc[0] - baseLoc[0]).toFloat(), (popLoc[1] - baseLoc[1]).toFloat())
+                            popup.draw(canvas)
+                            canvas.restore()
+                        }
                         try {
                             val ver = frameVersion.incrementAndGet()
                             val byteCount = width * height * 4
@@ -291,11 +301,27 @@ class MainActivityDesktopJourneyTest {
                                 }
                                 is WindowAction.Tap -> {
                                     val window = dialog?.window ?: activity.window
+                                    val baseView = window.decorView
+                                    val baseLoc = IntArray(2)
+                                    baseView.getLocationOnScreen(baseLoc)
+                                    val sx = action.x + baseLoc[0]
+                                    val sy = action.y + baseLoc[1]
+                                    val popups = activePopupViews(baseView, activity.window.decorView)
+                                    val hitPopup = popups.lastOrNull { p ->
+                                        val pl = IntArray(2)
+                                        p.getLocationOnScreen(pl)
+                                        sx in pl[0] until (pl[0] + p.width) && sy in pl[1] until (pl[1] + p.height)
+                                    }
+                                    val targetView = hitPopup ?: popups.lastOrNull() ?: baseView
+                                    val targetLoc = IntArray(2)
+                                    targetView.getLocationOnScreen(targetLoc)
+                                    val tx = (sx - targetLoc[0]).toFloat()
+                                    val ty = (sy - targetLoc[1]).toFloat()
                                     val time = SystemClock.uptimeMillis()
                                     for (kind in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                                        val event = MotionEvent.obtain(time, time, kind, action.x.toFloat(), action.y.toFloat(), 0)
+                                        val event = MotionEvent.obtain(time, time, kind, tx, ty, 0)
                                         try {
-                                            window.decorView.dispatchTouchEvent(event)
+                                            targetView.dispatchTouchEvent(event)
                                         } finally {
                                             event.recycle()
                                         }
@@ -478,6 +504,19 @@ class MainActivityDesktopJourneyTest {
             }
             onView(isRoot()).captureRoboImage(File(artifacts, "05-recreated.png").path)
         }
+    }
+
+    private fun activePopupViews(exclude1: android.view.View, exclude2: android.view.View): List<android.view.View> {
+        return runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val wmg = wmgClass.getMethod("getInstance").invoke(null)
+            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val views = (mViewsField.get(wmg) as? List<android.view.View>).orEmpty()
+            views.filter { v ->
+                v !== exclude1 && v !== exclude2 && v.isShown && v.width > 0 && v.height > 0
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun clickComposeButton(root: android.view.View, label: String): Boolean {
