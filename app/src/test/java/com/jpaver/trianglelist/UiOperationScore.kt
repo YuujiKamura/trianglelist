@@ -179,10 +179,18 @@ internal object UiOperationScore {
         }
     }
 
-    fun dispatchPinch(target: View, cx: Float, cy: Float, scale: Float, steps: Int = 6) {
+    fun dispatchPinch(target: View, cx: Float, cy: Float, scale: Float, steps: Int = 8) {
         val down = SystemClock.uptimeMillis()
-        val startSpan = 120f
-        val endSpan = (startSpan * scale).coerceIn(20f, 500f)
+        val safeScale = scale.coerceIn(0.25f, 4.0f)
+        val (startSpan, endSpan) = if (safeScale < 1f) {
+            val end = 270f
+            val start = (end / safeScale.coerceAtMost(0.95f)).coerceAtMost(500f)
+            start to end
+        } else {
+            val start = 270f
+            val end = (start * safeScale.coerceAtLeast(1.05f)).coerceAtMost(500f)
+            start to end
+        }
         val pProps = arrayOf(
             MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
             MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER },

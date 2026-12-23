@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -102,6 +105,78 @@ static void post_live_action(const std::string& body) {
     closesocket(s);
 }
 
+struct ActionItem {
+    enum Kind { Move, Wheel, Other } kind;
+    int x = 0;
+    int y = 0;
+    int wheelSteps = 0;
+    std::string cmd;
+};
+
+static std::mutex g_actionMtx;
+static std::condition_variable g_actionCv;
+static std::deque<ActionItem> g_actionQueue;
+
+static void enqueue_other(const std::string& cmd) {
+    std::lock_guard<std::mutex> lk(g_actionMtx);
+    g_actionQueue.push_back(ActionItem{ActionItem::Other, 0, 0, 0, cmd});
+    g_actionCv.notify_one();
+}
+
+static void enqueue_move(int x, int y) {
+    std::lock_guard<std::mutex> lk(g_actionMtx);
+    if (!g_actionQueue.empty() && g_actionQueue.back().kind == ActionItem::Move) {
+        g_actionQueue.back().x = x;
+        g_actionQueue.back().y = y;
+    } else {
+        g_actionQueue.push_back(ActionItem{ActionItem::Move, x, y, 0, {}});
+    }
+    g_actionCv.notify_one();
+}
+
+static void enqueue_wheel(int x, int y, int step) {
+    std::lock_guard<std::mutex> lk(g_actionMtx);
+    if (!g_actionQueue.empty() && g_actionQueue.back().kind == ActionItem::Wheel) {
+        g_actionQueue.back().x = x;
+        g_actionQueue.back().y = y;
+        g_actionQueue.back().wheelSteps += step;
+    } else {
+        g_actionQueue.push_back(ActionItem{ActionItem::Wheel, x, y, step, {}});
+    }
+    g_actionCv.notify_one();
+}
+
+static void http_sender_loop() {
+    for (;;) {
+        ActionItem item;
+        {
+            std::unique_lock<std::mutex> lk(g_actionMtx);
+            g_actionCv.wait(lk, [] { return !g_actionQueue.empty(); });
+            item = std::move(g_actionQueue.front());
+            g_actionQueue.pop_front();
+        }
+        std::string cmd;
+        if (item.kind == ActionItem::Move) {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "move %d %d", item.x, item.y);
+            cmd = buf;
+        } else if (item.kind == ActionItem::Wheel) {
+            if (item.wheelSteps == 0) continue;
+            double scale = pow(1.35, (double)item.wheelSteps);
+            if (scale < 0.25) scale = 0.25;
+            if (scale > 4.0) scale = 4.0;
+            char buf[96];
+            snprintf(buf, sizeof(buf), "pinch %d %d %.3f", item.x, item.y, scale);
+            cmd = buf;
+        } else {
+            cmd = item.cmd;
+        }
+        printf("SURFACE_EVT -> %s\n", cmd.c_str());
+        fflush(stdout);
+        post_live_action(cmd.c_str());
+    }
+}
+
 static void surface_event_loop(DWORD pid) {
     char pipeName[128];
     snprintf(pipeName, sizeof(pipeName), "\\\\.\\pipe\\ghostty-surface-evt-%lu", (unsigned long)pid);
@@ -116,8 +191,6 @@ static void surface_event_loop(DWORD pid) {
     }
 
     bool pressed = false;
-    int pressX = 0;
-    int pressY = 0;
     std::string pending;
 
     for (;;) {
@@ -149,37 +222,36 @@ static void surface_event_loop(DWORD pid) {
                         int y = (int)llround(yn * (double)(h * 2));
                         if (strcmp(kind, "press") == 0) {
                             pressed = true;
-                            pressX = x;
-                            pressY = y;
+                            char cmd[64];
+                            snprintf(cmd, sizeof(cmd), "down %d %d", x, y);
+                            enqueue_other(cmd);
+                        } else if (strcmp(kind, "move") == 0) {
+                            if (pressed) {
+                                enqueue_move(x, y);
+                            }
                         } else if (strcmp(kind, "release") == 0) {
                             if (pressed) {
                                 pressed = false;
-                                double dist = hypot((double)(x - pressX), (double)(y - pressY));
-                                char cmd[128];
-                                if (dist > 12.0) {
-                                    snprintf(cmd, sizeof(cmd), "drag %d %d %d %d", pressX, pressY, x, y);
-                                } else {
-                                    snprintf(cmd, sizeof(cmd), "tap %d %d", x, y);
-                                }
-                                printf("SURFACE_EVT -> %s\n", cmd);
-                                fflush(stdout);
-                                post_live_action(cmd);
+                                char cmd[64];
+                                snprintf(cmd, sizeof(cmd), "up %d %d", x, y);
+                                enqueue_other(cmd);
                             }
                         } else if (strcmp(kind, "cancel") == 0) {
-                            pressed = false;
+                            if (pressed) {
+                                pressed = false;
+                                char cmd[64];
+                                snprintf(cmd, sizeof(cmd), "cancel %d %d", x, y);
+                                enqueue_other(cmd);
+                            }
                         } else if (strcmp(kind, "wheel") == 0 && wheel != 0) {
-                            char cmd[128];
-                            snprintf(cmd, sizeof(cmd), "pinch %d %d %s", x, y, wheel > 0 ? "1.35" : "0.74");
-                            printf("SURFACE_EVT -> %s\n", cmd);
-                            fflush(stdout);
-                            post_live_action(cmd);
+                            enqueue_wheel(x, y, wheel > 0 ? 1 : -1);
                         }
                     }
                 } else if (strncmp(line.c_str(), "KEY|down|", 9) == 0) {
                     unsigned int vk = 0, mods = 0;
                     if (sscanf(line.c_str() + 9, "%u|%u", &vk, &mods) >= 1) {
-                        if (vk == VK_RETURN) post_live_action("enter");
-                        else if (vk == VK_ESCAPE) post_live_action("back");
+                        if (vk == VK_RETURN) enqueue_other("enter");
+                        else if (vk == VK_ESCAPE) enqueue_other("back");
                     }
                 }
             }
@@ -221,6 +293,8 @@ int main(int argc, char** argv) {
     HANDLE sharedHandle = NULL;
     int texW = 0, texH = 0;
     DWORD pid = GetCurrentProcessId();
+    std::thread httpThread(http_sender_loop);
+    httpThread.detach();
     std::thread evtThread(surface_event_loop, pid);
     evtThread.detach();
 

@@ -48,8 +48,11 @@ class MainActivityDesktopJourneyTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
+    private data class PngSnapshot(val ver: Long, val width: Int, val height: Int, val pixels: ByteArray)
+
     private sealed interface WindowAction {
         data class Tap(val x: Int, val y: Int) : WindowAction
+        data class Pointer(val kind: Int, val x: Int, val y: Int) : WindowAction
         data class Drag(val x1: Int, val y1: Int, val x2: Int, val y2: Int) : WindowAction
         data class Pinch(val cx: Int, val cy: Int, val scale: Float) : WindowAction
         data class Text(val value: String) : WindowAction
@@ -70,7 +73,8 @@ class MainActivityDesktopJourneyTest {
     fun interactiveAndroidWindow() {
         assumeTrue(System.getenv("TRIANGLELIST_LIVE_ACTIVITY") == "1")
         val actions = LinkedBlockingQueue<QueuedAction>()
-        val frame = AtomicReference<ByteArray>()
+        val frame = AtomicReference<ByteArray?>(null)
+        val latestSnapshot = AtomicReference<PngSnapshot?>(null)
         val stateJson = AtomicReference("{}")
         val primitivesJson = AtomicReference("{}")
         val frameVersion = AtomicLong(0)
@@ -82,14 +86,32 @@ class MainActivityDesktopJourneyTest {
                 requestedPath == "/frame" && exchange.requestMethod == "GET" -> {
                     val ver = frameVersion.get().toString()
                     val ifNoneMatch = exchange.requestHeaders.getFirst("If-None-Match")
-                    if (ifNoneMatch == ver && frame.get() != null) {
+                    if (ifNoneMatch == ver && ver != "0") {
                         status = 304
                         null
                     } else {
+                        var pngBytes = frame.get()
+                        if (pngBytes == null) {
+                            val snap = latestSnapshot.get()
+                            if (snap != null) {
+                                val bmp = Bitmap.createBitmap(snap.width, snap.height, Bitmap.Config.ARGB_8888)
+                                try {
+                                    bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(snap.pixels))
+                                    val png = ByteArrayOutputStream()
+                                    check(bmp.compress(Bitmap.CompressFormat.PNG, 100, png))
+                                    pngBytes = png.toByteArray()
+                                    if (frameVersion.get() == snap.ver) {
+                                        frame.set(pngBytes)
+                                    }
+                                } finally {
+                                    bmp.recycle()
+                                }
+                            }
+                        }
                         exchange.responseHeaders.set("Content-Type", "image/png")
                         exchange.responseHeaders.set("Cache-Control", "no-store")
                         exchange.responseHeaders.set("ETag", ver)
-                        frame.get()
+                        pngBytes
                     }
                 }
                 requestedPath == "/state" && exchange.requestMethod == "GET" -> {
@@ -129,6 +151,26 @@ class MainActivityDesktopJourneyTest {
                             val x = command.getOrNull(1)?.toIntOrNull()
                             val y = command.getOrNull(2)?.toIntOrNull()
                             if (x != null && y != null) WindowAction.Tap(x, y) else null
+                        }
+                        "down" -> {
+                            val x = command.getOrNull(1)?.toIntOrNull()
+                            val y = command.getOrNull(2)?.toIntOrNull()
+                            if (x != null && y != null) WindowAction.Pointer(MotionEvent.ACTION_DOWN, x, y) else null
+                        }
+                        "move" -> {
+                            val x = command.getOrNull(1)?.toIntOrNull()
+                            val y = command.getOrNull(2)?.toIntOrNull()
+                            if (x != null && y != null) WindowAction.Pointer(MotionEvent.ACTION_MOVE, x, y) else null
+                        }
+                        "up" -> {
+                            val x = command.getOrNull(1)?.toIntOrNull()
+                            val y = command.getOrNull(2)?.toIntOrNull()
+                            if (x != null && y != null) WindowAction.Pointer(MotionEvent.ACTION_UP, x, y) else null
+                        }
+                        "cancel" -> {
+                            val x = command.getOrNull(1)?.toIntOrNull()
+                            val y = command.getOrNull(2)?.toIntOrNull()
+                            if (x != null && y != null) WindowAction.Pointer(MotionEvent.ACTION_CANCEL, x, y) else null
                         }
                         "drag" -> {
                             val x1 = command.getOrNull(1)?.toIntOrNull()
@@ -240,9 +282,8 @@ class MainActivityDesktopJourneyTest {
                             buf.put(curPixels)
                             buf.putInt(12, ver.toInt()) // publish version last
                         }
-                        val png = ByteArrayOutputStream()
-                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
-                        frame.set(png.toByteArray())
+                        latestSnapshot.set(PngSnapshot(ver, width, height, curPixels.copyOf()))
+                        frame.set(null)
                         val focusedId = (dialog?.currentFocus ?: activity.currentFocus)?.id
                             ?.takeIf { it > 0 }
                             ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
@@ -262,6 +303,8 @@ class MainActivityDesktopJourneyTest {
                 var lastTickNs = System.nanoTime()
                 var activeUntilNs = 0L
                 var lastFrameChangeNs = 0L
+                var pointerDownTime = 0L
+                var pointerTargetView: android.view.View? = null
                 while (!shouldClose) {
                     val nowBeforePollNs = System.nanoTime()
                     val pollMs = if (nowBeforePollNs < activeUntilNs) 16L else 100L
@@ -300,6 +343,43 @@ class MainActivityDesktopJourneyTest {
                                 }
                                 is WindowAction.Score -> {
                                     UiOperationScore.play(activity, UiOperationScore.parse(action.script)) {}
+                                }
+                                is WindowAction.Pointer -> {
+                                    val window = dialog?.window ?: activity.window
+                                    val baseView = window.decorView
+                                    val baseLoc = IntArray(2)
+                                    baseView.getLocationOnScreen(baseLoc)
+                                    val sx = action.x + baseLoc[0]
+                                    val sy = action.y + baseLoc[1]
+                                    val targetView = if (action.kind == MotionEvent.ACTION_DOWN || pointerDownTime == 0L) {
+                                        val popups = activePopupViews(baseView, activity.window.decorView)
+                                        val hitPopup = popups.lastOrNull { p ->
+                                            val pl = IntArray(2)
+                                            p.getLocationOnScreen(pl)
+                                            sx in pl[0] until (pl[0] + p.width) && sy in pl[1] until (pl[1] + p.height)
+                                        }
+                                        (hitPopup ?: popups.lastOrNull() ?: baseView).also {
+                                            pointerDownTime = SystemClock.uptimeMillis()
+                                            pointerTargetView = it
+                                        }
+                                    } else {
+                                        pointerTargetView?.takeIf { it.isAttachedToWindow } ?: baseView
+                                    }
+                                    val targetLoc = IntArray(2)
+                                    targetView.getLocationOnScreen(targetLoc)
+                                    val tx = (sx - targetLoc[0]).toFloat()
+                                    val ty = (sy - targetLoc[1]).toFloat()
+                                    val evTime = if (action.kind == MotionEvent.ACTION_DOWN) pointerDownTime else SystemClock.uptimeMillis()
+                                    val event = MotionEvent.obtain(pointerDownTime, evTime, action.kind, tx, ty, 0)
+                                    try {
+                                        targetView.dispatchTouchEvent(event)
+                                    } finally {
+                                        event.recycle()
+                                    }
+                                    if (action.kind == MotionEvent.ACTION_UP || action.kind == MotionEvent.ACTION_CANCEL) {
+                                        pointerDownTime = 0L
+                                        pointerTargetView = null
+                                    }
                                 }
                                 is WindowAction.Tap -> {
                                     val window = dialog?.window ?: activity.window
