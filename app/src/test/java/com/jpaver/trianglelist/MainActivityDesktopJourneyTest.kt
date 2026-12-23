@@ -216,8 +216,9 @@ class MainActivityDesktopJourneyTest {
                                 ?.takeIf { it > 0 }
                                 ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
                             val area = String.format(java.util.Locale.US, "%.2f", activity.trianglelist.getArea())
+                            val pagesCount = activity.paperOutputState?.pages?.size ?: -1
                             stateJson.set(
-                                """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
+                                """{"ver":$ver,"triCount":${activity.trianglelist.size()},"area":$area,"dialog":${dialog != null},"pages":$pagesCount,"focus":${focusedId?.let { "\"$it\"" } ?: "null"}}""",
                             )
                             val list = activity.trianglelist
                             val cur = list.retrieveCurrent()
@@ -249,8 +250,10 @@ class MainActivityDesktopJourneyTest {
                 looper.idleFor(100, TimeUnit.MILLISECONDS)
                 render()
                 var shouldClose = false
+                var dialogOpen = false
                 while (!shouldClose) {
-                    val first = actions.poll(400, TimeUnit.MILLISECONDS)
+                    val pollMs = if (dialogOpen) 32L else 400L
+                    val first = actions.poll(pollMs, TimeUnit.MILLISECONDS)
                     val batch = mutableListOf<QueuedAction>()
                     if (first != null) {
                         batch.add(first)
@@ -310,7 +313,13 @@ class MainActivityDesktopJourneyTest {
                             }
                         }
                     }
-                    looper.idleFor(16, TimeUnit.MILLISECONDS)
+                    looper.idleFor(if (dialogOpen) 32L else 16L, TimeUnit.MILLISECONDS)
+                    if (dialogOpen) {
+                        compose.mainClock.advanceTimeBy(32L)
+                    }
+                    scenario.onActivity {
+                        dialogOpen = ShadowAlertDialog.getLatestDialog()?.isShowing == true
+                    }
                     render()
                     batch.forEach { it.done.countDown() }
                 }
