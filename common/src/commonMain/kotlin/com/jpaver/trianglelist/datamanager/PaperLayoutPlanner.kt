@@ -188,17 +188,23 @@ object PaperLayoutPlanner {
         val fullTwoBandH = (usableH - bandGapMm) / 2.0
         val geomDen = minimumDen(widthU, heightV, max(10.0, usableW - 4.0), max(10.0, usableH - 4.0))
         val singleDen = if (useAlignedAxis) max(spanU / usableW, spanV / safeAboveTitleH) else geomDen
-        val limit = conventions.routeScaleLimit
-        val corridorScales = (listOf(200.0).filter { it < limit } + limit)
+        val minDen = conventions.effectiveScaleMinDen()
+        val limit = conventions.effectiveScaleMaxDen()
+        val effectiveSingleDen = maxOf(singleDen, minDen)
+        val corridorScales = (listOf(200.0).filter { it in minDen..limit } + limit).distinct()
         val scaleDen = if (useAlignedAxis) {
-            requestedScaleDen?.coerceAtMost(limit)
-                ?: STANDARD_SCALES.firstOrNull { it <= limit && it >= singleDen }
+            requestedScaleDen?.coerceIn(minDen, limit)
+                ?: STANDARD_SCALES.firstOrNull { it <= limit && it >= effectiveSingleDen }
                 ?: corridorScales.firstOrNull { spanV / it <= safeTwoBandH && spanU / it <= usableW * 1.92 }
                 ?: corridorScales.firstOrNull { spanV / it <= safeTwoBandH }
                 ?: limit
         } else {
-            val fit = STANDARD_SCALES.firstOrNull { it >= singleDen } ?: singleDen
-            requestedScaleDen?.coerceAtLeast(singleDen) ?: fit
+            val fit = if (conventions.scaleMaxDen != null) {
+                STANDARD_SCALES.firstOrNull { it in effectiveSingleDen..limit } ?: limit
+            } else {
+                STANDARD_SCALES.firstOrNull { it >= effectiveSingleDen } ?: effectiveSingleDen
+            }
+            requestedScaleDen?.coerceAtLeast(effectiveSingleDen) ?: fit
         }
 
         fun project(p: PointXY): PointXY {

@@ -17,13 +17,26 @@ data class PaperOutputForm(
     val number: String,
     /** 紙面の寸法文字 mm。null は自動 (前に決めた値、なければ画面の文字から求める)。 */
     val textSizeMm: Float?,
+    /** 縮尺の最小分母 (最大縮尺、例 100.0 = 1:100)。null は自動。 */
+    val scaleMinDen: Double? = null,
+    /** 縮尺の最大分母 (最小縮尺、例 250.0 = 1:250)。null は自動。 */
+    val scaleMaxDen: Double? = null,
 ) {
     /** 1 以上の整数なら開始番号、それ以外 (空・0・負・小数・文字) は null。 */
     fun startNumberOrNull(): Int? = startNumber.trim().toIntOrNull()?.takeIf { it >= 1 }
 
     /** 紙面の設定。開始番号が正しくない間は作らない (書き出せない)。 */
     fun params(singleBandPerSheet: Boolean): PaperGateParams? =
-        startNumberOrNull()?.let { PaperGateParams(it, reverse, textSizeMm, singleBandPerSheet) }
+        startNumberOrNull()?.let {
+            PaperGateParams(
+                startNumber = it,
+                reverse = reverse,
+                textSizeMm = textSizeMm,
+                singleBandPerSheet = singleBandPerSheet,
+                scaleMinDen = scaleMinDen,
+                scaleMaxDen = scaleMaxDen,
+            )
+        }
 
     companion object {
         /** 寸法文字の選択肢: 自動 (null)、書き出しの下限から用紙向けの段。 */
@@ -31,10 +44,19 @@ data class PaperOutputForm(
             listOf<Float?>(null) + (listOf(DrawingConventions().minimumDimensionTextMm) + TextSizePolicy.PAPER_MM_LADDER)
                 .distinct().sorted()
 
+        /** 縮尺の選択肢: 自動 (null) + 標準縮尺分母。 */
+        val scaleChoices: List<Double?> = listOf<Double?>(null) + PaperLayoutPlanner.STANDARD_SCALES
+
         /** [current] が段に無い値 (CSV で指定した 3.0 mm など) なら、それも選べるように加える。 */
         fun textSizeChoicesWith(current: Float?): List<Float?> {
             if (current == null || current in textSizeChoices) return textSizeChoices
             return listOf<Float?>(null) + (textSizeChoices.filterNotNull() + current).distinct().sorted()
+        }
+
+        /** [current] が標準縮尺に無い場合も選べるように加える。 */
+        fun scaleChoicesWith(current: Double?): List<Double?> {
+            if (current == null || current in scaleChoices) return scaleChoices
+            return listOf<Double?>(null) + (scaleChoices.filterNotNull() + current).distinct().sorted()
         }
     }
 }

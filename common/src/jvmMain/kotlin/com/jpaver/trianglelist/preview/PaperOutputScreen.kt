@@ -111,6 +111,7 @@ data class PaperOutputStrings(
     val number: String = "図面番号",
     val textSize: String = "寸法文字",
     val textSizeAuto: String = "自動",
+    val scaleRange: String = "縮尺範囲",
     val startNumberError: String = "1 以上の数を入れてください",
     val formatsLabel: String = "形式",
     val view: String = "閲覧",
@@ -157,18 +158,43 @@ fun PaperOutputScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.textSize, style = MaterialTheme.typography.subtitle2)
                         Spacer(Modifier.width(12.dp))
-                        var open by remember { mutableStateOf(false) }
                         fun label(mm: Float?) = if (mm == null) strings.textSizeAuto else "%.1f mm".format(mm)
-                        Box {
-                            OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag("paper_output_text_size")) {
-                                Text(label(form.textSizeMm))
-                            }
-                            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                                for (mm in PaperOutputForm.textSizeChoicesWith(form.textSizeMm)) {
-                                    DropdownMenuItem(onClick = { open = false; update(form.copy(textSizeMm = mm)) }) { Text(label(mm)) }
-                                }
-                            }
-                        }
+                        OptionDropdown(
+                            label = label(form.textSizeMm),
+                            choices = PaperOutputForm.textSizeChoicesWith(form.textSizeMm),
+                            choiceLabel = ::label,
+                            tag = "paper_output_text_size",
+                            onSelect = { update(form.copy(textSizeMm = it)) },
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.scaleRange, style = MaterialTheme.typography.subtitle2)
+                        Spacer(Modifier.width(12.dp))
+                        fun scaleLabel(den: Double?) = if (den == null) strings.textSizeAuto else "1:${den.toInt()}"
+                        OptionDropdown(
+                            label = scaleLabel(form.scaleMinDen),
+                            choices = PaperOutputForm.scaleChoicesWith(form.scaleMinDen),
+                            choiceLabel = ::scaleLabel,
+                            tag = "paper_output_scale_min",
+                            onSelect = { minDen ->
+                                val maxDen = form.scaleMaxDen
+                                val normalizedMax = if (minDen != null && maxDen != null && minDen > maxDen) minDen else maxDen
+                                update(form.copy(scaleMinDen = minDen, scaleMaxDen = normalizedMax))
+                            },
+                        )
+                        Text(" 〜 ", style = MaterialTheme.typography.body2)
+                        OptionDropdown(
+                            label = scaleLabel(form.scaleMaxDen),
+                            choices = PaperOutputForm.scaleChoicesWith(form.scaleMaxDen),
+                            choiceLabel = ::scaleLabel,
+                            tag = "paper_output_scale_max",
+                            onSelect = { maxDen ->
+                                val minDen = form.scaleMinDen
+                                val normalizedMin = if (minDen != null && maxDen != null && minDen > maxDen) maxDen else minDen
+                                update(form.copy(scaleMinDen = normalizedMin, scaleMaxDen = maxDen))
+                            },
+                        )
                     }
                     Spacer(Modifier.height(8.dp))
                     val pages = state.pages
@@ -359,5 +385,28 @@ private fun ZoomablePaperPage(
             },
             contentScale = ContentScale.FillWidth,
         )
+    }
+}
+
+@Composable
+private fun <T> OptionDropdown(
+    label: String,
+    choices: List<T>,
+    choiceLabel: (T) -> String,
+    tag: String,
+    onSelect: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.testTag(tag)) {
+            Text(label)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (choice in choices) {
+                DropdownMenuItem(onClick = { open = false; onSelect(choice) }) {
+                    Text(choiceLabel(choice))
+                }
+            }
+        }
     }
 }

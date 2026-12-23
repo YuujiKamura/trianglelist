@@ -1354,7 +1354,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     original.size == 3 && baseline.plan.sheets.size <= 2
                 ) {
                     val scales = PaperLayoutPlanner.STANDARD_SCALES.filter {
-                        it in 100.0..minOf(150.0, conventions.denseRouteScaleLimit, conventions.routeScaleLimit)
+                        it in maxOf(100.0, conventions.effectiveScaleMinDen())..minOf(150.0, conventions.denseRouteScaleLimit, conventions.effectiveScaleMaxDen())
                     }
                     val candidates = RouteSimpleLayout.twoBandCandidates(vertices, usable, conventions.bandGapMm, scales)
                     if (candidates.isNotEmpty()) {
@@ -1399,7 +1399,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     }
                 }
                 if (requestedDen == null && !conventions.singleBandPerSheet &&
-                    baseline.plan.sheets.size == 2 && original.size <= 3
+                    baseline.plan.sheets.size == 2 && original.size <= 3 &&
+                    100.0 in conventions.effectiveScaleMinDen()..conventions.effectiveScaleMaxDen()
                 ) {
                     // 1枚になる場合に限り、1/50などの詳細帯を1/100で置き直す。
                     val trials = original.indices.filter { index ->
@@ -1518,7 +1519,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val cuts = RouteSimpleLayout.routeCuts(vertices, den, area, margin)
             if (requestedDen == null) {
                 val limit = minOf(den, wholeLimit)
-                for ((candidate, band) in RouteSimpleLayout.singleBandCandidates(vertices, area, limit)) {
+                for ((candidate, band) in RouteSimpleLayout.singleBandCandidates(vertices, area, limit, conventions.effectiveScaleMinDen())) {
                     if (!canTryArrangements(2)) break
                     if (candidate == den && cuts.size == 1) break
                     val prevMeasures = lastRouteMeasures

@@ -100,6 +100,8 @@ class MainActivity : AppCompatActivity(),
     /** 寸法の自動配置 ON/OFF を覚える設定キー。既定 true。 */
     private val PREF_AUTO_ARRANGE = "auto_arrange_labels"
     private val PREF_DXF_TEXT_SIZE_MM = "dxf_dimension_text_size_mm"
+    private val PREF_DXF_SCALE_MIN_DEN = "dxf_scale_min_den"
+    private val PREF_DXF_SCALE_MAX_DEN = "dxf_scale_max_den"
     private val PREF_DXF_LAYOUT_SEEN = "dxf_multi_sheet_seen"
 
     private lateinit var bindingMain: ActivityMainBinding
@@ -947,6 +949,7 @@ class MainActivity : AppCompatActivity(),
         trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
         koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
         filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet, p.autoDetailText,
+        p.scaleMinDen, p.scaleMaxDen,
     )
 
     /** 今の図面で関門を通っていればその設定。 */
@@ -962,8 +965,13 @@ class MainActivity : AppCompatActivity(),
             reverse = gate?.reverse ?: isNumberReverse,
             project = koujiname, route = rosenname, contractor = gyousyaname, number = zumennum,
             textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
+            scaleMinDen = gate?.scaleMinDen ?: appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN),
+            scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
         )
     }
+
+    private fun appDxfScaleDen(key: String): Double? =
+        prefSetting.getFloat(key, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 }
 
     /** フォームの図面名と寸法文字の指定を図面に写す (表題欄・ファイル名・CSV に出る)。 */
     private fun applyPaperOutputForm(f: com.jpaver.trianglelist.datamanager.PaperOutputForm) {
@@ -974,12 +982,14 @@ class MainActivity : AppCompatActivity(),
             rosenname = f.route
             findViewById<EditText>(R.id.rosenname).setText(f.route)
         }
-        if (currentDoc.textSizeMm != f.textSizeMm) {
-            currentDoc = currentDoc.copy(textSizeMm = f.textSizeMm)
-            prefSetting.edit {
-                val mm = f.textSizeMm
+        prefSetting.edit {
+            val mm = f.textSizeMm
+            if (currentDoc.textSizeMm != mm) {
+                currentDoc = currentDoc.copy(textSizeMm = mm)
                 if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
             }
+            f.scaleMinDen?.let { putFloat(PREF_DXF_SCALE_MIN_DEN, it.toFloat()) } ?: remove(PREF_DXF_SCALE_MIN_DEN)
+            f.scaleMaxDen?.let { putFloat(PREF_DXF_SCALE_MAX_DEN, it.toFloat()) } ?: remove(PREF_DXF_SCALE_MAX_DEN)
         }
         ProjectOutputSettings(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)).recordForm(f)
     }
@@ -1177,6 +1187,7 @@ class MainActivity : AppCompatActivity(),
             number = getString(R.string.paper_output_number),
             textSize = getString(R.string.paper_output_text_size),
             textSizeAuto = getString(R.string.paper_output_text_auto),
+            scaleRange = getString(R.string.paper_output_scale_range),
             startNumberError = getString(R.string.paper_output_start_error),
             formatsLabel = getString(R.string.paper_output_formats),
             view = getString(R.string.paper_output_view),

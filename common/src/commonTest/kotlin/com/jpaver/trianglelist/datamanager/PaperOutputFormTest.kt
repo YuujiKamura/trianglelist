@@ -57,4 +57,17 @@ class PaperOutputFormTest {
         assertEquals(PaperOutputForm.textSizeChoices, PaperOutputForm.textSizeChoicesWith(null))
         assertEquals(PaperOutputForm.textSizeChoices, PaperOutputForm.textSizeChoicesWith(2.5f))
     }
+
+    @Test
+    fun scaleChoices_andRangeClamp() {
+        val choices = PaperOutputForm.scaleChoices
+        assertNull(choices.first())
+        assertEquals(PaperLayoutPlanner.STANDARD_SCALES, choices.drop(1).map { it!! })
+        val conv = DrawingConventions(scaleMinDen = 200.0, scaleMaxDen = 100.0)
+        assertEquals(100.0, conv.effectiveScaleMinDen())
+        assertEquals(200.0, conv.effectiveScaleMaxDen())
+        val p = form.copy(scaleMinDen = 100.0, scaleMaxDen = 250.0).params(singleBandPerSheet = false)
+        assertEquals(100.0, p?.scaleMinDen)
+        assertEquals(250.0, p?.scaleMaxDen)
+    }
 }

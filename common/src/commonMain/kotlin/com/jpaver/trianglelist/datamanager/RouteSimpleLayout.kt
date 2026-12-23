@@ -76,19 +76,25 @@ internal object RouteSimpleLayout {
         requestedDen: Double? = null,
         limit: Double = conventions.effectiveRouteScaleLimit(vertices),
     ): Double {
+        val minDen = conventions.effectiveScaleMinDen()
+        val clampedLimit = limit.coerceAtLeast(minDen)
         val whole = vertices.indices
         val wholeAngle = bandAngle(vertices, whole)
-        val start = requestedDen?.coerceAtMost(limit)
-            ?: PaperLayoutPlanner.STANDARD_SCALES.filter { it < limit }
+        val start = requestedDen?.coerceAtMost(clampedLimit)
+            ?: PaperLayoutPlanner.STANDARD_SCALES.filter { it >= minDen && it < clampedLimit }
                 .firstOrNull { fits(bandBox(vertices, whole, wholeAngle, inkMarginMm, it), area) }
-            ?: limit
+            ?: clampedLimit
         fun eachFits(den: Double) = vertices.all { fits(triangleBox(it, principalAngle(it), inkMarginMm, den), area) }
         fun coarser(den: Double) = PaperLayoutPlanner.STANDARD_SCALES.firstOrNull { it > den } ?: (den * 2)
         // 短辺・高さに由来する上限は余白見積もりで緩めない。実測しても単体で
         // 収まらない場合は出力側で明示的に失敗させる。
-        if (limit < conventions.routeScaleLimit) {
-            return (listOf(start) + PaperLayoutPlanner.singleSheetScales(start, limit))
-                .firstOrNull(::eachFits) ?: limit
+        if (clampedLimit < conventions.effectiveScaleMaxDen()) {
+            return (listOf(start) + PaperLayoutPlanner.singleSheetScales(start, clampedLimit))
+                .firstOrNull(::eachFits) ?: clampedLimit
+        }
+        if (conventions.scaleMaxDen != null) {
+            return (listOf(start) + PaperLayoutPlanner.singleSheetScales(start, conventions.effectiveScaleMaxDen()))
+                .firstOrNull(::eachFits) ?: conventions.effectiveScaleMaxDen()
         }
         return generateSequence(start, ::coarser).first(::eachFits)
     }
@@ -183,6 +189,7 @@ internal object RouteSimpleLayout {
     /** 主軸を優先し、同じ縮尺で原方向も試す。いずれも始点から終点へ読む向きを保つ。 */
     fun singleBandCandidates(
         vertices: List<List<PointXY>>, area: PaperLayoutPlanner.PaperRect, maxDen: Double,
+        minDen: Double = PaperLayoutPlanner.STANDARD_SCALES.first(),
     ): List<Pair<Double, Band>> {
         val range = vertices.indices
         val points = vertices.flatten()
@@ -192,7 +199,7 @@ internal object RouteSimpleLayout {
             PaperLayoutPlanner.minimumDen(box.width * 1000, box.height * 1000,
                 area.right - area.left, area.top - area.bottom)
         }
-        return PaperLayoutPlanner.singleSheetScales(minimum.values.min(), maxDen).flatMap { den ->
+        return PaperLayoutPlanner.singleSheetScales(maxOf(minimum.values.min(), minDen), maxDen).flatMap { den ->
             angles.filter { minimum.getValue(it) <= den }.map { den to Band(range, it) }
         }
     }
@@ -251,7 +258,8 @@ internal object RouteSimpleLayout {
     /** ページ数削減のための再縮尺候補。単体が収まらない場合の初期縮尺の救済とは分ける。 */
     fun packingScales(limit: Double, baseDen: Double, conventions: DrawingConventions): List<Double> {
         if (conventions.singleBandPerSheet) return emptyList()
-        return PaperLayoutPlanner.STANDARD_SCALES.filter { it > baseDen && it <= limit }
+        val minDen = conventions.effectiveScaleMinDen()
+        return PaperLayoutPlanner.STANDARD_SCALES.filter { it > baseDen && it <= limit && it >= minDen }
     }
 
     /** 前ページに収まる最も大きな縮尺を許容候補から選ぶ。 */

@@ -45,7 +45,22 @@ data class DrawingConventions(
     val routeInkMarginFactor: Double = 8.0,
     // 余裕のある詳細帯で試す文字高。null なら指定された文字高だけを使う。
     val preferredDetailBandTextMm: Float? = 3.0f,
+    // ユーザー指定の縮尺分母範囲 (null は自動)。最小分母 = 最大縮尺、最大分母 = 最小縮尺。
+    val scaleMinDen: Double? = null,
+    val scaleMaxDen: Double? = null,
 ) {
+    fun effectiveScaleMinDen(): Double {
+        val rawMin = scaleMinDen ?: PaperLayoutPlanner.STANDARD_SCALES.first()
+        val rawMax = scaleMaxDen ?: routeScaleLimit
+        return minOf(rawMin, rawMax)
+    }
+
+    fun effectiveScaleMaxDen(): Double {
+        val rawMin = scaleMinDen ?: PaperLayoutPlanner.STANDARD_SCALES.first()
+        val rawMax = scaleMaxDen ?: routeScaleLimit
+        return maxOf(rawMin, rawMax)
+    }
+
     fun routeInkMarginMm(dimensionTextPaperMm: Double): Double = dimensionTextPaperMm * routeInkMarginFactor
 
     /** 各三角形の分母上限。最短辺で分類し、面積から求めた最小高さが文字高を下回る縮尺も除く。 */
@@ -66,14 +81,17 @@ data class DrawingConventions(
                 shortest <= 2.0 + 1e-6 -> largeRouteScaleLimit
                 else -> routeScaleLimit
             }
-            val limit = minOf(edgeLimit, routeScaleLimit)
+            val minDen = effectiveScaleMinDen()
+            val maxDen = effectiveScaleMaxDen()
+            val limit = minOf(edgeLimit, maxDen).coerceAtLeast(minDen)
             if (height * 1000 >= textMm * limit) limit else
-                PaperLayoutPlanner.STANDARD_SCALES.lastOrNull { it <= limit && textMm * it <= height * 1000 }
-                    ?: PaperLayoutPlanner.STANDARD_SCALES.first()
+                PaperLayoutPlanner.STANDARD_SCALES.lastOrNull { it in minDen..limit && textMm * it <= height * 1000 }
+                    ?: PaperLayoutPlanner.STANDARD_SCALES.firstOrNull { it >= minDen }
+                    ?: minDen
         }
 
     fun effectiveRouteScaleLimit(vertices: List<List<PointXY>>): Double =
-        routeScaleLimits(vertices).minOrNull() ?: routeScaleLimit
+        routeScaleLimits(vertices).minOrNull() ?: effectiveScaleMaxDen()
 
     companion object {
         val STANDARD = DrawingConventions()
