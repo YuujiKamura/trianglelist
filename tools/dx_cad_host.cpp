@@ -1,12 +1,17 @@
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct FrameHeader {
@@ -15,6 +20,10 @@ struct FrameHeader {
     int32_t height;
     int32_t ver;
 };
+
+static std::atomic<int> g_texW{0};
+static std::atomic<int> g_texH{0};
+static std::string g_liveUrlFile;
 
 static std::string base64_encode(const std::string& in) {
     static const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -51,14 +60,153 @@ static bool send_pipe_cmd(const std::string& pipe_name, const std::string& cmd, 
     return false;
 }
 
+static int read_live_port() {
+    FILE* f = fopen(g_liveUrlFile.c_str(), "rb");
+    if (!f) return 0;
+    char buf[256] = {};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    if (n == 0) return 0;
+    const char* colon = strrchr(buf, ':');
+    if (!colon) return 0;
+    return atoi(colon + 1);
+}
+
+static void post_live_action(const std::string& body) {
+    int port = read_live_port();
+    if (port <= 0) return;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((u_short)port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(s, (sockaddr*)&addr, sizeof(addr)) == 0) {
+        char hdr[512];
+        int hlen = snprintf(
+            hdr, sizeof(hdr),
+            "POST /action HTTP/1.1\r\n"
+            "Host: 127.0.0.1:%d\r\n"
+            "X-TriangleList-Live: 1\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n"
+            "Content-Length: %zu\r\n"
+            "Connection: close\r\n\r\n",
+            port, body.size());
+        if (hlen > 0) {
+            send(s, hdr, hlen, 0);
+            send(s, body.data(), (int)body.size(), 0);
+            char sink[512];
+            while (recv(s, sink, sizeof(sink), 0) > 0) {}
+        }
+    }
+    closesocket(s);
+}
+
+static void surface_event_loop(DWORD pid) {
+    char pipeName[128];
+    snprintf(pipeName, sizeof(pipeName), "\\\\.\\pipe\\ghostty-surface-evt-%lu", (unsigned long)pid);
+    HANDLE hPipe = CreateNamedPipeA(
+        pipeName,
+        PIPE_ACCESS_INBOUND,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+        4, 4096, 4096, 0, NULL);
+    if (hPipe == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "CreateNamedPipeA(%s) failed err=%lu\n", pipeName, GetLastError());
+        return;
+    }
+
+    bool pressed = false;
+    int pressX = 0;
+    int pressY = 0;
+    std::string pending;
+
+    for (;;) {
+        BOOL connected = ConnectNamedPipe(hPipe, NULL) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+        if (!connected) {
+            Sleep(10);
+            continue;
+        }
+        char buf[1024];
+        DWORD rd = 0;
+        while (ReadFile(hPipe, buf, sizeof(buf), &rd, NULL) && rd > 0) {
+            pending.append(buf, rd);
+            size_t pos;
+            while ((pos = pending.find('\n')) != std::string::npos) {
+                std::string line = pending.substr(0, pos);
+                pending.erase(0, pos + 1);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+
+                int w = g_texW.load();
+                int h = g_texH.load();
+                if (strncmp(line.c_str(), "PTR|", 4) == 0 && w > 0 && h > 0) {
+                    char kind[32] = {};
+                    double xn = 0.0, yn = 0.0;
+                    int wheel = 0;
+                    unsigned int buttons = 0;
+                    if (sscanf(line.c_str() + 4, "%31[^|]|%lf|%lf|%d|%u", kind, &xn, &yn, &wheel, &buttons) >= 3) {
+                        int x = (int)llround(xn * (double)(w * 2));
+                        int y = (int)llround(yn * (double)(h * 2));
+                        if (strcmp(kind, "press") == 0) {
+                            pressed = true;
+                            pressX = x;
+                            pressY = y;
+                        } else if (strcmp(kind, "release") == 0) {
+                            if (pressed) {
+                                pressed = false;
+                                double dist = hypot((double)(x - pressX), (double)(y - pressY));
+                                char cmd[128];
+                                if (dist > 12.0) {
+                                    snprintf(cmd, sizeof(cmd), "drag %d %d %d %d", pressX, pressY, x, y);
+                                } else {
+                                    snprintf(cmd, sizeof(cmd), "tap %d %d", x, y);
+                                }
+                                printf("SURFACE_EVT -> %s\n", cmd);
+                                fflush(stdout);
+                                post_live_action(cmd);
+                            }
+                        } else if (strcmp(kind, "cancel") == 0) {
+                            pressed = false;
+                        } else if (strcmp(kind, "wheel") == 0 && wheel != 0) {
+                            char cmd[128];
+                            snprintf(cmd, sizeof(cmd), "pinch %d %d %s", x, y, wheel > 0 ? "1.35" : "0.74");
+                            printf("SURFACE_EVT -> %s\n", cmd);
+                            fflush(stdout);
+                            post_live_action(cmd);
+                        }
+                    }
+                } else if (strncmp(line.c_str(), "KEY|down|", 9) == 0) {
+                    unsigned int vk = 0, mods = 0;
+                    if (sscanf(line.c_str() + 9, "%u|%u", &vk, &mods) >= 1) {
+                        if (vk == VK_RETURN) post_live_action("enter");
+                        else if (vk == VK_ESCAPE) post_live_action("back");
+                    }
+                }
+            }
+        }
+        DisconnectNamedPipe(hPipe);
+    }
+}
+
+static std::string derive_live_url_path(const char* raw_path) {
+    std::string p(raw_path);
+    size_t slash = p.find_last_of("\\/");
+    if (slash == std::string::npos) return "live-url.txt";
+    return p.substr(0, slash + 1) + "live-url.txt";
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: dx_cad_host <frame_rgba_path> <pipe_path> <tab_id>\n");
+        fprintf(stderr, "usage: dx_cad_host <frame_rgba_path> <pipe_path> <tab_id> [live_url_txt]\n");
         return 1;
     }
     const char* raw_path = argv[1];
     std::string pipe_path = argv[2];
     std::string tab_id = argv[3];
+    g_liveUrlFile = (argc >= 5) ? argv[4] : derive_live_url_path(raw_path);
+
+    WSADATA wsa{};
+    WSAStartup(MAKEWORD(2, 2), &wsa);
 
     D3D_FEATURE_LEVEL fl;
     ID3D11Device* d3d = nullptr;
@@ -73,6 +221,9 @@ int main(int argc, char** argv) {
     HANDLE sharedHandle = NULL;
     int texW = 0, texH = 0;
     DWORD pid = GetCurrentProcessId();
+    std::thread evtThread(surface_event_loop, pid);
+    evtThread.detach();
+
     char handleHex[32] = {};
     std::string captionB64 = base64_encode("TriangleList Android Live (DirectX 11)");
     std::vector<uint8_t> bgra;
@@ -131,6 +282,8 @@ int main(int argc, char** argv) {
                     snprintf(handleHex, sizeof(handleHex), "0x%llX", (unsigned long long)(uintptr_t)sharedHandle);
                     texW = w;
                     texH = h;
+                    g_texW.store(w);
+                    g_texH.store(h);
                     bgra.resize((size_t)w * (size_t)h * 4);
                 }
 
