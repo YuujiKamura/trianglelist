@@ -751,7 +751,7 @@ open class DrawingFileWriter {
         // rx = 表題欄右辺 = 外枠右辺と共用 (outerMarginCm に追従)。by = 表題欄下辺 = 外枠下辺と共用。
         val rx = paperWcm - outerMarginCm
         val by = outerMarginCm + yOffsetCm
-        val st = scaleDen ?: (printscale_ * 100f).toInt()
+        val st = scaleDen ?: kotlin.math.round(printscale_.toDouble() * 100.0).toInt()
 
         // 表題欄の左辺 = 紙を「中央で谷折り→右側フラップが紙幅の 1/4 になるよう蛇腹折り」した時の
         // 折り線 (2026-08-12 user 確定)。foldX は outerMarginCm に依存しない紙面固定値、rx は外枠右端

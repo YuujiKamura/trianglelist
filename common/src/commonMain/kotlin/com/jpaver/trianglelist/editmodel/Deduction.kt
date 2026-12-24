@@ -149,8 +149,7 @@ class Deduction(var num: Int = 0,
         var str = get_number_name_samecount()
 
         if(type == "Circle") {
-            val faif: Float = lengthX * 1000
-            val fai: Int = faif.toInt()
+            val fai: Int = (lengthX.toDouble() * 1000.0).roundToInt()
             str += " φ$fai"
         }
         if(type == "Box") {
