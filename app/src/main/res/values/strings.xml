@@ -151,6 +151,7 @@
     <string name="drawing_layout_failed">縮尺を小さくしても、図形と文字が用紙に収まりません。寸法文字を小さくするか、控除の数・位置・名前の長さを見直してください</string>
     <string name="drawing_write_failed">保存先に書き込めませんでした。空き容量と保存先を確かめてください</string>
     <string name="drawing_unexpected_failure">図面を作る途中で問題が起きました</string>
+    <string name="drawing_original_damaged">保存先の元のファイルを戻せませんでした。中身が壊れている可能性があります。</string>
     <string name="drawing_export_out_of_memory">図面が大きすぎて端末のメモリが足りません</string>
     <string name="triangle_added" translatable="false">Add Triangle</string>
 

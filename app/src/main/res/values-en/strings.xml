@@ -87,6 +87,7 @@
     <string name="drawing_layout_failed">The figures and text do not fit on the sheet even at a smaller scale. Use smaller dimension text, or check the number, position, and name length of the deductions</string>
     <string name="drawing_write_failed">Could not write to the destination. Check the free space and the location</string>
     <string name="drawing_unexpected_failure">Something went wrong while creating the drawing</string>
+    <string name="drawing_original_damaged">The original file could not be restored. It may be damaged.</string>
     <string name="drawing_export_out_of_memory">The drawing is too large for this device\'s memory</string>
     <string name="action_photo_import">Create from Photo</string>
     <string name="photo_import_title">Create from Photo</string>

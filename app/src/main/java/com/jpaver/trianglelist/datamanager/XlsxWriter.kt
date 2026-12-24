@@ -6,10 +6,12 @@ import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import org.apache.poi.common.usermodel.HyperlinkType
+import org.apache.poi.openxml4j.exceptions.OpenXML4JRuntimeException
 import org.apache.poi.ss.usermodel.*
 import org.apache.poi.xssf.usermodel.XSSFHyperlink
 import org.apache.poi.xssf.usermodel.XSSFRow
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 
@@ -255,39 +257,38 @@ class XlsxWriter() {
 
     }
 
+    @Throws(IOException::class)
     fun write(content: OutputStream, trilist: TriangleList, dedlist: DeductionList, rosenmei: String, mixed: MixedShapes = MixedShapes.EMPTY ){
-        try {
-            writeRow( 1, "面 積 計 算 書", styleTitle )
-            writeRow( 2, rosenmei, styleTitle )
-            val endrow = if (mixed.isEmpty) {
-                writeRow( 3, styleC, "番号","辺長A","辺長B","辺長C","面積" )
+        wb.use { workbook ->
+            content.use { out ->
+                writeRow( 1, "面 積 計 算 書", styleTitle )
+                writeRow( 2, rosenmei, styleTitle )
+                val endrow = if (mixed.isEmpty) {
+                    writeRow( 3, styleC, "番号","辺長A","辺長B","辺長C","面積" )
 
-                writeBody( 4, trilist )
-                writeGoukei( 4, trilist, "小計(1)", 0, styleC )
+                    writeBody( 4, trilist )
+                    writeGoukei( 4, trilist, "小計(1)", 0, styleC )
 
-                if(dedlist.size()>0) writeDedList(4 + trilist.size() + 1, dedlist )
-                4 + trilist.size() + 1 + dedlist.size() + 4
-            } else writeMixed( trilist, mixed, dedlist ) + 1
+                    if(dedlist.size()>0) writeDedList(4 + trilist.size() + 1, dedlist )
+                    4 + trilist.size() + 1 + dedlist.size() + 4
+                } else writeMixed( trilist, mixed, dedlist ) + 1
 
-            val ch = wb.getCreationHelper()
-            val link = ch.createHyperlink(HyperlinkType.URL)
-            link.setAddress("http://poi.apache.org")
-            writeRow( endrow + 1,"( This .xlsx file was exported by Apache POI )", styleTitle )
-            writeRow( endrow + 2,"( http://poi.apache.org )", styleTitle, link )
+                val ch = workbook.getCreationHelper()
+                val link = ch.createHyperlink(HyperlinkType.URL)
+                link.setAddress("http://poi.apache.org")
+                writeRow( endrow + 1,"( This .xlsx file was exported by Apache POI )", styleTitle )
+                writeRow( endrow + 2,"( http://poi.apache.org )", styleTitle, link )
 
-
-            // セル範囲の外枠を描く関数を呼び出す
-            //
-            // drawCellBorders(sheet, 3, 1, endrow-1, 5, BorderStyle.THIN)
-
-            wb.write( content )
-            wb.close()
-            content.close()
-
-        } catch (e: IOException) {
-            e.printStackTrace()
+                val buffer = ByteArrayOutputStream()
+                try {
+                    workbook.write( buffer )
+                } catch (e: OpenXML4JRuntimeException) {
+                    throw IOException(e.message ?: "Failed to write XLSX", e)
+                }
+                out.write( buffer.toByteArray() )
+                out.flush()
+            }
         }
-
     }
 
 }

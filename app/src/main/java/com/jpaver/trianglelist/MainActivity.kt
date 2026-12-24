@@ -700,6 +700,11 @@ class MainActivity : AppCompatActivity(),
         resumeCSV()
         setTitles()
 
+        pendingSaveAfterRestore?.let { (uri, format) ->
+            pendingSaveAfterRestore = null
+            saveToUri(uri, format)
+        }
+
         checkPermission()
 
         loadEditTable()
@@ -2162,6 +2167,7 @@ class MainActivity : AppCompatActivity(),
             true
         } catch (e: Exception) {
             e.printStackTrace()
+            showToast(getString(R.string.drawing_export_failed, "CSV", exportFailureReason(e)))
             false
         }
     }
@@ -3211,10 +3217,12 @@ class MainActivity : AppCompatActivity(),
     }
 
 
+    private var pendingSaveAfterRestore: Pair<Uri, String>? = null
+
     // ActivityResultLauncher の定義
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (DrawingFormat.find(fileType) != null) {
+        if (fileType != "notyet") {
             outState.putString("pendingDrawingFormat", fileType)
             outState.putString("exportFilename", filename)
             outState.putFloat("exportDxfTextSizeMm", pendingDxfTextSizeMm ?: 0f)
@@ -3224,65 +3232,71 @@ class MainActivity : AppCompatActivity(),
     }
 
     private val saveContent = registerForActivityResult(CreateDocumentWithType()) { uri: Uri? ->
-        uri?.let {
-            try {
-                // 永続的なアクセス権を取得
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-
-                // Uri 保存
-                prefSetting.edit {
-                    putString("uri", uri.toString())
-                }
-
-                val format = DrawingFormat.find(fileType)
-                if (format != null) {
-                    lifecycleScope.launch {
-                        val saved = exportDrawing(
-                            format, pendingDxfTextSizeMm,
-                            open = { contentResolver.openOutputStream(uri) },
-                            deleteOnFailure = {
-                                if (!android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) {
-                                    Log.w("DrawingExport", "Provider declined to delete incomplete drawing")
-                                }
-                            },
-                        )
-                        if (saved) showToast(getString(R.string.drawing_saved, format.name))
-                    }
-                    return@let
-                }
-
-                // 保存処理
-                contentResolver.openOutputStream(uri)?.use { outputStream ->
-                    when (fileType) {
-                        "CSV" -> writeCSV(BufferedWriter(OutputStreamWriter(outputStream, "windows-31j")))
-                        "PDF" -> savePDF(outputStream)
-                        "XLSX" -> {
-                            val xlsxWriter = XlsxWriter()
-                            xlsxWriter.write(outputStream, trianglelist, myDeductionList, rosenname, mixedShapes())
-                        }
-                        else -> {}
-                    }
-                }
-            } catch (e: IOException) {
-                e.printStackTrace()
-            } catch (e: SecurityException) {
-                e.printStackTrace()
-                // 権限取得失敗時の処理
-            } catch (e: IllegalStateException) {
-                Log.e("FileSave", "savePDF failed", e)
-                androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setMessage(getString(R.string.drawing_export_failed, "PDF", exportFailureReason(e)))
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show()
-            }
+        if (uri == null) {
+            pendingSaves.clear()
+            setTitles()
+            return@registerForActivityResult
         }
-        setTitles()
-        // 図面出力で複数の形式を選んだ時は次の保存先を開く (取り消したらそこで止める)
-        if (uri == null) pendingSaves.clear()
-        else pendingSaves.removeFirstOrNull()?.let { (next, prefix) -> saveThroughPaperGate(next, prefix) }
+        val format = fileType
+        if (!session.isRestored) {
+            pendingSaveAfterRestore = uri to format
+            return@registerForActivityResult
+        }
+        saveToUri(uri, format)
+    }
+
+    private fun openUriForWrite(uri: Uri): OutputStream? =
+        if (uri.scheme == "file") java.io.FileOutputStream(File(requireNotNull(uri.path)))
+        else contentResolver.openOutputStream(uri, "wt")
+
+    private fun readUriBytes(uri: Uri): ByteArray? = try {
+        if (uri.scheme == "file") File(requireNotNull(uri.path)).takeIf { it.isFile && it.length() > 0L }?.readBytes()
+        else contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun deleteUri(uri: Uri) {
+        if (uri.scheme == "file") {
+            File(requireNotNull(uri.path)).delete()
+        } else if (!android.provider.DocumentsContract.deleteDocument(contentResolver, uri)) {
+            Log.w("DrawingExport", "Provider declined to delete incomplete file")
+        }
+    }
+
+    private fun saveToUri(uri: Uri, format: String) {
+        // 永続権限を渡さない提供元もあるため、取得できなくても一時権限で保存を続行する。
+        runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        prefSetting.edit {
+            putString("uri", uri.toString())
+        }
+
+        val textSizeMm = pendingDxfTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm()
+        lifecycleScope.launch {
+            val saved = exportFormat(
+                format = format,
+                textSizeMm = textSizeMm,
+                open = { openUriForWrite(uri) },
+                deleteOnFailure = { deleteUri(uri) },
+                readExisting = { readUriBytes(uri) },
+                restore = { backup ->
+                    val out = openUriForWrite(uri) ?: throw IOException("openOutputStream returned null")
+                    out.use {
+                        it.write(backup)
+                        it.flush()
+                    }
+                },
+            )
+            if (saved) showToast(getString(R.string.drawing_saved, format))
+            setTitles()
+            // 図面出力で複数の形式を選んだ時は次の保存先を開く
+            pendingSaves.removeFirstOrNull()?.let { (next, prefix) -> saveThroughPaperGate(next, prefix) }
+        }
     }
 
     //endregion
@@ -3350,7 +3364,17 @@ class MainActivity : AppCompatActivity(),
 
     private fun viewPdf(){
         val PRIVATE_FILENAME_PDF = "privateTrilist.pdf"
-        LocalFileViewer(this).view(::savePdfToPrivate, PRIVATE_FILENAME_PDF, ::getAppLocalFile,"application/pdf" )
+        lifecycleScope.launch {
+            val ready = exportFormat(
+                format = "PDF",
+                textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
+                open = { openFileOutput(PRIVATE_FILENAME_PDF, MODE_PRIVATE) },
+                deleteOnFailure = { deletePrivateFile(PRIVATE_FILENAME_PDF) },
+            )
+            if (ready) {
+                LocalFileViewer(this@MainActivity).viewPrepared(PRIVATE_FILENAME_PDF, ::getAppLocalFile, "application/pdf")
+            }
+        }
     }
 
     private fun viewDxfPages(mm: Float?) {
@@ -3388,25 +3412,13 @@ class MainActivity : AppCompatActivity(),
     private fun viewXlsx(){
         val PRIVATE_FILENAME_XLSX = "privateTrilist.xlsx"
         lifecycleScope.launch {
-            val ready = withDrawingProgress(getString(R.string.drawing_exporting, "XLSX")) {
-                drawingExport.export(
-                    snapshot = {
-                        val route = findViewById<EditText>(R.id.rosenname).text.toString()
-                        val triangles = trianglelist.clone()
-                        val mixed = if (currentDoc.hasRectangles) MixedShapes.of(figureDoc(), triangles) else MixedShapes.EMPTY
-                        Triple(triangles, myDeductionList.clone(), route) to mixed
-                    },
-                    createWriter = { it },
-                    open = { openFileOutput(PRIVATE_FILENAME_XLSX, MODE_PRIVATE) },
-                    write = { (drawing, mixed), out ->
-                        val (triangles, deductions, route) = drawing
-                        XlsxWriter().write(out, triangles, deductions, route, mixed)
-                    },
-                    deleteOnFailure = { deleteFile(PRIVATE_FILENAME_XLSX) },
-                    progress = {},
-                )
-            }
-            if (checkDrawingExport(ready, "XLSX")) {
+            val ready = exportFormat(
+                format = "XLSX",
+                textSizeMm = null,
+                open = { openFileOutput(PRIVATE_FILENAME_XLSX, MODE_PRIVATE) },
+                deleteOnFailure = { deletePrivateFile(PRIVATE_FILENAME_XLSX) },
+            )
+            if (ready) {
                 LocalFileViewer(this@MainActivity).viewPrepared(PRIVATE_FILENAME_XLSX, ::getAppLocalFile,
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
             }
@@ -3516,23 +3528,17 @@ class MainActivity : AppCompatActivity(),
         val uris = ArrayList<Uri>()
 
         shareUris.clear()
-        // ファイル名のリストをループして各ファイルのURIを取得
+        // 全形式とも withDrawingsReady が裏で最新のモデルから書き出し済み
         for (fileName in fileNames) {
             val newFile = File(filesDir, fileName)
-            // 常に現在のモデルから作り直す (古い中身を送らないため)。図面は withDrawingsReady が裏で書き出し済み
-            if (DrawingFormat.find(fileName.substringAfterLast('.')) == null) saveToPrivate(fileName)
-            if(newFile.exists())
-            {
+            if (newFile.isFile) {
                 val uri = getAppLocalFile(this, fileName)
                 shareUris.add(uri)
                 uris.add(uri)
                 Log.d("ShareFiles", "$fileName saved and URI obtained.")
-            }
-            else
-            {
+            } else {
                 Log.d("ShareFiles", "$fileName save failed")
             }
-
         }
         return uris
     }
@@ -3545,12 +3551,18 @@ class MainActivity : AppCompatActivity(),
     private fun withDrawingsReady(files: List<String>, textSizeMm: Float?, then: () -> Unit) {
         lifecycleScope.launch {
             for (file in files) {
-                val format = DrawingFormat.find(file.substringAfterLast('.')) ?: continue
-                val ready = exportDrawing(
-                    format, textSizeMm,
+                val format = file.substringAfterLast('.', "").uppercase()
+                if (format !in setOf("DXF", "SFC", "PDF", "XLSX", "CSV")) continue
+                // 古い共有ファイルが残っていると失敗時に前回分を渡してしまうため、先に除いておく。
+                if (file != PrivateCSVFileName) {
+                    val existing = File(filesDir, file)
+                    if (existing.isFile) existing.delete()
+                }
+                val ready = exportFormat(
+                    format = format,
+                    textSizeMm = textSizeMm,
                     open = { openFileOutput(file, Context.MODE_PRIVATE) },
-                    // 内部ファイルは次回上書きし、失敗時は外部に渡さない。
-                    deleteOnFailure = {},
+                    deleteOnFailure = { deletePrivateFile(file) },
                 )
                 if (!ready) return@launch
             }
@@ -3586,31 +3598,73 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private suspend fun <W : com.jpaver.trianglelist.datamanager.DrawingFileWriter> exportDrawing(
-        format: DrawingFormat<W>,
+    private suspend fun exportFormat(
+        format: String,
         textSizeMm: Float?,
         open: () -> OutputStream?,
         deleteOnFailure: () -> Unit,
-    ): Boolean {
+        readExisting: (() -> ByteArray?)? = null,
+        restore: ((ByteArray) -> Unit)? = null,
+    ): Boolean = when (format.uppercase()) {
         // DXF と SFC は保持した紙面レイアウトから書く (同じ図面なら比較プレビューの計算をそのまま使う)
-        val name = filename.substringBeforeLast('.').trim() + ".sfc"
-        val writeHeld: (com.jpaver.trianglelist.datamanager.PaperLayout, OutputStream) -> Unit = when (format) {
-            DrawingFormat.DXF -> ::writeHeldDxf
-            DrawingFormat.SFC -> { layout, out -> writeSfc(layout, name, out) }
-            else -> return exportWith(format.name, textSizeMm, { it.writer(format) }, format.write, open, deleteOnFailure)
+        "DXF", "SFC" -> {
+            val name = filename.substringBeforeLast('.').trim() + ".sfc"
+            var unwritable = ""
+            val saved = exportWith(format.uppercase(), textSizeMm, ::heldPaperLayout, { layout, out ->
+                if (format.uppercase() == "DXF") writeHeldDxf(layout, out) else writeSfc(layout, name, out)
+                unwritable = com.jpaver.trianglelist.datamanager.Cp932Text.unwritable(layout.dxf)
+            }, open, deleteOnFailure, readExisting, restore)
+            if (saved && unwritable.isNotEmpty()) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setMessage(getString(R.string.drawing_unwritable_characters, format.uppercase(), unwritable))
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+            saved
         }
-        var unwritable = ""
-        val saved = exportWith(format.name, textSizeMm, ::heldPaperLayout, { layout, out ->
-            writeHeld(layout, out)
-            unwritable = com.jpaver.trianglelist.datamanager.Cp932Text.unwritable(layout.dxf)
-        }, open, deleteOnFailure)
-        if (saved && unwritable.isNotEmpty()) {
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setMessage(getString(R.string.drawing_unwritable_characters, format.name, unwritable))
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-        }
-        return saved
+        "PDF" -> exportWithProgress(
+            formatName = "PDF",
+            snapshot = ::pdfDrawingSnapshot,
+            createWriter = { snap ->
+                heldPaperLayout(snap).sheets.values.toList().also {
+                    check(it.isNotEmpty()) { "PDF用レイアウトが空のため出力できません" }
+                }
+            },
+            open = open,
+            write = { sheets, out -> DxfPreviewRenderer.writePdf(sheets, out) },
+            deleteOnFailure = deleteOnFailure,
+            readExisting = readExisting,
+            restore = restore,
+        )
+        "XLSX" -> exportWithProgress(
+            formatName = "XLSX",
+            snapshot = {
+                val route = findViewById<EditText>(R.id.rosenname).text.toString()
+                val triangles = trianglelist.clone()
+                val mixed = if (currentDoc.hasRectangles) MixedShapes.of(figureDoc(), triangles) else MixedShapes.EMPTY
+                Triple(triangles, myDeductionList.clone(), route) to mixed
+            },
+            createWriter = { it },
+            open = open,
+            write = { (drawing, mixed), out ->
+                val (triangles, deductions, route) = drawing
+                XlsxWriter().write(out, triangles, deductions, route, mixed)
+            },
+            deleteOnFailure = deleteOnFailure,
+            readExisting = readExisting,
+            restore = restore,
+        )
+        "CSV" -> exportWithProgress(
+            formatName = "CSV",
+            snapshot = { com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(bakeCsvText()).toByteArray(charset("windows-31j")) },
+            createWriter = { it },
+            open = open,
+            write = { bytes, out -> out.write(bytes); out.flush() },
+            deleteOnFailure = deleteOnFailure,
+            readExisting = readExisting,
+            restore = restore,
+        )
+        else -> false
     }
 
     private suspend fun <T> exportWith(
@@ -3620,23 +3674,12 @@ class MainActivity : AppCompatActivity(),
         write: (T, OutputStream) -> Unit,
         open: () -> OutputStream?,
         deleteOnFailure: () -> Unit,
+        readExisting: (() -> ByteArray?)? = null,
+        restore: ((ByteArray) -> Unit)? = null,
     ): Boolean {
-        val progress = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setMessage(getString(R.string.drawing_exporting, formatName))
-            .setView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                isIndeterminate = true
-                setPadding(32, 32, 32, 32)
-            })
-            .setCancelable(false)
-            .create()
-        // 書き出し中に画面が作り直されたら (ダークモード切替など)、窓が外される前に閉じる。
-        val closeOnDestroy = object : androidx.lifecycle.DefaultLifecycleObserver {
-            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
-                if (progress.isShowing) progress.dismiss()
-            }
-        }
         val gate = passedPaperGate()
-        val result = drawingExport.export(
+        return exportWithProgress(
+            formatName = formatName,
             snapshot = {
                 DrawingSnapshot(
                     trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
@@ -3655,6 +3698,41 @@ class MainActivity : AppCompatActivity(),
             open = open,
             write = write,
             deleteOnFailure = deleteOnFailure,
+            readExisting = readExisting,
+            restore = restore,
+        )
+    }
+
+    private suspend fun <S, W> exportWithProgress(
+        formatName: String,
+        snapshot: () -> S,
+        createWriter: (S) -> W,
+        open: () -> OutputStream?,
+        write: (W, OutputStream) -> Unit,
+        deleteOnFailure: () -> Unit,
+        readExisting: (() -> ByteArray?)? = null,
+        restore: ((ByteArray) -> Unit)? = null,
+    ): Boolean {
+        val progress = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setMessage(getString(R.string.drawing_exporting, formatName))
+            .setView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+                setPadding(32, 32, 32, 32)
+            })
+            .setCancelable(false)
+            .create()
+        // 書き出し中に画面が作り直されたら (ダークモード切替など)、窓が外される前に閉じる。
+        val closeOnDestroy = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+                if (progress.isShowing) progress.dismiss()
+            }
+        }
+        val result = drawingExport.export(
+            snapshot = snapshot,
+            createWriter = createWriter,
+            open = open,
+            write = write,
+            deleteOnFailure = deleteOnFailure,
             progress = { showing ->
                 if (showing) {
                     lifecycle.addObserver(closeOnDestroy)
@@ -3665,6 +3743,8 @@ class MainActivity : AppCompatActivity(),
                     if (progress.isShowing && !isDestroyed) progress.dismiss()
                 }
             },
+            readExisting = readExisting,
+            restore = restore,
         )
         return checkDrawingExport(result, formatName)
     }
@@ -3685,14 +3765,18 @@ class MainActivity : AppCompatActivity(),
                 exportFailureReason(result.cause)
             }
         }
+        val base = getString(R.string.drawing_export_failed, format, error)
+        val message = if (result is ExportResult.Failed && result.originalDamaged) {
+            "$base\n${getString(R.string.drawing_original_damaged)}"
+        } else base
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setMessage(getString(R.string.drawing_export_failed, format, error))
+            .setMessage(message)
             .setPositiveButton(android.R.string.ok, null)
             .show()
         return false
     }
 
-    private fun savePDF(out: OutputStream){
+    private fun pdfDrawingSnapshot(): DrawingSnapshot {
         // 関門を通っていなくても図面出力と同じ紙面レイアウト (A3図枠・自動配置・表題欄) で PDF を生成する。
         val params = passedPaperGate() ?: com.jpaver.trianglelist.datamanager.PaperGateParams(
             startNumber = drawingStartNumber,
@@ -3703,7 +3787,11 @@ class MainActivity : AppCompatActivity(),
             scaleMaxDen = appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
             areaTable = appAreaTablePages(),
         )
-        val sheets = heldPaperLayout(drawingSnapshot(params)).sheets.values.toList()
+        return drawingSnapshot(params)
+    }
+
+    private fun savePDF(out: OutputStream){
+        val sheets = heldPaperLayout(pdfDrawingSnapshot()).sheets.values.toList()
         check(sheets.isNotEmpty()) { "PDF用レイアウトが空のため出力できません" }
         DxfPreviewRenderer.writePdf(sheets, out)
     }
@@ -3751,11 +3839,17 @@ class MainActivity : AppCompatActivity(),
 
     private fun savePdfToPrivate(filename: String = "privateTrilist.pdf"){
         Log.d("FileSave", "savePdfToPrivate: filename=$filename")
+        var opened = false
         try {
-            openFileOutput(filename, MODE_PRIVATE).use { savePDF(it) }
-        } catch (e: IOException) {
-            e.printStackTrace()
-        } catch (e: IllegalStateException) {
+            // 割り付けに失敗した時に 0 バイトの PDF を残さないよう、開く前に紙面を確定する。
+            val sheets = heldPaperLayout(pdfDrawingSnapshot()).sheets.values.toList()
+            check(sheets.isNotEmpty()) { "PDF用レイアウトが空のため出力できません" }
+            openFileOutput(filename, MODE_PRIVATE).use { out ->
+                opened = true
+                DxfPreviewRenderer.writePdf(sheets, out)
+            }
+        } catch (e: Exception) {
+            if (opened) deletePrivateFile(filename)
             Log.e("FileSave", "savePdfToPrivate failed", e)
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setMessage(getString(R.string.drawing_export_failed, "PDF", exportFailureReason(e)))
@@ -3766,10 +3860,19 @@ class MainActivity : AppCompatActivity(),
 
     private fun saveXlsxToPrivate(filename: String = "privateTrilist.xlsx"){
         Log.d("FileSave", "saveXlsxToPrivate: filename=$filename")
+        var opened = false
         try {
-            XlsxWriter().write( openFileOutput(filename, MODE_PRIVATE ), trianglelist, myDeductionList, rosenname, mixedShapes() )
+            openFileOutput(filename, MODE_PRIVATE).use { out ->
+                opened = true
+                XlsxWriter().write(out, trianglelist, myDeductionList, rosenname, mixedShapes())
+            }
         } catch (e: IOException) {
-            e.printStackTrace()
+            if (opened) deletePrivateFile(filename)
+            Log.e("FileSave", "saveXlsxToPrivate failed", e)
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(getString(R.string.drawing_export_failed, "XLSX", e.message ?: e.javaClass.simpleName))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
         }
     }
 
