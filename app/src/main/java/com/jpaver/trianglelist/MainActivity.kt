@@ -1184,7 +1184,7 @@ class MainActivity : AppCompatActivity(),
 
     private fun writeHeldDxf(layout: com.jpaver.trianglelist.datamanager.PaperLayout, out: OutputStream) {
         val buffer = out.bufferedWriter(charset("windows-31j"))
-        buffer.write(layout.dxf)
+        buffer.write(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(layout.dxf))
         buffer.flush()
     }
 
@@ -2158,7 +2158,7 @@ class MainActivity : AppCompatActivity(),
                 return true
             }
             BufferedWriter(OutputStreamWriter(openFileOutput(PrivateCSVFileName, MODE_PRIVATE), "windows-31j"))
-                .use { it.write(text) }
+                .use { it.write(com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(text)) }
             session.lastSavedCsv = text
             isCSVsavedToPrivate = true
             lastSavedCsvName = PrivateCSVFileName
@@ -3364,7 +3364,7 @@ class MainActivity : AppCompatActivity(),
                 val ready = exportWith("DXF", mm, ::heldPaperLayout, { layout, out ->
                     for ((number, content) in layout.sheets) {
                         val name = "preview-paper-mm-$number.dxf"
-                        openFileOutput(name, MODE_PRIVATE).bufferedWriter(charset("windows-31j")).use { it.write(content) }
+                        openFileOutput(name, MODE_PRIVATE).bufferedWriter(charset("windows-31j")).use { it.write(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(content)) }
                         pages.add(name)
                     }
                     writeHeldDxf(layout, out)
@@ -3594,14 +3594,27 @@ class MainActivity : AppCompatActivity(),
         textSizeMm: Float?,
         open: () -> OutputStream?,
         deleteOnFailure: () -> Unit,
-    ): Boolean =
+    ): Boolean {
         // DXF と SFC は保持した紙面レイアウトから書く (同じ図面なら比較プレビューの計算をそのまま使う)
-        if (format === DrawingFormat.DXF) exportWith(format.name, textSizeMm, ::heldPaperLayout, ::writeHeldDxf, open, deleteOnFailure)
-        else if (format === DrawingFormat.SFC) {
-            val name = filename.substringBeforeLast('.').trim() + ".sfc"
-            exportWith(format.name, textSizeMm, ::heldPaperLayout, { layout, out -> writeSfc(layout, name, out) }, open, deleteOnFailure)
+        val name = filename.substringBeforeLast('.').trim() + ".sfc"
+        val writeHeld: (com.jpaver.trianglelist.datamanager.PaperLayout, OutputStream) -> Unit = when (format) {
+            DrawingFormat.DXF -> ::writeHeldDxf
+            DrawingFormat.SFC -> { layout, out -> writeSfc(layout, name, out) }
+            else -> return exportWith(format.name, textSizeMm, { it.writer(format) }, format.write, open, deleteOnFailure)
         }
-        else exportWith(format.name, textSizeMm, { it.writer(format) }, format.write, open, deleteOnFailure)
+        var unwritable = ""
+        val saved = exportWith(format.name, textSizeMm, ::heldPaperLayout, { layout, out ->
+            writeHeld(layout, out)
+            unwritable = com.jpaver.trianglelist.datamanager.Cp932Text.unwritable(layout.dxf)
+        }, open, deleteOnFailure)
+        if (saved && unwritable.isNotEmpty()) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(getString(R.string.drawing_unwritable_characters, format.name, unwritable))
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+        return saved
+    }
 
     private suspend fun <T> exportWith(
         formatName: String,
@@ -3796,7 +3809,7 @@ class MainActivity : AppCompatActivity(),
 
     private fun writeCSV(writer: Writer): Boolean {
         return try {
-            writer.write(bakeCsvText())
+            writer.write(com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(bakeCsvText()))
             true
         } catch (e: Exception) {
             e.printStackTrace()
@@ -3896,7 +3909,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun parseCSV(reader: BufferedReader, restoring: Boolean = false): Boolean {
-        val text = try { reader.readText() } catch (e: Exception) { return false }
+        val text = try { com.jpaver.trianglelist.datamanager.Cp932Text.fromCsv(reader.readText()) } catch (e: Exception) { return false }
 
         // BOM / 空白を吸収してから先頭チャンクで形式ガード
         val firstChunk = text.lineSequence().firstOrNull()

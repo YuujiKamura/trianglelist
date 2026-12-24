@@ -58,6 +58,10 @@ import {
   renderFrameWithMargin,
   rotateDeductionLine,
   rotateDeductionShape,
+  csvTextForFile,
+  csvTextFromFile,
+  drawingTextForFile,
+  unwritableInDrawing,
 } from '../wasm/TriangleList-common-wasm-js.mjs';
 // DXF/SFC は既存 app の出力と同じ Shift_JIS。ブラウザ標準 TextEncoder は UTF-8 専用なので
 // encoding-japanese (MIT, polygonplanet/encoding.js) で Unicode → SJIS バイト化する
@@ -4026,10 +4030,10 @@ function toSjisBlob(text: string): Blob {
   return new Blob([new Uint8Array(sjis)], { type: 'application/octet-stream' });
 }
 
-function exportFile(label: string, filename: string, build: () => Blob): void {
+function exportFile(label: string, filename: string, build: () => Blob, unwritable = ''): void {
   try {
     downloadBlob(filename, build());
-    setStatus(`${label} saved: ${filename}`);
+    setStatus(`${label} saved: ${filename}` + (unwritable ? ` (書けない文字を ? に置き換えました: ${unwritable})` : ''));
   } catch (e) {
     setStatus(`${label} error: ${String(e)}`);
     console.error(e);
@@ -4042,7 +4046,7 @@ function wireExportButtons(): void {
   // W/H フリップ・番号移動・日本語測点名が失われない
   document.getElementById('saveCsv')?.addEventListener('click', () => {
     exportFile('CSV', 'triangles.csv', () =>
-      toSjisBlob(buildCsvTextWithOverrides(serializeState(), overridesJson())),
+      toSjisBlob(csvTextForFile(buildCsvTextWithOverrides(serializeState(), overridesJson()))),
     );
   });
   // 番号逆順チェック (アプリ保存ダイアログの NumReverse ボタン、MainActivity.kt:2293 の web 版)。
@@ -4053,7 +4057,8 @@ function wireExportButtons(): void {
   // 段階2e: overrides 付き経路に切替 — W/H フリップ・番号移動が図面ファイルにも乗る
   document.getElementById('saveDxf')?.addEventListener('click', () => {
     exportFile('DXF', 'triangles.dxf', () =>
-      toSjisBlob(buildDxfTextNumReverse(serializeState(), overridesJson(), numReverse())),
+      toSjisBlob(drawingTextForFile(buildDxfTextNumReverse(serializeState(), overridesJson(), numReverse()))),
+      unwritableInDrawing(serializeState()),
     );
   });
   document.getElementById('saveSfc')?.addEventListener('click', () => {
@@ -4061,6 +4066,7 @@ function wireExportButtons(): void {
       toSjisBlob(buildSfcText(
         serializeState(), 'triangles.sfc', new Date().toISOString().slice(0, 19), overridesJson(), numReverse(),
       )),
+      unwritableInDrawing(serializeState()),
     );
   });
   // XLSX: アプリの XlsxWriter と同じ面積計算書 (組み立ては xlsx-export.ts に独立、
@@ -4304,6 +4310,7 @@ function main(): void {
       } catch {
         text = new TextDecoder('shift_jis').decode(buf);
       }
+      text = csvTextFromFile(text);
       overrides = { dims: [], numbers: [] }; // 新しいファイルに前データの override を持ち越さない
       loadCsv(canvas, text, file.name);
       autosave(); // 読み込んだファイルも次回リロードで復元できるように

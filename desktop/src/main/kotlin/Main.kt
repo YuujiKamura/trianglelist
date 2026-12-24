@@ -100,14 +100,14 @@ private fun csvToDxfForViewer(
     val ms932 = java.nio.charset.Charset.forName("MS932")
     val csvFile = File(csvPath).absoluteFile
     val dxf = com.jpaver.trianglelist.web.WebDrawingExport
-        .buildDxfText(csvFile.readText(ms932), "", false, dimTextPaperMm, null,
+        .buildDxfText(com.jpaver.trianglelist.datamanager.Cp932Text.fromCsv(csvFile.readText(ms932)), "", false, dimTextPaperMm, null,
             paperSpaceAutoLayout = true, routeLayoutMode = routeLayoutMode, placementSolver = placementSolver)
     val outDir = File(System.getProperty("user.dir"), "build/viewer-dxf").apply { mkdirs() }
     val suffix = (if (routeLayoutMode == RouteLayoutMode.FILLET) "_fillet" else "") +
         (dimTextPaperMm?.let { "_" + it.toString().replace('.', 'p') + "mm" } ?: "") +
         (if (escapeNumbers) "_esc" else "")
     val out = File(outDir, csvFile.nameWithoutExtension + suffix + ".dxf")
-    out.writeText(dxf, ms932)
+    out.writeText(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(dxf), ms932)
     println("CSV → DXF: ${csvFile.absolutePath} → ${out.absolutePath}")
     out.absolutePath
 } catch (e: Exception) {
@@ -595,7 +595,7 @@ private fun androidx.compose.ui.window.FrameWindowScope.CADViewerApp(initialFile
                                     out.write("error: nothing to save\n".toByteArray(Charsets.UTF_8))
                                 } else {
                                     try {
-                                        java.io.File(path).writeText(exportDxf(r), java.nio.charset.Charset.forName("MS932"))
+                                        java.io.File(path).writeText(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(exportDxf(r)), java.nio.charset.Charset.forName("MS932"))
                                         out.write(("ok save " + path + "\n").toByteArray(Charsets.UTF_8))
                                     } catch (e: Exception) {
                                         out.write(("error: " + e.message + "\n").toByteArray(Charsets.UTF_8))
@@ -949,7 +949,7 @@ private fun androidx.compose.ui.window.FrameWindowScope.CADViewerApp(initialFile
                 val d = dlg.directory; val fn = dlg.file
                 val r = parseResult
                 if (d != null && fn != null && r != null) {
-                    File(d, fn).writeText(exportDxf(r), java.nio.charset.Charset.forName("MS932"))
+                    File(d, fn).writeText(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(exportDxf(r)), java.nio.charset.Charset.forName("MS932"))
                 }
             })
             Separator()

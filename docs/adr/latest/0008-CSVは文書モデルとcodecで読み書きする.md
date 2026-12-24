@@ -38,6 +38,7 @@ web の W/H フリップ・番号移動は overrides (localStorage) 止まりで
 
 あわせてエンコーディングの app 互換を修正:
 - 書き: CSV も DXF/SFC と同じく Shift-JIS で出す (アプリ loadFileWithEncoding の既定)
+- Shift-JIS (CP932) に無い字は、同じ見た目の字 (〜→～ など) に替えるか、`&#xE9;` の形で残して読む時に戻す (`Cp932Text`、2026-12-24)
 - 読み: strict UTF-8 で試して化けるバイト列なら Shift-JIS として読み直す
   (旧 readAsText は UTF-8 固定で、アプリの CSV を開くと測点名等が U+FFFD に壊れていた)
 

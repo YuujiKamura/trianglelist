@@ -79,6 +79,7 @@
     <string name="action_privacy">PrivacyPolicy</string>
     <string name="action_save_xlsx">Export Xlsx</string>
     <string name="drawing_saved">%1$s saved</string>
+    <string name="drawing_unwritable_characters">%1$s cannot hold these characters, so they were replaced with ?: %2$s\nChange them in the drawing title or names to fix this.</string>
     <string name="drawing_exporting">Exporting %1$s…</string>
     <string name="drawing_preparing_preview">Preparing drawing preview…</string>
     <string name="drawing_export_failed">Could not export %1$s: %2$s</string>

@@ -96,7 +96,7 @@ private class LiveModelState(
         val f = File(path)
         require(f.isFile) { "CSV not found: $path" }
         csvPath = f.absolutePath
-        csvText = f.readText(ms932)
+        csvText = com.jpaver.trianglelist.datamanager.Cp932Text.fromCsv(f.readText(ms932))
     }
 
     fun applyPolicy(tokens: List<String>) {
@@ -154,7 +154,7 @@ private class LiveModelState(
         )
         val outFile = File(outDxfPath)
         outFile.parentFile?.mkdirs()
-        outFile.writeText(dxf, ms932)
+        outFile.writeText(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(dxf), ms932)
         lastElapsedMs = (System.nanoTime() - t0) / 1_000_000
         lastAicadStatus = sendToAicad(outFile, aicadPort, selectLayout = !modelSpaceSheets)
         return "OK elapsedMs=$lastElapsedMs out=${outFile.absolutePath} aicad=$lastAicadStatus"

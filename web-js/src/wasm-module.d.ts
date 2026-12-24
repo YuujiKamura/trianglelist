@@ -25,4 +25,10 @@ declare module '*/TriangleList-common-wasm-js.mjs' {
   // 寸法テキストの当たり判定ボックス全件 + めり込み有無 (ModelOverlapAnalyzer、DXF非経由)。
   // モデル座標系の cx/cy/w/h/rot をそのまま返す ── JS は view transform を適用するだけ
   export function overlapBoxesJson(csv: string, scale: number, overridesJson: string, thresholdAngle: number): string;
+  // CP932 のファイルに書く本文。CSV で書けない字は符号で残し、csvTextFromFile で戻す
+  export function csvTextForFile(csv: string): string;
+  export function csvTextFromFile(text: string): string;
+  export function drawingTextForFile(text: string): string;
+  // DXF・SFC で ? になる字
+  export function unwritableInDrawing(text: string): string;
 }

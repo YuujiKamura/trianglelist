@@ -143,6 +143,7 @@
     <string name="dxf_text_size_csv">CSV (%1$.1f mm)</string>
     <string name="dxf_text_size_app">アプリ設定 (%1$.1f mm)</string>
     <string name="drawing_saved">%1$s を保存しました</string>
+    <string name="drawing_unwritable_characters">%1$s に書けない文字があり、? に置き換えました: %2$s\n図面名などを別の文字に変えると直ります。</string>
     <string name="drawing_exporting">%1$s を書き出しています…</string>
     <string name="drawing_preparing_preview">図面のプレビューを作成しています…</string>
     <string name="drawing_export_failed">%1$s を書き出せませんでした: %2$s</string>

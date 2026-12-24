@@ -37,11 +37,11 @@ fun main(args: Array<String>) {
     require(input.canonicalFile != output.canonicalFile) { "Input and output must be different files" }
     val ms932 = Charset.forName("MS932")
     val dxf = WebDrawingExport.buildDxfText(
-        input.readText(ms932), "", false, paperMm, arrange,
+        com.jpaver.trianglelist.datamanager.Cp932Text.fromCsv(input.readText(ms932)), "", false, paperMm, arrange,
         paperSpaceAutoLayout = true, routeLayoutMode = mode, placementSolver = solver,
         modelSpaceSheets = paperSpaceOptions.isEmpty(),
     )
-    output.writeText(dxf, ms932)
+    output.writeText(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(dxf), ms932)
 }
 
 internal fun parseRouteLayoutMode(option: String?): RouteLayoutMode = when (option) {

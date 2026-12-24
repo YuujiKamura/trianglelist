@@ -1,5 +1,7 @@
 package com.jpaver.trianglelist.web
 
+import com.jpaver.trianglelist.datamanager.Cp932Text
+
 /**
  * Web 段階1 の JS 境界 (insight #61)。
  * @JsExport は experimental で複雑型が通らないため、境界は文字列 1 本に限定する。
@@ -142,6 +144,25 @@ fun renderFrameWithMargin(csv: String, marginCm: Float): String = WebFrame.rende
 @JsExport
 fun overlapBoxesJson(csv: String, scale: Float, overridesJson: String, thresholdAngle: Float): String =
     WebOverlap.overlayJson(csv, scale, overridesJson, thresholdAngle)
+
+/** CP932 で保存する CSV の本文 (Cp932Text)。書けない字は符号で残し、[csvTextFromFile] で戻す。 */
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun csvTextForFile(csv: String): String = Cp932Text.forCsv(csv)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun csvTextFromFile(text: String): String = Cp932Text.fromCsv(text)
+
+/** CP932 で保存する DXF・SFC の本文。 */
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun drawingTextForFile(text: String): String = Cp932Text.forDrawing(text)
+
+/** DXF・SFC で ? になる字。 */
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun unwritableInDrawing(text: String): String = Cp932Text.unwritable(text)
 
 /**
  * binaries.executable() のリンクに entry point が要るための no-op。

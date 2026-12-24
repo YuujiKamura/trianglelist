@@ -170,8 +170,9 @@ class SfcSheetWriter(
         is DrawPrim.Text -> if (prim.text.isBlank()) null else {
             val height = prim.size * k
             val angle = (prim.angle % 360 + 360) % 360
-            "text_string_feature('$layer','${colourOf(prim)}','1',${quoted(prim.text)},${point(prim.pos, k)}," +
-                "'${number(height)}','${number(sjisByteLength(prim.text) * height * 0.5)}','0.00'," +
+            val text = Cp932Text.forDrawing(prim.text)
+            "text_string_feature('$layer','${colourOf(prim)}','1',${quoted(text)},${point(prim.pos, k)}," +
+                "'${number(height)}','${number(sjisByteLength(text) * height * 0.5)}','0.00'," +
                 "'${number(angle)}','0.00','${corner(prim)}','1')"
         }
         is DrawPrim.Hatch -> null
@@ -248,7 +249,7 @@ class SfcSheetWriter(
         }
 
         // ' と \ は SXF の文字列の区切りに使われるので全角に替える
-        private fun quoted(text: String) = "\\'" + text.replace('\'', '’').replace('\\', '￥') + "\\'"
+        private fun quoted(text: String) = "\\'" + Cp932Text.forDrawing(text).replace('\'', '’').replace('\\', '￥') + "\\'"
 
         /** ISO 10303-21 のヘッダの文字列。英数字以外は \X2\ (UTF-16) で書く。 */
         internal fun headerText(text: String): String {

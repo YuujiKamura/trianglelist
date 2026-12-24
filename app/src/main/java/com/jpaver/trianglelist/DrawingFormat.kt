@@ -91,10 +91,11 @@ internal class DrawingFormat<W : DrawingFileWriter>(
                 areaTablePages = drawing.areaTable
             }
         }, { writer, out ->
-            val buffer = out.bufferedWriter(charset("windows-31j"))
-            writer.writer = buffer
+            val text = StringBuilder()
+            writer.writer = text
             writer.save()
-            buffer.flush()
+            out.write(com.jpaver.trianglelist.datamanager.Cp932Text.forDrawing(text.toString()).toByteArray(charset("windows-31j")))
+            out.flush()
         })
 
         /** SFC は DXF と同じ割り付けの紙面から書く (SfcSheetWriter)。 */
