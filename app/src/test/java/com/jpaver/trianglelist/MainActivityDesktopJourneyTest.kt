@@ -298,6 +298,81 @@ class MainActivityDesktopJourneyTest {
                 }
                 looper.idleFor(50, TimeUnit.MILLISECONDS)
                 val appIconDrawable = runCatching { liveActivity.applicationInfo.loadIcon(liveActivity.packageManager) }.getOrNull()
+                val imm = liveActivity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                val shadowImm = shadowOf(imm)
+                val kbBgPaint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(27, 28, 30) }
+                val kbKeyPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(64, 66, 70) }
+                val kbActPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(50, 72, 110) }
+                val kbTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.WHITE
+                    textSize = 54f
+                    textAlign = android.graphics.Paint.Align.CENTER
+                }
+                val kbLabels = arrayOf(
+                    arrayOf("1", "2", "3", "-"),
+                    arrayOf("4", "5", "6", "␣"),
+                    arrayOf("7", "8", "9", "⌫"),
+                    arrayOf(",", "0", ".", "→|"),
+                )
+                var kbForcedByTap = false
+                fun focusedNumericEdit(dialog: android.app.Dialog?): android.widget.EditText? {
+                    val v = (dialog?.currentFocus ?: liveActivity.currentFocus ?: (dialog?.window?.decorView ?: liveActivity.window.decorView).findFocus()) as? android.widget.EditText ?: return null
+                    val cls = v.inputType and android.text.InputType.TYPE_MASK_CLASS
+                    return if (cls == android.text.InputType.TYPE_CLASS_NUMBER || cls == android.text.InputType.TYPE_CLASS_PHONE) v else null
+                }
+                fun isNumericKbVisible(dialog: android.app.Dialog?): Boolean {
+                    val et = focusedNumericEdit(dialog)
+                    if (et == null) {
+                        kbForcedByTap = false
+                        return false
+                    }
+                    return shadowImm.isSoftInputVisible || kbForcedByTap
+                }
+                fun syncKbAfterTap(sx: Int, sy: Int, dialog: android.app.Dialog?) {
+                    val et = focusedNumericEdit(dialog)
+                    if (et != null) {
+                        val loc = IntArray(2)
+                        et.getLocationOnScreen(loc)
+                        if (sx in loc[0] until (loc[0] + et.width) && sy in loc[1] until (loc[1] + et.height)) {
+                            kbForcedByTap = true
+                        }
+                    } else {
+                        kbForcedByTap = false
+                    }
+                }
+                fun handleKbTap(x: Int, y: Int, dialog: android.app.Dialog?): Boolean {
+                    val et = focusedNumericEdit(dialog) ?: return false
+                    if (!isNumericKbVisible(dialog) || y !in 1490 until 2272) return false
+                    if (y >= 2180) {
+                        if (x < 220) {
+                            kbForcedByTap = false
+                            imm.hideSoftInputFromWindow(et.windowToken, 0)
+                        }
+                        return true
+                    }
+                    if (y < 1580) return true
+                    val col = (x * 4 / 1080).coerceIn(0, 3)
+                    val row = ((y - 1580) * 4 / 600).coerceIn(0, 3)
+                    val key = kbLabels[row][col]
+                    when (key) {
+                        "⌫" -> {
+                            et.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+                            et.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+                        }
+                        "→|" -> {
+                            val next = et.focusSearch(android.view.View.FOCUS_FORWARD)
+                            et.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                            if (next != null && next !== et) next.requestFocus()
+                        }
+                        else -> {
+                            val ch = if (key == "␣") " " else key
+                            val s = et.selectionStart.coerceAtLeast(0)
+                            val e = et.selectionEnd.coerceAtLeast(s)
+                            et.editableText?.replace(minOf(s, e), maxOf(s, e), ch)
+                        }
+                    }
+                    return true
+                }
                 org.robolectric.shadows.ShadowChoreographer.setPaused(true)
                 val animHandler = runCatching { animGetInstance?.invoke(null) }.getOrNull()
                 var lastDrawNs = 0L
@@ -410,6 +485,27 @@ class MainActivityDesktopJourneyTest {
                             }
                             val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
                             canvas.drawText(msg, curX, baseline, toastTextPaint)
+                        }
+                        if (isNumericKbVisible(dialog)) {
+                            canvas.drawRect(0f, 1490f, actDecor.width.toFloat(), (actDecor.height - 68).toFloat(), kbBgPaint)
+                            val padX = 14f
+                            val padY = 12f
+                            val cellW = actDecor.width / 4f
+                            val cellH = 600f / 4f
+                            val fmKb = kbTextPaint.fontMetrics
+                            for (r in 0..3) {
+                                for (c in 0..3) {
+                                    val l = c * cellW + padX
+                                    val t = 1580f + r * cellH + padY
+                                    val ri = (c + 1) * cellW - padX
+                                    val b = 1580f + (r + 1) * cellH - padY
+                                    val paint = if (c == 3) kbActPaint else kbKeyPaint
+                                    canvas.drawRoundRect(android.graphics.RectF(l, t, ri, b), 44f, 44f, paint)
+                                    val by = (t + b) / 2f - (fmKb.ascent + fmKb.descent) / 2f
+                                    canvas.drawText(kbLabels[r][c], (l + ri) / 2f, by, kbTextPaint)
+                                }
+                            }
+                            canvas.drawText("⌄", 110f, 2240f, kbTextPaint)
                         }
                         val tDiff0 = System.nanoTime()
                         lastDrawNs = tDiff0 - tDraw0
@@ -541,17 +637,24 @@ class MainActivityDesktopJourneyTest {
                                 }
                                 WindowAction.Back -> {
                                     val popups = activePopupViews(activity.window.decorView, dialog?.window?.decorView ?: activity.window.decorView)
+                                    val kbEt = if (isNumericKbVisible(dialog)) focusedNumericEdit(dialog) else null
                                     if (popups.isNotEmpty()) {
                                         val popup = popups.last()
                                         popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
                                         popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+                                    } else if (kbEt != null) {
+                                        kbForcedByTap = false
+                                        imm.hideSoftInputFromWindow(kbEt.windowToken, 0)
                                     } else if (dialog != null) {
                                         dialog.onBackPressed()
                                     } else {
                                         activity.onBackPressedDispatcher.onBackPressed()
                                     }
                                 }
-                                WindowAction.Reset -> activity.onDialogNegativeClick(null)
+                                WindowAction.Reset -> {
+                                    kbForcedByTap = false
+                                    activity.onDialogNegativeClick(null)
+                                }
                                 WindowAction.Enter -> {
                                     val focused = (dialog?.currentFocus ?: activity.currentFocus)
                                     if (focused != null) {
@@ -568,6 +671,14 @@ class MainActivityDesktopJourneyTest {
                                     UiOperationScore.play(activity, UiOperationScore.parse(action.script)) {}
                                 }
                                 is WindowAction.Pointer -> {
+                                    if (action.kind == MotionEvent.ACTION_DOWN && handleKbTap(action.x, action.y, dialog)) {
+                                        pointerDownTime = 0L
+                                        pointerTargetView = null
+                                        return@run
+                                    }
+                                    if (action.kind != MotionEvent.ACTION_DOWN && pointerDownTime == 0L && isNumericKbVisible(dialog) && action.y in 1490 until 2272) {
+                                        return@run
+                                    }
                                     val window = dialog?.window ?: activity.window
                                     val baseView = window.decorView
                                     val sx = action.x
@@ -597,12 +708,16 @@ class MainActivityDesktopJourneyTest {
                                     } finally {
                                         event.recycle()
                                     }
+                                    if (action.kind == MotionEvent.ACTION_UP) {
+                                        syncKbAfterTap(sx, sy, dialog)
+                                    }
                                     if (action.kind == MotionEvent.ACTION_UP || action.kind == MotionEvent.ACTION_CANCEL) {
                                         pointerDownTime = 0L
                                         pointerTargetView = null
                                     }
                                 }
                                 is WindowAction.Tap -> {
+                                    if (handleKbTap(action.x, action.y, dialog)) return@run
                                     val window = dialog?.window ?: activity.window
                                     val baseView = window.decorView
                                     val sx = action.x
@@ -627,6 +742,7 @@ class MainActivityDesktopJourneyTest {
                                             event.recycle()
                                         }
                                     }
+                                    syncKbAfterTap(sx, sy, dialog)
                                 }
                                 is WindowAction.Drag -> {
                                     val window = dialog?.window ?: activity.window
