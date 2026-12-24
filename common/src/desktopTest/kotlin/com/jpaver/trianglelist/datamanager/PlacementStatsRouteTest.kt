@@ -27,7 +27,7 @@ class PlacementStatsRouteTest {
         "case2" to "1/150	288	0	16	5	78	1	14	18	255	-0.0	139	3	0	14.052	9.702	0	0	6	133	0.236",
         "case3" to "1/150	113	3	16	2	46	1	15	3	94	-0.0	52	2	0	10.47	9.827	0	2	2	48	0.088",
         "case4" to "1/100	221	0	14	10	69	1	13	9	198	-0.148	106	14	0	24.044	10.98	0	0	1	105	0.246",
-        "case5" to "1/150	700	12	27	30	213	8	41	89	562	-0.0	343	25	0	9.14	4.581	0	13	68	262	0.017",
+        "case5" to "1/150	700	12	27	30	213	8	41	88	563	-0.0	343	25	0	9.14	4.581	0	13	68	262	0.017",
     )
 
     class Result(val den: Double, val stats: PlacementStats, val arrangeSeconds: Double, val statsSeconds: Double)

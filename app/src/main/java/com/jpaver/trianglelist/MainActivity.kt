@@ -4288,7 +4288,6 @@ class MainActivity : AppCompatActivity(),
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
         if (isWindowReady) {
             handleIncomingIntent(intent)
         } else if (extractIncomingCsvUri(intent) != null) {

@@ -56,15 +56,16 @@ class MixedShapes(val rectangles: List<Rectangle>, val triangles: List<Triangle>
             val triangles = shapes.filterIsInstance<Triangle>().filter { it !in listed }
             shapes.filter { it !in listed }.forEachIndexed { i, s -> s.mynumber = trilist.size() + i + 1 }
             triangles.forEach { if (!it.pointNumber.flag.isMovedByUser) it.pointnumber = it.pointcenter }
-            return MixedShapes(rectangles, triangles).also { it.keepParentLengthsInside() }
+            return MixedShapes(rectangles, triangles).also { it.keepParentLengthsInside(trilist) }
         }
     }
 
     /**
      * 長さの違う辺に付く図形は自分の A 辺の寸法も書く。親の寸法と重ならないよう、親の側は内へ寄せる。
-     * [shown] を渡すと、一覧の三角形はその写し (画面用に置き直した一覧) の側を寄せる。
+     * [listed] は一覧の三角形 (画面では置き直す前の写し)。保存する値は変えず、自動配置への印だけを付ける。
      */
-    fun keepParentLengthsInside(shown: TriangleList? = null) {
+    fun keepParentLengthsInside(listed: TriangleList) {
+        for (i in 1..listed.size()) listed.getBy(i).dim.sharedSides = emptySet()
         for (shape in all) {
             val (parent, side) = when (shape) {
                 is Rectangle -> shape.nodeA to shape.side
@@ -74,8 +75,10 @@ class MixedShapes(val rectangles: List<Rectangle>, val triangles: List<Triangle>
             val type = if (shape is Rectangle) shape.cParam_.type else (shape as Triangle).cParam_.type
             val turned = shape is Rectangle && shape.ownSide != 0 // 親の辺のそばに延長の寸法がある
             if ((type == 0 && !turned) || parent !is Triangle || side !in 1..2) continue
-            val dim = (if (triangles.any { it === parent }) parent else shown?.getBy(parent.mynumber) ?: parent).dim
-            if (dim.flag[side].isMovedByUser) continue
+            val own = triangles.any { it === parent }
+            val dim = (if (own) parent else listed.getBy(parent.mynumber)).dim
+            dim.sharedSides += side
+            if (!own || dim.flag[side].isMovedByUser) continue
             if (side == 1) dim.vertical.b = dim.INNER else dim.vertical.c = dim.INNER
         }
     }

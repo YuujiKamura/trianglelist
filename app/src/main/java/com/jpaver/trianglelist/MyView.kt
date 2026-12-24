@@ -718,12 +718,12 @@ class MyView(context: Context, attrs: AttributeSet?) :
         trianglelist = editlist.clone()
         mixedShapes = mixedSource()
         mixedInkTextSize = 0f
+        mixedShapes.keepParentLengthsInside(trianglelist)
         trianglelist.attachToTheView(
             PointXY(
                 0f,
                 0f
             ), setscale, paintTexS.textSize, isArrangeDims = true, isArrangePointNumbers = isArrange )
-        mixedShapes.keepParentLengthsInside(trianglelist) // attachToTheView が寸法の内外を決め直した後で
 
         if( moveCenter ) setCenterInModelToLastTappedTriNumber() //画面を動かしてしまうので注意
         transOnce = true
@@ -839,6 +839,8 @@ class MyView(context: Context, attrs: AttributeSet?) :
         canvas.drawColor(Color.argb(255, zero, zero, zero))
 
         if (paperInk.isEmpty()) {
+            // 塗りは全部先に。台形の寸法は隣の三角形の中に入ることがある
+            drawTriangleFills(canvas, darkColors_, trianglelist)
             drawPrims(canvas, currentMixedInk(), 1f, 0f, textSpacer_)
             drawEntities(canvas, paintTri, paintTexS, paintRed, darkColors_, trianglelist, myDeductionList)
         } else {
@@ -850,16 +852,17 @@ class MyView(context: Context, attrs: AttributeSet?) :
 // endregion onDraw
 
 // region drawEntities
+    private fun drawTriangleFills(canvas: Canvas, colors: Array<Int>, list: TriangleList) {
+        for (i in 1..list.size()) {
+            paintFill.color = colors[list.get(i).mycolor]
+            canvas.drawPath(makeTriangleFillPath(list.get(i)), paintFill)
+        }
+    }
+
     fun drawEntities(canvas: Canvas, paintTri: Paint, paintTex: Paint, paintRed: Paint, colors: Array<Int>, myTriangleList: TriangleList, myDeductionList: DeductionList) {
 
         // draw the Shadow...
         drawShadowTriangle( canvas, myTriangleList )
-
-        // 三角形の塗りつぶしの描画
-        for( i in 0 until myTriangleList.size() )  {
-            paintFill.color = colors.get(myTriangleList.get(i + 1).mycolor)
-            canvas.drawPath(makeTriangleFillPath(myTriangleList.get(i + 1)), paintFill)
-        }
 
         // 三角形の線、寸法、番号の描画
         for( i in 0 until myTriangleList.size() )  {
@@ -1343,6 +1346,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
             isPrintPDF_ = true
             textSpacer_ = adjustTextSpacer(printScale)
             canvas.translate(-triangles.center.x.toFloat(), triangles.center.y.toFloat())
+            drawTriangleFills(canvas, lightColors_, triangles)
             drawEntities(canvas, paintTri, paintTex, paintRed, lightColors_, triangles, deductions)
         } finally {
             canvas.restoreToCount(saved)
@@ -1426,6 +1430,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
                 }
 
                 //描画
+                drawTriangleFills(canvas, lightColors_, trianglelist)
                 drawEntities(canvas, paintTri, paintTex, paintRed, lightColors_, trianglelist, myDeductionList )
             }
 

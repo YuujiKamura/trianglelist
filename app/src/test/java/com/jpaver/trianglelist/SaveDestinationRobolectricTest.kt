@@ -173,6 +173,8 @@ open class PoiSafeRobolectricTestRunner(testClass: Class<*>) : RobolectricTestRu
             .doNotAcquirePackage("org.apache.commons.compress.")
             .doNotAcquirePackage("org.apache.poi.")
             .doNotAcquirePackage("org.apache.xmlbeans.")
+            // Robolectric 4.16 は作った環境を使い回す時に「外すパッケージ」の違いを見ない。クラスの違いは見るので印を付ける
+            .doNotAcquireClass("poi-safe-sandbox")
             .build()
 }
 

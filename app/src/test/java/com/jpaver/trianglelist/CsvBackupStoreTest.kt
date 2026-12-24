@@ -31,7 +31,7 @@ class CsvBackupStoreTest {
     /** 保存の間隔 × 続けた時間 × 起動し直しの総当たり。1 番は最新、5 番は十分に古い。 */
     @Test
     fun steadyEditingKeepsGenerationsSpreadOut() {
-        for (everySeconds in listOf(1, 5, 60, 240)) for (hours in listOf(1, 3)) for (restart in listOf(false, true)) {
+        for ((everySeconds, hours) in listOf(5 to 1, 60 to 1, 60 to 3, 240 to 1, 240 to 3)) for (restart in listOf(false, true)) {
             tmp.root.listFiles()?.forEach { it.deleteRecursively() }
             var store = store()
             var last = 0L

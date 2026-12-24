@@ -24,6 +24,8 @@ class Dims(val triangle: Triangle) : Cloneable<Dims> {
         set(value) { triangle.dimHorizontal = value }
     var flag = arrayOf(Flags(), Flags(), Flags())
     var flagS = Flags()
+    /** 長さの違う図形が付いている辺 (B=1, C=2)。隣の寸法と並ばないよう、自動配置は内側を基本にする。 */
+    var sharedSides: Set<Int> = emptySet()
     var height: Float
         get() = triangle.dimHeight
         set(value) { triangle.dimHeight = value }
@@ -50,6 +52,7 @@ class Dims(val triangle: Triangle) : Cloneable<Dims> {
         // Flags を要素ごとにコピー
         b.flag = Array(flag.size) { idx -> flag[idx].copy() }
         b.flagS = flagS.copy()
+        b.sharedSides = sharedSides
         b.scale = scale
         b.enableAutoHorizontal = enableAutoHorizontal
         return b
@@ -166,6 +169,7 @@ class Dims(val triangle: Triangle) : Cloneable<Dims> {
     // region vertical
 
     fun autoDimVertical(side: Int): Int {
+        if (side in sharedSides && !flag[side].isMovedByUser) return INNER
         return when (side) {
             SIDEA -> if (!flag[0].isMovedByUser && triangle.connectionSide < 3) OUTER else INNER
             SIDEB -> if (!flag[1].isMovedByUser) autoDimVerticalByAreaCompare(triangle.nodeB) else vertical.b

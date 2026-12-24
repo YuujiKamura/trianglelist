@@ -229,7 +229,7 @@ class UiOperationScoreRobolectricTest {
             val file = File(path)
             if (!file.exists()) continue
             val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
-            ctx.filesDir.listFiles()?.filter { it.name.startsWith("privateTrilist") }?.forEach { it.delete() }
+            ctx.filesDir.deleteRecursively(); ctx.filesDir.mkdirs() // 前の図面は控えからも戻るので、控えごと消す
             val (steps, ref) = UiOperationScore.fromCsv(file)
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { act ->

@@ -153,7 +153,8 @@ class MixedEditTest {
                 else -> assertEquals(0.0, leg.left.calcMidPoint(leg.right).lengthTo(edge.left.calcMidPoint(edge.right)), 1e-3, name)
             }
             assertEquals(3.0, r.getLine(0).length, 1e-3, name); assertEquals(2.4, r.getLine(2).length, 1e-3, name)
-            assertEquals((2.7 * r.height).toFloat(), r.getArea(), 0.011f, name)
+            // 面積は表に書く長さ (0.01 m 単位) から求める
+            assertEquals(2.7f * kotlin.math.round(r.height.toFloat() * 100) / 100, r.getArea(), 0.0051f, name)
             s.checkSaved()
         }
     }

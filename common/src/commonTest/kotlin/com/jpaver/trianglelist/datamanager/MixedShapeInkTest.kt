@@ -182,7 +182,7 @@ class MixedShapeInkTest {
             fun centre(vs: List<com.example.trilib.PointXY>) = com.example.trilib.PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size)
             val size = 0.3f
             val texts = MixedShapeInk.of(shapes, size).filterIsInstance<DrawPrim.Text>().toMutableList()
-            if (parent is com.jpaver.trianglelist.editmodel.Triangle && name == "一覧の三角形") parent.dimensionPlacement(side, null).let {
+            if (parent is com.jpaver.trianglelist.editmodel.Triangle && name == "一覧の三角形") parent.apply { dim.arrangeDims(isVertical = true) }.dimensionPlacement(side, null).let { // 画面へ置く時と同じ決め方
                 texts += DrawPrim.Text(if (side == 1) parent.strLengthB else parent.strLengthC, it.dimpoint, 8, size, 1, it.verticalDxf, it.angle, 1f)
             }
             fun middle(t: DrawPrim.Text): com.example.trilib.PointXY {

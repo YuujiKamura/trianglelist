@@ -245,7 +245,7 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
                 }
                 if (failure) {
                     // SFC も DXF と同じ割り付けから書くので、同じ理由で止まる
-                    assertTrue(message()?.contains("DXF annotations") == true)
+                    assertTrue(message()?.contains(activity.getString(R.string.drawing_layout_failed)) == true)
                     assertTrue("$route で割り付け失敗が出ない: ${message()}", message()?.startsWith(expected) == true)
                     assertTrue(chooser == null && !toasted())
                 } else {
