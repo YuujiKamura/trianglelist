@@ -531,4 +531,53 @@ class SketchTextTest {
         assertFalse(res.canReplace)
         assertEquals("手書きがかすれて読めません", res.warnings.single().message)
     }
+
+    /** 囲みの印と同じ行に答えが書いてあっても、印だけを外して読む。閉じた後の文は読まない。 */
+    @Test
+    fun rowsOnTheSameLineAsAFenceAreRead() {
+        val widths = "幅,No.0,3,3\n幅,No.1,3,3"
+        val shapes = "三角,1,3,4,5,幅,-,-\n四角,2,4,6,4,1,B,-,縦"
+        val note = "不明,2 の辺が薄い"
+        val opens = listOf("```\n", "```", "``` ", "```csv\n", "```csv ", "```csv", "```ＣＳＶ　", "```- ", "```csv 1. ")
+        val closes = listOf("\n```", "```", " ```", "\n```\n以上です。", "```\n以上です。", "\n```以上です。")
+        val splits = mapOf(
+            "1 つ" to listOf("$widths\n$shapes\n$note"),
+            "図形が先" to listOf("$shapes\n$widths\n$note"),
+            "2 つ" to listOf(widths, "$shapes\n$note"),
+            "不明が先頭" to listOf("$note\n$widths", shapes),
+            "1 行ずつ" to "$widths\n$shapes\n$note".lines(),
+        )
+        val want = SketchText.parseToCsv("$widths\n$shapes\n$note")
+        assertTrue(want.canReplace, "${want.issues}")
+        val failed = mutableListOf<String>()
+        fun check(name: String, text: String) {
+            val got = SketchText.parseToCsv(text)
+            if (got.csvText != want.csvText || got.issues.map { it.message } != want.issues.map { it.message }) failed += name
+        }
+        for ((n, blocks) in splits) for (open in opens) for (close in closes) for (between in listOf("\n", "\n次です\n")) {
+            check("$n [$open] [$close] [$between]".replace("\n", "/"), blocks.joinToString(between) { open + it + close })
+        }
+        for (open in opens) for ((n, blocks) in splits) {
+            check("閉じ忘れ $n [$open]".replace("\n", "/"), blocks.dropLast(1).joinToString("") { "$open$it\n```\n" } + open + blocks.last())
+        }
+        check("行頭にだけ印", "$widths\n$shapes\n$note".lines().joinToString("\n") { "```$it" })
+        assertEquals(emptyList(), failed, "${failed.size} 件")
+    }
+
+    /** 印と同じ行の答えが読めない時は、元の文の行番号で止める。 */
+    @Test
+    fun aBadRowOnAFenceLineIsReportedWithItsLineNumber() {
+        for ((text, line) in listOf(
+            "結果です\n```幅,No.0,読めない,3\n幅,No.1,3,3\n```" to 2,
+            "結果です\n```csv 三角,1,3,x,5,-,-,-```" to 2,
+            "```\n三角,1,3,4,5,-,-,-\n三角,2,4,x,5,1,B,-```\n以上です。" to 3,
+        )) {
+            assertEquals(listOf(line), SketchText.parseToCsv(text).errors.map { it.lineNumber }, text)
+        }
+        assertTrue(SketchText.looksLikeAnswer("```csv 三角,1,3,4,5,-,-,-```"))
+        // 指示文ごと貼っても、文の途中の ``` は印とみなさない
+        val answer = "三角,1,3,4,5,-,-,-"
+        val withPrompt = SketchText.parseToCsv("${SketchText.PROMPT_JA}\n```$answer```")
+        assertEquals(SketchText.parseToCsv(answer).csvText, withPrompt.csvText, "${withPrompt.issues}")
+    }
 }

@@ -439,25 +439,42 @@ object SketchText {
         }
     }
 
-    /** 囲み (```) があれば中の行だけを、いくつあっても全部読む。閉じ忘れは最後まで中とみなす。 */
+    /**
+     * 囲み (```) があれば中の行だけを、いくつあっても全部読む。閉じ忘れは最後まで中とみなす。
+     * 印と同じ行に答えが書いてあれば、その行も読む (印は [fields] が外す)。
+     */
     private fun extractActiveLines(input: String, issues: MutableList<SketchIssue>): List<Pair<Int, String>> {
         val all = input.lines().mapIndexed { idx, s -> (idx + 1) to s }
         if (all.none { (_, s) -> s.trim().startsWith("```") }) return all
         var inside = false
         val active = mutableListOf<Pair<Int, String>>()
-        for ((no, s) in all) when {
-            s.trim().startsWith("```") -> inside = !inside
-            inside -> active += no to s
-            looksLikeAnswer(s) -> issues.add(SketchIssue(no, SketchIssueSeverity.WARNING, "囲みの外にあるので使っていない行: ${s.trim()}", s))
+        for ((no, s) in all) {
+            val fence = s.trim().startsWith("```")
+            // 閉じる印の後ろに答えは来ないので、答えが続く印はいつも始まり
+            if (fence) inside = !inside || isAnswerRow(s)
+            when {
+                fence && !isAnswerRow(s) -> Unit
+                inside -> {
+                    active += no to s
+                    if (s.trim().endsWith("```")) inside = false
+                }
+                looksLikeAnswer(s) -> issues.add(SketchIssue(no, SketchIssueSeverity.WARNING, "囲みの外にあるので使っていない行: ${s.trim()}", s))
+            }
         }
         return active
     }
+
+    private fun isAnswerRow(line: String): Boolean =
+        fields(normalizeLine(line)).let { it.size > 1 && it.first() in setOf("幅", "三角", "四角", "不明") }
+
+    /** 囲みの始まりの印と、それに付く言語名 (```csv など)。 */
+    private val FENCE_HEAD = Regex("^`{3,}\\s*[A-Za-z]*")
 
     private val LIST_MARK = Regex("^(?:[-*・•]|\\d+[.)])\\s*(?=(?:幅|三角|四角|不明)\\s*,)")
 
     /** 1 行を欄に分ける。箇条書きの印や `…` で囲む癖を外し、省いた末尾の欄は「-」で補う。 */
     private fun fields(norm: String): List<String> {
-        val parts = norm.trim('`', ' ').replace(LIST_MARK, "").trim('`', ' ').split(",").map { it.trim() }
+        val parts = norm.replace(FENCE_HEAD, "").trim('`', ' ').replace(LIST_MARK, "").trim('`', ' ').split(",").map { it.trim() }
         if (parts.first() != "三角" && parts.first() != "四角") return parts
         return parts.map { if (it == "なし" || it == "無し") "-" else it }.let { if (it.size == 7) it + "-" else it }
     }
