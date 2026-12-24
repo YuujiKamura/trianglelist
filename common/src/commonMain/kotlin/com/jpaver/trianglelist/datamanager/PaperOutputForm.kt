@@ -44,6 +44,16 @@ data class PaperOutputForm(
             listOf<Float?>(null) + (listOf(DrawingConventions().minimumDimensionTextMm) + TextSizePolicy.PAPER_MM_LADDER)
                 .distinct().sorted()
 
+        /**
+         * A+/A- で [currentMm] から 1 段動かした寸法文字の大きさ。それ以上動かせなければ null。
+         * 段は CAD 製図基準 (国土交通省 令和7年12月) 1-5-11 の 1.8〜20 mm。段に無い値からは隣の段へ寄せる。
+         */
+        fun stepTextSizeMm(currentMm: Float, increase: Boolean): Float? {
+            val sizes = textSizeChoices.filterNotNull()
+            return if (increase) sizes.firstOrNull { it > currentMm + 0.001f }
+            else sizes.lastOrNull { it < currentMm - 0.001f }
+        }
+
         /** 縮尺の選択肢: 自動 (null) + 標準縮尺分母。 */
         val scaleChoices: List<Double?> = listOf<Double?>(null) + PaperLayoutPlanner.STANDARD_SCALES
 

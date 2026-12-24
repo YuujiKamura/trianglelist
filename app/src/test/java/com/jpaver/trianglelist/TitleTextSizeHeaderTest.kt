@@ -66,21 +66,67 @@ class TitleTextSizeHeaderTest {
     }
 
     @Test
-    fun plusAndMinusButtonsUpdateTitleImmediately() {
+    fun plusAndMinusButtonsWalkTheCadStandardSizesAndMatchTheOutput() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val looper = shadowOf(Looper.getMainLooper())
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            looper.idle()
+            val mv = act.findViewById<MyView>(R.id.my_view)
+            val ladder = listOf(1.8f, 2.5f, 3.5f, 5f, 7f, 10f, 14f, 20f)
+
+            fun check(mm: Float) {
+                assertTrue("$mm: ${act.title}", act.title.toString().endsWith("  文字${"%.1f".format(mm)}mm"))
+                val form = act.currentPaperOutputForm()
+                assertEquals(mm, form.textSizeMm!!, 0f)
+                assertEquals(mm, act.drawingSnapshot(form.params(singleBandPerSheet = false)!!).paperTextMm, 0f)
+                val den = act.trianglelist.getPrintScale(1f) * 100f
+                assertEquals(mm, TextSizePolicy.modelSizeToPaperMm(mv.drawingTextScale(), den), 0.01f)
+            }
+
+            repeat(ladder.size + 2) { act.fab_texminus.performClick() }
+            check(ladder.first())
+            for (mm in ladder.drop(1)) { act.fab_texplus.performClick(); check(mm) }
+            act.fab_texplus.performClick()
+            check(ladder.last())
+            for (mm in ladder.dropLast(1).reversed()) { act.fab_texminus.performClick(); check(mm) }
+        }
+    }
+
+    /** A+ で選んだ大きさは、三角形を足して縮尺の段が変わっても基準の値のまま。ほかの図面の既定値にはしない。 */
+    @Test
+    fun chosenSizeSurvivesAScaleChangeAndStaysWithThisDrawing() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val looper = shadowOf(Looper.getMainLooper())
             lateinit var act: MainActivity
             scenario.onActivity { act = it }
             looper.idle()
 
-            val before = act.title.toString()
+            repeat(10) { act.fab_texminus.performClick() }
             act.fab_texplus.performClick()
-            val afterPlus = act.title.toString()
-            assertTrue("Title should change after A+: $before -> $afterPlus", before != afterPlus)
+            val before = act.trianglelist.getPrintScale(1f)
+            UiOperationScore.play(act, UiOperationScore.parse("add 1 B 60.0 60.0")) {}
+            looper.idle()
+            assertTrue(act.trianglelist.getPrintScale(1f) > before)
+            assertTrue(act.title.toString(), act.title.toString().endsWith("  文字2.5mm"))
+            val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(act)
+            assertFalse(prefs.contains("dxf_dimension_text_size_mm"))
+        }
+    }
 
-            act.fab_texminus.performClick()
-            val afterMinus = act.title.toString()
-            assertEquals(before, afterMinus)
+    /** 自動のまま一度出力した後は、図面出力が覚えている mm をヘッダーにも出す。 */
+    @Test
+    fun afterOutputTheHeaderShowsTheDecidedSize() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val looper = shadowOf(Looper.getMainLooper())
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            looper.idle()
+
+            val params = PaperGateParams(1, false, 4.2f, false)
+            act.paperGate.pass(params, act.drawingSnapshot(params).paperKey)
+            act.setTitles()
+            assertTrue(act.title.toString(), act.title.toString().endsWith("  文字4.2mm"))
         }
     }
 

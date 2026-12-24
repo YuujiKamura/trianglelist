@@ -1055,16 +1055,36 @@ class MainActivity : AppCompatActivity(),
     private var paperTextRefreshJob: kotlinx.coroutines.Job? = null
     private var paperTextChangedAt = 0L
 
+    /**
+     * 編集画面の A+/A-。紙面の文字の大きさを CAD 製図基準の段で 1 つ動かし、この図面の指定として持つ
+     * (指定にしないと、三角形を足して縮尺の段が変わった時に基準の値から外れる)。
+     */
+    private fun stepEditorTextSize(increase: Boolean) {
+        val current = currentPaperTextSize().mm.takeIf { it > 0f } ?: return
+        val next = com.jpaver.trianglelist.datamanager.PaperOutputForm.stepTextSizeMm(current, increase) ?: return
+        currentDoc = currentDoc.copy(textSizeMm = next)
+        myview.setDrawingTextScale(
+            com.jpaver.trianglelist.scale.TextSizePolicy
+                .paperMmToModelSize(next, trianglelist.getPrintScale(1f) * 100f),
+        )
+        setTitles()
+    }
+
+    /** 今の寸法文字の紙面 mm。図面出力 (currentPaperOutputForm → resolvePaperParams) と同じ順で決める。 */
+    private fun currentPaperTextSize(): PaperTextSizeInfo = resolvePaperTextSize(
+        myview.paperTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm() ?: paperGate.decidedTextSizeMm,
+        myview.drawingTextScale(),
+        trianglelist,
+    )
+
     private fun stepPaperTextSize(increase: Boolean) {
         val form = currentPaperOutputForm()
         val fallback = if (myview.paperTextSizeMm == null && form.textSizeMm == null) resolvePaperParams(form) else null
         val current = myview.paperTextSizeMm ?: form.textSizeMm ?: fallback?.textSizeMm ?: return
-        val choices = com.jpaver.trianglelist.datamanager.PaperOutputForm.textSizeChoices.filterNotNull()
         val autoUpper = com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD.preferredDetailBandTextMm
         val upper = if (form.textSizeMm == null) maxOf(current, autoUpper ?: current) else current
-        val next = if (increase) choices.firstOrNull { it > upper + 0.001f }
-            else choices.lastOrNull { it < current - 0.001f }
-        if (next == null) return
+        val next = com.jpaver.trianglelist.datamanager.PaperOutputForm
+            .stepTextSizeMm(if (increase) upper else current, increase) ?: return
         applyPaperOutputForm(form.copy(textSizeMm = next))
         setTitles()
         myview.previewPaperTextSize(current, next)
@@ -1408,9 +1428,7 @@ class MainActivity : AppCompatActivity(),
         val triArea = trianglelist.getArea()
         val totalArea = roundByUnderTwo(triArea - dedArea).formattedString(2)
         val areaPart = "${rStr.menseki_}: $totalArea m^2"
-        val specifiedMm = myview.paperTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm()
-        val info = resolvePaperTextSize(specifiedMm, myview.drawingTextScale(), trianglelist)
-        title = formatAreaAndTextTitle(areaPart, info)
+        title = formatAreaAndTextTitle(areaPart, currentPaperTextSize())
         rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
     }
 
@@ -2019,20 +2037,12 @@ class MainActivity : AppCompatActivity(),
 
         setCommonFabListener(fab_texplus) {
             if (myview.isPaperPlacementVisible) stepPaperTextSize(increase = true)
-            else {
-                myview.setAllTextSize(myview.textSize + 5f)
-                myview.invalidate()
-                setTitles()
-            }
+            else stepEditorTextSize(increase = true)
         }
 
         setCommonFabListener(fab_texminus) {
             if (myview.isPaperPlacementVisible) stepPaperTextSize(increase = false)
-            else {
-                myview.setAllTextSize(myview.textSize - 5f)
-                myview.invalidate()
-                setTitles()
-            }
+            else stepEditorTextSize(increase = false)
         }
 
         setCommonFabListener(fab_rot_l) {

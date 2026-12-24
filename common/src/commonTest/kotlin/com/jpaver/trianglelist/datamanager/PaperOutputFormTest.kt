@@ -48,6 +48,26 @@ class PaperOutputFormTest {
         assertTrue(2.5f in sizes && 3.5f in sizes)
     }
 
+    /** A+/A- は CAD 製図基準の段を 1 つずつ動き、段に無い値は隣の段へ寄り、両端で止まる。 */
+    @Test
+    fun stepTextSizeMm_walksTheStandardSizes() {
+        val ladder = listOf(1.8f, 2.5f, 3.5f, 5f, 7f, 10f, 14f, 20f)
+        assertEquals(ladder, PaperOutputForm.textSizeChoices.filterNotNull())
+        for (i in ladder.indices) {
+            assertEquals(ladder.getOrNull(i + 1), PaperOutputForm.stepTextSizeMm(ladder[i], increase = true))
+            assertEquals(ladder.getOrNull(i - 1), PaperOutputForm.stepTextSizeMm(ladder[i], increase = false))
+        }
+        for ((low, high) in ladder.zipWithNext()) {
+            val between = (low + high) / 2
+            assertEquals(high, PaperOutputForm.stepTextSizeMm(between, increase = true))
+            assertEquals(low, PaperOutputForm.stepTextSizeMm(between, increase = false))
+        }
+        assertEquals(1.8f, PaperOutputForm.stepTextSizeMm(0.5f, increase = true))
+        assertNull(PaperOutputForm.stepTextSizeMm(0.5f, increase = false))
+        assertEquals(20f, PaperOutputForm.stepTextSizeMm(30f, increase = false))
+        assertNull(PaperOutputForm.stepTextSizeMm(30f, increase = true))
+    }
+
     /** 選択肢にない値 (CSV で指定した 3.0 mm など) を持つ図面は、その値も選べるようにする。 */
     @Test
     fun textSizeChoices_includeTheCurrentValue() {
