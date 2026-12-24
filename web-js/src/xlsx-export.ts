@@ -46,7 +46,7 @@ export interface ParsedCsvForXlsx {
   triangles: TriRow[];
   trapezoids: TrapRow[];
   /** 台形を親に持つ三角形 (TriTrap)。Heron 数式で書く点は triangles と同じだが、
-   *  DXF/SFC writer (SfcWriter:62 / DxfFileWriter) は 三角形→台形→TriTrap の順で
+   *  DXF/SFC writer (SfcSheetWriter / DxfFileWriter) は 三角形→台形→TriTrap の順で
    *  並べるので、XLSX もそれに揃える (帳票の番号順 = 描画の番号順) */
   triTraps: TriRow[];
   deductions: DedRow[];
@@ -320,7 +320,7 @@ export function buildXlsxWorkbook(csvText: string): ExcelJSImport.Workbook {
   });
 
   // 台形を親に持つ三角形 (TriTrap)。台形の後に Heron 数式で出す。
-  // DXF/SFC writer (SfcWriter:62 等) と同順 — 帳票の番号順 = 描画の番号順を保つ
+  // DXF/SFC writer (SfcSheetWriter 等) と同順 — 帳票の番号順 = 描画の番号順を保つ
   triTraps.forEach((tt, i) => {
     const r = 5 + n + k + i;
     setRowHeight(sheet, r);

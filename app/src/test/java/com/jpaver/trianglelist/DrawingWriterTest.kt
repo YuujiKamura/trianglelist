@@ -46,7 +46,6 @@ class DrawingWriterTest {
         val outputStream = BufferedOutputStream( FileOutputStream( File("test.txt" ) ) )
         outputStream.write( header )
 
-        //val sfcWriter = SfcWriter( trilist, outputStream, "test.txt" )
 
         //assertEquals( true, sfcWriter.compare( header ) ):
     }

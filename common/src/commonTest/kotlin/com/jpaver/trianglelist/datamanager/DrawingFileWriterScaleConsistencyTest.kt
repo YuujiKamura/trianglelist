@@ -66,7 +66,7 @@ class DrawingFileWriterScaleConsistencyTest {
     @Test
     fun `タイトルとサブタイトル行の縦ギャップはscaleに対して線形(SFCと同じscale直渡し経路)`() {
         // DXF は常に scale=1 で writeTopTitle を呼ぶ (unitscale_ 側で後掛けする流儀)。
-        // SFC は scale=printscale_ をそのまま渡す (DxfFileWriter.kt / SfcWriter.kt で確認済み)。
+        // SFC は scale=printscale_ をそのまま渡す (DxfFileWriter.kt / SfcSheetWriter.kt で確認済み)。
         // 2 経路が等価であるためには、gap(scale)/scale が scale に依らず一定でなければならない。
         val gapAt1 = titleSubtitleGap(1f)
         val gapAt0_5 = titleSubtitleGap(0.5f)
