@@ -27,7 +27,7 @@ fun ShareFileTypes(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    MaterialTheme {
+    AppMaterialTheme {
         Surface {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("Select File Types", style = MaterialTheme.typography.h6)

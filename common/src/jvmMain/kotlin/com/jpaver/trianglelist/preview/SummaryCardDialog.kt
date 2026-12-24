@@ -72,7 +72,7 @@ fun SummaryCardScreen(
     val spec = state.spec
     val displayTitle = if (state.anonymize || spec.title.isBlank()) "舗装・現場計測サマリー" else spec.title
 
-    MaterialTheme {
+    AppMaterialTheme {
         Surface {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text("SNS / LINE 共有カード", style = MaterialTheme.typography.h6)

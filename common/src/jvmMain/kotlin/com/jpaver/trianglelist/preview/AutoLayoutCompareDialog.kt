@@ -92,7 +92,7 @@ fun AutoLayoutCompareContent(
         "A3 全1枚 / ${current.scaleLabel}"
     }
 
-    MaterialTheme {
+    AppMaterialTheme {
         Column(
             modifier = modifier
                 .fillMaxWidth()

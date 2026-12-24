@@ -82,7 +82,7 @@ fun ProjectSettingsScreen(
     var deleteMenuOpen by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
 
-    MaterialTheme {
+    AppMaterialTheme {
         Surface {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("現場設定", style = MaterialTheme.typography.h6)

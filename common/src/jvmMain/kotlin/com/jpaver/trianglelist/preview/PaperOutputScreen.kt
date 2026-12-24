@@ -143,7 +143,7 @@ fun PaperOutputScreen(
     }
     val form = state.form
     val valid = form.startNumberOrNull() != null
-    MaterialTheme {
+    AppMaterialTheme {
         Surface {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 // 入力は縦に流し、閲覧・共有・保存のボタンは小さい画面でも常に見える下端に置く

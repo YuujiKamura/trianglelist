@@ -119,7 +119,7 @@ fun PhotoImportScreen(
     val res = state.result
     val canReplace = res?.canReplace == true
 
-    MaterialTheme {
+    AppMaterialTheme {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,

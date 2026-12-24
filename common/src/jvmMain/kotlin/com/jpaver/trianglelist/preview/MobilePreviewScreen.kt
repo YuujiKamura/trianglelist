@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun MobilePreviewScreen(title: String, layoutEnabled: Boolean, onToggleLayout: () -> Unit) {
-    MaterialTheme {
+    AppMaterialTheme {
         Column(
             Modifier.fillMaxSize().background(MaterialTheme.colors.background).padding(24.dp),
             verticalArrangement = Arrangement.Center,

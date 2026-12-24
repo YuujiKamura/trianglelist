@@ -60,7 +60,7 @@ fun WhatsNewScreen(
     onGuide: () -> Unit,
     onClose: () -> Unit,
 ) {
-    MaterialTheme {
+    AppMaterialTheme {
         Surface(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)),
             shape = RoundedCornerShape(20.dp),
