@@ -89,7 +89,7 @@
     <string name="photo_import_take_photo">Take Photo</string>
     <string name="photo_import_pick_image">Choose photo</string>
     <string-array name="photo_import_steps">
-        <item>Photograph your hand-drawn plan</item>
+        <item>Take or choose a photo of your hand-drawn plan</item>
         <item>Choose an AI app such as Gemini and send</item>
         <item>Copy the answer and come back here</item>
         <item>Press Paste Answer to get the drawing</item>

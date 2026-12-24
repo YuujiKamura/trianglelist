@@ -77,7 +77,7 @@ class PhotoImportDialogTest {
             shadowOf(Looper.getMainLooper()).idle()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
-            composeRule.onNodeWithText("写真を選ぶ", substring = true).assertIsEnabled()
+            composeRule.onNodeWithText("写真を選ぶ").assertIsEnabled()
         }
     }
 
@@ -100,6 +100,9 @@ class PhotoImportDialogTest {
             assertEquals(4, steps.size)
             steps.forEach { composeRule.onNodeWithText(it).assertExists() }
             composeRule.onNodeWithText("✓").assertDoesNotExist()
+            // 撮るのも選ぶのも同じ大きさで並ぶ
+            val (take, pick) = listOf("カメラで撮影", "写真を選ぶ").map { composeRule.onNodeWithText(it).fetchSemanticsNode().size }
+            assertEquals(take, pick)
             save(dialog, "photo-import-1-choice.png")
 
             composeRule.onNodeWithText("カメラで撮影").performClick()
@@ -108,7 +111,7 @@ class PhotoImportDialogTest {
             assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, camera.action)
             @Suppress("DEPRECATION")
             assertEquals(target, camera.getParcelableExtra<Uri>(android.provider.MediaStore.EXTRA_OUTPUT))
-            composeRule.onNodeWithText("写真を選ぶ", substring = true).performClick()
+            composeRule.onNodeWithText("写真を選ぶ").performClick()
             settle()
             val picker = shadowOf(act).nextStartedActivityForResult.intent
             assertEquals(Intent.ACTION_GET_CONTENT to "image/*", picker.action to picker.type)
