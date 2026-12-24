@@ -93,6 +93,7 @@ class MainActivityDesktopJourneyTest {
         val latestSnapshot = AtomicReference<PngSnapshot?>(null)
         val stateJson = AtomicReference("{}")
         val primitivesJson = AtomicReference("{}")
+        val perfJson = AtomicReference("{}")
         val frameVersion = AtomicLong(0)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
@@ -139,6 +140,11 @@ class MainActivityDesktopJourneyTest {
                     exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
                     exchange.responseHeaders.set("Cache-Control", "no-store")
                     primitivesJson.get().toByteArray()
+                }
+                requestedPath == "/perf" && exchange.requestMethod == "GET" -> {
+                    exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+                    exchange.responseHeaders.set("Cache-Control", "no-store")
+                    perfJson.get().toByteArray()
                 }
                 requestedPath == "/" && exchange.requestMethod == "GET" -> {
                     exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
@@ -232,7 +238,11 @@ class MainActivityDesktopJourneyTest {
         var rawCapacity = 0
         var cachedBitmap: Bitmap? = null
         var prevPixels: ByteArray? = null
+        var diffScratchBuf: java.nio.ByteBuffer? = null
         var rawBgraScratch: ByteArray? = null
+        var snapScratchA: ByteArray? = null
+        var snapScratchB: ByteArray? = null
+        var useSnapA = true
         var lastToastCount = ShadowToast.shownToastCount()
         var lastToastObj: android.widget.Toast? = ShadowToast.getLatestToast()
         var activeToastText: String? = null
@@ -249,20 +259,31 @@ class MainActivityDesktopJourneyTest {
         val animDoFrame = runCatching {
             animHandlerClass?.getDeclaredMethod("doAnimationFrame", Long::class.javaPrimitiveType)?.apply { isAccessible = true }
         }.getOrNull()
+        val animCount = runCatching {
+            animHandlerClass?.getDeclaredMethod("getAnimationCount")?.apply { isAccessible = true }
+        }.getOrNull()
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val looper = shadowOf(Looper.getMainLooper())
                 lateinit var liveActivity: MainActivity
                 scenario.onActivity { liveActivity = it }
                 org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+                val animHandler = runCatching { animGetInstance?.invoke(null) }.getOrNull()
+                var lastDrawNs = 0L
+                var lastDiffNs = 0L
+                var lastCopyNs = 0L
+                var lastMapNs = 0L
                 fun render(): Boolean {
                     var rendered = false
                     run {
                         val activity = liveActivity
-                        runCatching {
-                            val h = animGetInstance?.invoke(null)
-                            if (h != null) animDoFrame?.invoke(h, SystemClock.uptimeMillis())
+                        if (animHandler != null) {
+                            val cnt = runCatching { (animCount?.invoke(animHandler) as? Int) ?: 0 }.getOrDefault(0)
+                            if (cnt > 0) {
+                                runCatching { animDoFrame?.invoke(animHandler, SystemClock.uptimeMillis()) }
+                            }
                         }
+                        val tDraw0 = System.nanoTime()
                         val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
                         val view = (dialog?.window ?: activity.window).decorView
                         if (view.width < 2 || view.height < 2) return@run
@@ -313,10 +334,13 @@ class MainActivityDesktopJourneyTest {
                             val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
                             canvas.drawText(msg, cx, baseline, toastTextPaint)
                         }
+                        val tDiff0 = System.nanoTime()
+                        lastDrawNs = tDiff0 - tDraw0
                         val byteCount = width * height * 4
                         val curPixels = prevPixels?.takeIf { it.size == byteCount } ?: ByteArray(byteCount)
                         val changed = prevPixels?.size != byteCount || run {
-                            val tmp = java.nio.ByteBuffer.allocate(byteCount)
+                            val tmp = diffScratchBuf?.takeIf { it.capacity() == byteCount } ?: java.nio.ByteBuffer.allocate(byteCount).also { diffScratchBuf = it }
+                            tmp.clear()
                             bitmap.copyPixelsToBuffer(tmp)
                             val arr = tmp.array()
                             val diff = !java.util.Arrays.equals(curPixels, arr)
@@ -327,6 +351,8 @@ class MainActivityDesktopJourneyTest {
                             bitmap.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(curPixels))
                             prevPixels = curPixels
                         }
+                        val tCopy0 = System.nanoTime()
+                        lastDiffNs = tCopy0 - tDiff0
                         if (!changed && frameVersion.get() > 0) return@run
 
                         val ver = frameVersion.incrementAndGet()
@@ -341,6 +367,7 @@ class MainActivityDesktopJourneyTest {
                             rawMap = mapped
                             rawCapacity = totalBytes
                         }
+                        val tMap0 = System.nanoTime()
                         rawMap?.let { buf ->
                             val outBytes = if (isBitmapBgra) {
                                 curPixels
@@ -364,8 +391,17 @@ class MainActivityDesktopJourneyTest {
                             buf.put(outBytes)
                             buf.putInt(12, ver.toInt()) // publish version last
                         }
-                        latestSnapshot.set(PngSnapshot(ver, width, height, curPixels.copyOf()))
+                        lastMapNs = System.nanoTime() - tMap0
+                        val snapBuf = if (useSnapA) {
+                            (snapScratchA?.takeIf { it.size == byteCount } ?: ByteArray(byteCount).also { snapScratchA = it })
+                        } else {
+                            (snapScratchB?.takeIf { it.size == byteCount } ?: ByteArray(byteCount).also { snapScratchB = it })
+                        }
+                        useSnapA = !useSnapA
+                        System.arraycopy(curPixels, 0, snapBuf, 0, byteCount)
+                        latestSnapshot.set(PngSnapshot(ver, width, height, snapBuf))
                         frame.set(null)
+                        lastCopyNs = System.nanoTime() - tCopy0 - lastMapNs
                         val focusedId = (dialog?.currentFocus ?: activity.currentFocus)?.id
                             ?.takeIf { it > 0 }
                             ?.let { runCatching { activity.resources.getResourceEntryName(it) }.getOrNull() }
@@ -396,13 +432,23 @@ class MainActivityDesktopJourneyTest {
                         batch.add(first)
                         actions.drainTo(batch)
                     }
+                    var loopIdleNs = 0L
+                    var loopComposeNs = 0L
+                    var loopDispatchNs = 0L
+                    val hasDialogNow = ShadowAlertDialog.getLatestDialog()?.isShowing == true
                     for (item in batch) {
                         val stepMs = ((item.receivedAtNs - lastTickNs) / 1_000_000L).coerceIn(0L, 250L)
                         if (stepMs > 0L) {
+                            val t0 = System.nanoTime()
                             looper.idleFor(stepMs, TimeUnit.MILLISECONDS)
-                            compose.mainClock.advanceTimeBy(stepMs)
+                            val t1 = System.nanoTime()
+                            if (hasDialogNow) compose.mainClock.advanceTimeBy(stepMs)
+                            val t2 = System.nanoTime()
+                            loopIdleNs += (t1 - t0)
+                            loopComposeNs += (t2 - t1)
                             lastTickNs += stepMs * 1_000_000L
                         }
+                        val td0 = System.nanoTime()
                         val action = item.action
                         if (action == WindowAction.Close) {
                             shouldClose = true
@@ -509,15 +555,32 @@ class MainActivityDesktopJourneyTest {
                                 WindowAction.Close -> Unit
                             }
                         }
+                        loopDispatchNs += (System.nanoTime() - td0)
                     }
                     val nowNs = System.nanoTime()
                     val elapsedMs = ((nowNs - lastTickNs) / 1_000_000L).coerceIn(if (batch.isEmpty()) 1L else 0L, 250L)
                     lastTickNs = nowNs
                     if (elapsedMs > 0L) {
+                        val t0 = System.nanoTime()
                         looper.idleFor(elapsedMs, TimeUnit.MILLISECONDS)
-                        compose.mainClock.advanceTimeBy(elapsedMs)
+                        val t1 = System.nanoTime()
+                        if (hasDialogNow || ShadowAlertDialog.getLatestDialog()?.isShowing == true) {
+                            compose.mainClock.advanceTimeBy(elapsedMs)
+                        }
+                        val t2 = System.nanoTime()
+                        loopIdleNs += (t1 - t0)
+                        loopComposeNs += (t2 - t1)
                     }
-                    val changed = render()
+                    batch.forEach { it.done.countDown() }
+                    val skipRenderForQueuedMove = batch.size == 1 &&
+                        (batch[0].action as? WindowAction.Pointer)?.kind == MotionEvent.ACTION_DOWN &&
+                        actions.isNotEmpty()
+                    val changed = if (skipRenderForQueuedMove) false else render()
+                    if (batch.isNotEmpty()) {
+                        perfJson.set(
+                            """{"idleMs":${"%.2f".format(loopIdleNs / 1e6)},"composeMs":${"%.2f".format(loopComposeNs / 1e6)},"dispatchMs":${"%.2f".format(loopDispatchNs / 1e6)},"drawMs":${"%.2f".format(lastDrawNs / 1e6)},"diffMs":${"%.2f".format(lastDiffNs / 1e6)},"copyMs":${"%.2f".format(lastCopyNs / 1e6)},"mapMs":${"%.2f".format(lastMapNs / 1e6)}}"""
+                        )
+                    }
                     if (batch.isNotEmpty()) {
                         activeUntilNs = nowNs + 500_000_000L
                     } else if (changed) {
@@ -526,7 +589,6 @@ class MainActivityDesktopJourneyTest {
                         }
                         lastFrameChangeNs = nowNs
                     }
-                    batch.forEach { it.done.countDown() }
                 }
             }
         } finally {
@@ -725,13 +787,21 @@ class MainActivityDesktopJourneyTest {
         }
     }
 
-    private fun activePopupViews(exclude1: android.view.View, exclude2: android.view.View): List<android.view.View> {
-        return runCatching {
+    private val wmgInstanceAndField: Pair<Any, java.lang.reflect.Field>? by lazy {
+        runCatching {
             val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-            val wmg = wmgClass.getMethod("getInstance").invoke(null)
-            val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            val wmg = wmgClass.getMethod("getInstance").invoke(null) ?: return@runCatching null
+            val field = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+            wmg to field
+        }.getOrNull()
+    }
+
+    private fun activePopupViews(exclude1: android.view.View, exclude2: android.view.View): List<android.view.View> {
+        val (wmg, mViewsField) = wmgInstanceAndField ?: return emptyList()
+        return runCatching {
             @Suppress("UNCHECKED_CAST")
             val views = (mViewsField.get(wmg) as? List<android.view.View>).orEmpty()
+            if (views.size <= 1) return emptyList()
             views.filter { v ->
                 v !== exclude1 && v !== exclude2 && v.isShown && v.width > 0 && v.height > 0
             }
