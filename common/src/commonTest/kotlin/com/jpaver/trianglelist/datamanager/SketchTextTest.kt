@@ -442,6 +442,60 @@ class SketchTextTest {
         }
     }
 
+    /**
+     * 辺の数字がカンマで割れた行 (1,234.5 や 3,25) は、末尾の欄を省いてあっても必ず止まる。
+     * 数字が 1 つ増えると親の欄に数字、親の辺の欄に本当の親が来るので、欄の数が合っていても読めない。
+     * 割れた残りと同じ番号の図形 (200, 25) があっても同じ。
+     */
+    @Test
+    fun aSideSplitByACommaNeverBecomesAnotherShape() {
+        val before = "幅,No.0,3,3\n幅,No.1,3,3\n三角,1,3,4,5,-,-,-\n四角,200,3,4,3,-,-,-\n三角,25,3,4,5,-,-,-\n"
+        assertTrue(SketchText.parseToCsv(before).canReplace)
+        // 書くつもりの数字 to カンマで割れた書き方
+        val groups = listOf(
+            listOf("1200" to "1,200", "1234.5" to "1,234.5", "200" to null),
+            listOf("3.25" to "3,25", "4.5" to "4,5", "3" to null),
+        )
+        val parents = listOf("-,-", ",", "幅,-", "幅,", "1,B", "1,C", "200,B", "200,C", "200,D", "25,B", "25,C")
+        // 割れていなければ、どの親でも読める行である
+        for (parent in parents) for (row in listOf("三角,2,1200,1234.5,200", "四角,2,3.25,4.5,3")) {
+            assertEquals(emptyList(), SketchText.parseToCsv("${if (parent == ",") "" else before}$row,$parent,左").errors, "$row,$parent")
+        }
+        val aligns = listOf("", ",", ",-", ",左", ",中", ",右") // "" は欄ごと省略
+        var cases = 0
+        val silent = mutableListOf<String>()
+        for (sides in groups) for (a in sides) for (b in sides) for (c in sides) for (split in 1..7) {
+            val abc = listOf(a, b, c)
+            if (abc.withIndex().any { (i, s) -> split shr i and 1 == 1 && s.second == null }) continue
+            val written = abc.withIndex().joinToString(",") { (i, s) -> if (split shr i and 1 == 1) s.second!! else s.first }
+            for (parent in parents) for (align in aligns) for (kind in listOf("三角", "四角")) {
+                for (way in if (kind == "四角" && align != "") listOf("", ",-", ",縦", ",横") else listOf("")) {
+                    // 前に図形がある時と、最初の図形の時 (親の空欄が許される)
+                    for (context in if (parent == "-,-" || parent == ",") listOf(before, "") else listOf(before)) {
+                        val row = "$kind,2,$written,$parent$align$way"
+                        if (!SketchText.parseToCsv(context + row).hasErrors) silent += row
+                        cases++
+                    }
+                }
+            }
+        }
+        assertEquals(emptyList(), silent.take(10), "$cases 件中 ${silent.size} 件")
+        assertEquals(68796, cases)
+    }
+
+    /** 「3,100」は幅 3 m・奥行 100 m でもある。数字の並びが桁区切りに似ているだけの、欄のそろった行は止めない。 */
+    @Test
+    fun aLongShapeWrittenInWholeMetresIsReadAsWritten() {
+        for (tail in listOf("", ",", ",-", ",縦")) {
+            val res = SketchText.parseToCsv("三角,1,3,4,5,-,-\n四角,2,3,100,3,1,B,左$tail")
+            assertEquals(emptyList(), res.issues, tail)
+            assertEquals(306.0, res.totalArea, 0.01, tail)
+        }
+        val tri = SketchText.parseToCsv("三角,1,3,100,100,-,-")
+        assertEquals(emptyList(), tri.issues)
+        assertEquals(149.98, tri.totalArea, 0.01)
+    }
+
     /** 幅の行が図形より後に来ても、コードブロックが分かれていても、落とさず同じ図になる。 */
     @Test
     fun theOrderAndTheNumberOfBlocksDoNotLoseRows() {
