@@ -62,21 +62,16 @@ class Deduction(var num: Int = 0,
     lateinit var pRTop: com.example.trilib.PointXY
     lateinit var pRBtm: com.example.trilib.PointXY
     var infoStr: String
-    var typestring: String
-    var typenum: Int
+    val typestring: String get() = if (type == "Box") "長方形" else "円"
+    val typenum: Int get() = if (type == "Box") 0 else 1
     var tri: Triangle?  = null
 
     init{
 
         if(type == "Box"){
             setBox( myscale )
-            typestring = "長方形"
-            typenum = 0
         }
         else{
-            typestring = "円"
-            typenum = 1
-
             pLTop = com.example.trilib.PointXY(0f, 0f)
             pLBtm = com.example.trilib.PointXY(0f, 0f)
             pRTop = com.example.trilib.PointXY(0f, 0f)
