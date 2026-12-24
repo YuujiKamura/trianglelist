@@ -22,6 +22,7 @@
     <string name="tenkai_nengappi">Y/      M/      D</string>
     <string name="tenkai_sekousya">Author name</string>
     <string name="menseki">Area</string>
+    <string name="title_text_size_mm">Text %.1fmm</string>
     <string name="menseki_title">Area Calc Sheet</string>
     <string name="menseki_koujimei">Cons name : </string>
     <string name="menseki_syoukei"> Sum</string>

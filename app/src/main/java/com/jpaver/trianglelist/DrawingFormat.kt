@@ -10,6 +10,38 @@ import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.scale.TextSizePolicy
 import com.jpaver.trianglelist.viewmodel.TitleParamStr
 import java.io.OutputStream
+import kotlin.math.roundToInt
+
+internal data class PaperTextSizeInfo(
+    val mm: Float,
+    val assumedScaleDenominator: Int?,
+)
+
+/**
+ * 紙面上の寸法文字サイズ (mm) と、未指定時に仮定した縮尺分母を返す。
+ * 指定済みならその値をそのまま使い、縮尺は仮定しない ([assumedScaleDenominator] = null)。
+ */
+internal fun resolvePaperTextSize(
+    specifiedMm: Float?,
+    textScale: Float,
+    triangles: TriangleList,
+): PaperTextSizeInfo {
+    if (specifiedMm != null && specifiedMm > 0f && specifiedMm.isFinite()) {
+        return PaperTextSizeInfo(specifiedMm, assumedScaleDenominator = null)
+    }
+    if (triangles.size() <= 0) {
+        return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
+    }
+    val denominator = triangles.getPrintScale(1f) * 100f
+    if (denominator <= 0f || !denominator.isFinite()) {
+        return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
+    }
+    val mm = TextSizePolicy.modelSizeToPaperMm(textScale, denominator)
+    if (mm <= 0f || !mm.isFinite()) {
+        return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
+    }
+    return PaperTextSizeInfo(mm, assumedScaleDenominator = denominator.roundToInt().coerceAtLeast(1))
+}
 
 internal class DrawingFormat<W : DrawingFileWriter>(
     val name: String,
@@ -111,7 +143,7 @@ internal class DrawingSnapshot(
      * (関門のあと画面を紙面に合わせても、同じ mm なら同じ紙面のまま)。
      */
     val paperTextMm: Float by lazy {
-        textSizeMm ?: TextSizePolicy.modelSizeToPaperMm(textScale, triangles.getPrintScale(1f) * 100f)
+        resolvePaperTextSize(textSizeMm, textScale, triangles).mm
     }
 
     /** 表題欄の図面名と開始番号。配置にも割り付けにも効かないので鍵に入れず、変えた時は書き出しだけをやり直す。 */

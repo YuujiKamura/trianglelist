@@ -943,7 +943,7 @@ class MainActivity : AppCompatActivity(),
 
     internal val paperGate = com.jpaver.trianglelist.datamanager.PaperGate()
 
-    private fun drawingSnapshot(p: com.jpaver.trianglelist.datamanager.PaperGateParams) = DrawingSnapshot(
+    internal fun drawingSnapshot(p: com.jpaver.trianglelist.datamanager.PaperGateParams) = DrawingSnapshot(
         trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
         koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
         filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet, p.autoDetailText,
@@ -955,7 +955,7 @@ class MainActivity : AppCompatActivity(),
         paperGate.current { drawingSnapshot(it).paperKey }
 
     /** 今の図面と値で出すフォーム。寸法文字は指定 (CSV、なければ端末設定) があればそれ、無ければ自動。 */
-    private fun currentPaperOutputForm(): com.jpaver.trianglelist.datamanager.PaperOutputForm {
+    internal fun currentPaperOutputForm(): com.jpaver.trianglelist.datamanager.PaperOutputForm {
         val gate = passedPaperGate()
         rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
         return com.jpaver.trianglelist.datamanager.PaperOutputForm(
@@ -975,7 +975,7 @@ class MainActivity : AppCompatActivity(),
         prefSetting.getFloat(key, 0f).toDouble().takeIf { it.isFinite() && it > 0.0 }
 
     /** フォームの図面名と寸法文字の指定を図面に写す (表題欄・ファイル名・CSV に出る)。 */
-    private fun applyPaperOutputForm(f: com.jpaver.trianglelist.datamanager.PaperOutputForm) {
+    internal fun applyPaperOutputForm(f: com.jpaver.trianglelist.datamanager.PaperOutputForm) {
         koujiname = f.project
         gyousyaname = f.contractor
         zumennum = f.number
@@ -1066,6 +1066,7 @@ class MainActivity : AppCompatActivity(),
             else choices.lastOrNull { it < current - 0.001f }
         if (next == null) return
         applyPaperOutputForm(form.copy(textSizeMm = next))
+        setTitles()
         myview.previewPaperTextSize(current, next)
         paperTextChangedAt = android.os.SystemClock.uptimeMillis()
         if (paperTextRefreshJob?.isActive == true) return
@@ -1293,6 +1294,7 @@ class MainActivity : AppCompatActivity(),
             // 閉じる時も図面名は残す (打った工事名を捨てない)
             applyPaperOutputForm(state.form)
             if (paperOutputState === state) paperOutputState = null
+            setTitles()
         }
         paperOutputState = state
         dialog.show()
@@ -1401,44 +1403,93 @@ class MainActivity : AppCompatActivity(),
         textView.addTextChangedListener(DeductionNameTextWatcher(editorline1, lastParams))
     }
 
-    private fun setTitles(){
+    internal fun setTitles(){
         val dedArea = myDeductionList.getArea()
         val triArea = trianglelist.getArea()
         val totalArea = roundByUnderTwo(triArea - dedArea).formattedString(2)
-        // 紙面での寸法値の大きさをタイトルに畳んで出す。AppBar は 40dp 固定 (描画領域を
-        // 稼ぐため activity_main.xml で意図的に低い) なので subtitle は切れる ── 1 行に収める
-        title = rStr.menseki_ + ": $totalArea m^2"
+        val areaPart = "${rStr.menseki_}: $totalArea m^2"
+        val specifiedMm = myview.paperTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm()
+        val info = resolvePaperTextSize(specifiedMm, myview.drawingTextScale(), trianglelist)
+        title = formatAreaAndTextTitle(areaPart, info)
         rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
     }
 
-    /**
-     * 図面 (紙) の上で寸法値が何 mm になるかを表示用に組む (2026-08-27 user
-     * 「スマホアプリの画面内で、紙面の寸法値のミリ単位での現状表示をしたほうが良い」)。
-     *
-     * 画面の px ではなく**紙の mm** を出す ── 図面としての大きさはこれで決まるし、
-     * JIS Z 8313 の寸法値 3.5mm に乗っているかを user がその場で判断できる。
-     * A+/A- で文字サイズを変えると DXF に書かれる大きさも変わるので、その効果もここに出る。
-     */
+    private fun formatAreaAndTextTitle(areaPart: String, info: PaperTextSizeInfo): CharSequence {
+        if (trianglelist.size() <= 0 || info.mm <= 0f) return areaPart
+        val textPart = getString(R.string.title_text_size_mm, info.mm)
+        val scalePart = info.assumedScaleDenominator?.let { " (1/$it)" } ?: ""
+        val maxWidth = availableToolbarTitleWidth()
+        val showText: Boolean
+        val showScale: Boolean
+        if (maxWidth > 0f) {
+            val fullWidth = measureTitleWidth(areaPart, "  $textPart$scalePart")
+            if (fullWidth <= maxWidth) {
+                showText = true
+                showScale = scalePart.isNotEmpty()
+            } else {
+                showScale = false
+                showText = measureTitleWidth(areaPart, "  $textPart") <= maxWidth
+            }
+        } else {
+            showText = true
+            showScale = scalePart.isNotEmpty()
+        }
+        if (!showText) return areaPart
+        val suffix = if (showScale) "  $textPart$scalePart" else "  $textPart"
+        return android.text.SpannableStringBuilder(areaPart).apply {
+            val start = length
+            append(suffix)
+            setSpan(
+                android.text.style.RelativeSizeSpan(0.75f),
+                start,
+                length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            setSpan(
+                android.text.style.ForegroundColorSpan(android.graphics.Color.argb(180, 255, 255, 255)),
+                start,
+                length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+    }
+
+    private fun availableToolbarTitleWidth(): Float {
+        val toolbar = bindingMain.toolbar
+        if (toolbar.width <= 0) return 0f
+        val contentWidth = (toolbar.width - toolbar.paddingStart - toolbar.paddingEnd).toFloat()
+        val otherChildrenWidth = (0 until toolbar.childCount)
+            .map { toolbar.getChildAt(it) }
+            .filter { it !is android.widget.TextView && it.visibility != android.view.View.GONE }
+            .sumOf { it.width }
+            .toFloat()
+        val titleMargin = 16f * resources.displayMetrics.density
+        val reservePx = if (otherChildrenWidth > 0f) {
+            otherChildrenWidth + titleMargin
+        } else {
+            72f * resources.displayMetrics.density
+        }
+        return (contentWidth - reservePx).coerceAtLeast(0f)
+    }
+
+    private fun measureTitleWidth(areaPart: String, suffix: String): Float {
+        val toolbar = bindingMain.toolbar
+        val titleView = (0 until toolbar.childCount)
+            .map { toolbar.getChildAt(it) }
+            .filterIsInstance<android.widget.TextView>()
+            .firstOrNull()
+        val basePaint = titleView?.paint ?: android.graphics.Paint().apply {
+            textSize = 18f * resources.displayMetrics.scaledDensity
+        }
+        val areaWidth = basePaint.measureText(areaPart)
+        val suffixPaint = android.graphics.Paint(basePaint).apply {
+            textSize = basePaint.textSize * 0.75f
+        }
+        return areaWidth + suffixPaint.measureText(suffix)
+    }
+
     private fun appDxfTextSizeMm(): Float? =
         prefSetting.getFloat(PREF_DXF_TEXT_SIZE_MM, 0f).takeIf { it.isFinite() && it >= 1.8f }
-
-
-
-    private fun drawingTextSizeLabel(): String {
-        val denominator = trianglelist.getPrintScale(1f) * 100f
-        if (denominator <= 0f) return ""
-        val paperMm = com.jpaver.trianglelist.scale.TextSizePolicy
-            .modelSizeToPaperMm(myview.drawingTextScale(), denominator)
-        if (paperMm <= 0f) return ""
-        val jis = com.jpaver.trianglelist.scale.TextSizePolicy.DIMENSION_PAPER_MM
-        // JIS からの乖離は 5% を超えた時だけ 1 文字添える (タイトル 1 行に収めるため)
-        val mark = when {
-            paperMm < jis * 0.95f -> "小"
-            paperMm > jis * 1.05f -> "大"
-            else -> ""
-        }
-        return " | 寸法 %.1fmm%s".format(paperMm, mark)
-    }
 
     private fun roundByUnderTwo(fp: Float) :Float {
         val ip: Int = ( fp * 100f ).roundToInt()
@@ -1971,6 +2022,7 @@ class MainActivity : AppCompatActivity(),
             else {
                 myview.setAllTextSize(myview.textSize + 5f)
                 myview.invalidate()
+                setTitles()
             }
         }
 
@@ -1979,6 +2031,7 @@ class MainActivity : AppCompatActivity(),
             else {
                 myview.setAllTextSize(myview.textSize - 5f)
                 myview.invalidate()
+                setTitles()
             }
         }
 

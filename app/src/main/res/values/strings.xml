@@ -26,6 +26,7 @@
     <string name="tenkai_nengappi">    年  月  日</string>
     <string name="tenkai_sekousya">施 工 者</string>
     <string name="menseki">面積</string>
+    <string name="title_text_size_mm">文字%.1fmm</string>
     <string name="menseki_title">面 積 計 算 書</string>
     <string name="menseki_koujimei">工事名：</string>
     <string name="menseki_syoukei"> 小計</string>
