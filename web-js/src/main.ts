@@ -66,6 +66,7 @@ import {
 // DXF/SFC は既存 app の出力と同じ Shift_JIS。ブラウザ標準 TextEncoder は UTF-8 専用なので
 // encoding-japanese (MIT, polygonplanet/encoding.js) で Unicode → SJIS バイト化する
 import Encoding from 'encoding-japanese';
+import { csvField } from './csv-field';
 import { safeOpenUrl } from './url-safety';
 // キャップハイト (prim の size) ⇄ canvas の font-size (em)。別の量なので混ぜない
 import { capHeightRatio, fontPxForCapPx, setFontForCapPx, FONT_FAMILY } from './text-metrics';
@@ -1130,7 +1131,7 @@ function serializeState(): string {
   // ヘッダ 4 欄はアプリ完全形式と同じラベル付き (koujiname,<値>) で書く — 値が空白でも
   // 行が残るので round-trip で欄がずれない (空白デフォルト 2026-06-12)。
   // 5 行目以降の未知行は原文のまま保持 (CsvCodec の schema evolution 定石と同じ)
-  const lines = HEADER_LABELS.map((label, i) => `${label},${headerValueAt(i)}`);
+  const lines = HEADER_LABELS.map((label, i) => `${label},${csvField(headerValueAt(i))}`);
   lines.push(...headerLines.slice(4));
   // figureRows は rows[] の出現順そのままで出力する。 parser (parseCsvToState) は
   // バケツ廃止で順序維持に切り替え済 (B-FORCE 2026-06-15)、 wasm CsvCodec.buildMixed も
@@ -1141,7 +1142,7 @@ function serializeState(): string {
     if (r.kind === 'triangle') {
       triNum++;
       lines.push(
-        [String(triNum), edgeVal(r, 'a'), edgeVal(r, 'b'), edgeVal(r, 'c'), r.parent, r.conn, ...r.extras].join(','),
+        [String(triNum), edgeVal(r, 'a'), edgeVal(r, 'b'), edgeVal(r, 'c'), r.parent, r.conn, ...r.extras.map(csvField)].join(','),
       );
     } else if (r.kind === 'rectangle') {
       trapNum++;
@@ -1158,7 +1159,7 @@ function serializeState(): string {
         String(r.ctype ?? 0)
       ];
       // 11 列目 (index 10) = 名前, 12 列目 (index 11) = 色 (2026-06-20 CsvCodec と整合)
-      lines.push([...baseChunks, ...r.extras].join(','));
+      lines.push([...baseChunks, ...r.extras.map(csvField)].join(','));
     }
   });
   // figureRows の後に ListAngle / TextSize / 控除を書く (アプリ保存 MainActivity.kt:2781-2797 と同形)。
@@ -3131,8 +3132,8 @@ function setHeaderValueAt(i: number, v: string): void {
   }
   const chunks = (headerLines[i] ?? '').split(',').map((s) => s.trim());
   headerLines[i] = HEADER_LABELS.includes(chunks[0])
-    ? `${chunks[0]},${v.replace(/,/g, ' ')}` // ラベル形式は区切りを壊す comma を空白へ
-    : v;
+    ? `${chunks[0]},${csvField(v)}`
+    : csvField(v);
 }
 
 // 路線名: アプリの editor_table の路線名欄に相当 (ヘッダ 2 行目)。
@@ -3727,7 +3728,7 @@ function openTextEditor(canvas: HTMLCanvasElement, target: TextEditTarget): void
     initial = chunks[2] ?? '';
     hint = `控除 ${target.num} の名前`;
     commit = (val) => {
-      chunks[2] = val.replace(/,/g, ' '); // CSV 区切りを壊す comma は空白へ
+      chunks[2] = csvField(val);
       dedLines[li] = chunks.join(',');
       buildDedTable(canvas);
       redraw(canvas);

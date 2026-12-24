@@ -151,7 +151,7 @@ object CsvCodec {
         // figureRows を CSV 出現順に書く。 user 確定 2026-06-16「TriTrap タグ排除」
         // ── 台形は Rectangle タグ、 台形子三角形は普通三角形行 (parent = 混在通し番号) で書く。
         for (row in doc.figureRows) {
-            sb.append(row.chunks.joinToString(",")).append('\n')
+            sb.append(row.chunks.joinToString(",", transform = ::csvField)).append('\n')
         }
         // アプリ writeCSV と同じく図形行の後に書く。値の書式 ("ListAngle, x") も同一
         doc.listAngle?.let { sb.append("ListAngle, ").append(it).append('\n') }
@@ -162,7 +162,7 @@ object CsvCodec {
         doc.textSize?.let { sb.append("TextSize, ").append(it).append('\n') }
         doc.textSizeMm?.let { sb.append("TextSizeMm, ").append(it).append('\n') }
         // アプリ writeCSV:2789-2797 と同じく末尾 (ListScale/TextSize の後) に書く
-        doc.dedRows.forEach { sb.append(it.chunks.joinToString(",")).append('\n') }
+        doc.dedRows.forEach { sb.append(it.chunks.joinToString(",", transform = ::csvField)).append('\n') }
         return sb.toString()
     }
 
@@ -449,10 +449,10 @@ object CsvCodec {
             line.split(",").firstOrNull()?.trim() !in headerKeys
         }
         val newPre = listOf(
-            "koujiname, ${values.koujiname}",
-            "rosenname, ${values.rosenname}",
-            "gyousyaname, ${values.gyousyaname}",
-            "zumennum, ${values.zumennum}",
+            "koujiname, ${csvField(values.koujiname)}",
+            "rosenname, ${csvField(values.rosenname)}",
+            "gyousyaname, ${csvField(values.gyousyaname)}",
+            "zumennum, ${csvField(values.zumennum)}",
         ) + cleaned
         return doc.copy(preLines = newPre)
     }

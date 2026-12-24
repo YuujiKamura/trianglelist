@@ -3,6 +3,7 @@ package com.jpaver.trianglelist.web
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.MixedShapes
+import com.jpaver.trianglelist.datamanager.csvField
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.flagOn
 import com.jpaver.trianglelist.editmodel.under
@@ -97,7 +98,7 @@ object WebDeduction {
     private fun serializeDeduction(ded: Deduction): String {
         val p = ded.point.scale(1.0, -1.0)
         val pf = ded.pointFlag.scale(1.0, -1.0)
-        return "Deduction,${ded.num},${ded.name},${ded.lengthX},${ded.lengthY},${ded.overlap_to}," +
+        return "Deduction,${ded.num},${csvField(ded.name)},${ded.lengthX},${ded.lengthY},${ded.overlap_to}," +
             "${ded.type},${ded.angle},${p.x},${p.y},${pf.x},${pf.y},${ded.shapeAngle}"
     }
 }

@@ -100,7 +100,7 @@ object SketchText {
             }
             // 台形の辺には接続の番号が無いので、寄せは列 17-19 (辺・種類・寄せ) に書く
             val detail = if (p != null && parentRow!!.isRectangle && !at.shared) ",".repeat(11) + "${p.side},1,$lcr" else ""
-            all += Row(false, parentRow?.inList != false, "$no,${fmt(a)},${fmt(b)},${fmt(c)},${p?.row ?: -1},$conn,$name$detail")
+            all += Row(false, parentRow?.inList != false, "$no,${fmt(a)},${fmt(b)},${fmt(c)},${p?.row ?: -1},$conn,${csvField(name)}$detail")
             return no
         }
 
@@ -111,7 +111,7 @@ object SketchText {
             val type = if (p == null || at.shared) 0 else 1
             // 上底はいつも中央そろえ (列7=1)。親の辺への寄せが中央でない時だけ列19 に書く
             val detail = if (type == 1 && at.lcr != 1) ",".repeat(9) + "${at.lcr}" else ""
-            all += Row(true, false, "Rectangle,$no,${fmt(height)},${fmt(base)},${fmt(top)},${p?.row ?: -1},${p?.side ?: 0},1,$parentKind,$type,$name$detail")
+            all += Row(true, false, "Rectangle,$no,${fmt(height)},${fmt(base)},${fmt(top)},${p?.row ?: -1},${p?.side ?: 0},1,$parentKind,$type,${csvField(name)}$detail")
             return no
         }
     }
@@ -316,10 +316,10 @@ object SketchText {
         }
 
         val header = listOf(
-            "koujiname, $projectName",
-            "rosenname, $routeName",
-            "gyousyaname, $contractor",
-            "zumennum, $drawingNumber",
+            "koujiname, ${csvField(projectName)}",
+            "rosenname, ${csvField(routeName)}",
+            "gyousyaname, ${csvField(contractor)}",
+            "zumennum, ${csvField(drawingNumber)}",
         )
         val csvText = turnCrossings((header + rows.all.map { it.line }).joinToString("\n"), roadway)
         val totalArea = if (rows.all.isNotEmpty()) {
