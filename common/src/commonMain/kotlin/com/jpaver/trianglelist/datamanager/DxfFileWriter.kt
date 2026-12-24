@@ -84,6 +84,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
     /** モデル空間のみ表示する閲覧アプリ用。保存用 DXF と別に用紙 mm の各ページを返す。 */
     var previewSheet: ((Int, String) -> Unit)? = null
+
+    /** 割り付け済みの紙面を 1 枚ずつ返す。previewSheet と SFC はこれから書く。 */
+    var paperSheet: ((PaperSheet) -> Unit)? = null
+
+    /** 複数枚の紙面に切り分けた路線の、切り分けない全体図の受け取り口 ([paperSheet] と一緒に使う)。 */
+    var paperModel: ((PaperPart) -> Unit)? = null
     var routeLayoutMode = conventions.layoutMode
 
     // save() で確定した縮尺。writeEntities のペーパー空間 VIEWPORT が同じ値を使う
@@ -519,63 +525,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             )
             allSheetHandles.addAll(titleHandles)
 
-            previewSheet?.let { send ->
-                val sheetEntity = dxfEntity
-                val handles = HandleGen(100)
-                val preview = StringBuilder()
-                val unit = PrintScale(1f, 1f)
-                DxfHeader(handles).header(preview, paper, unit)
-                TablesBuilder().writeMinimalTables(preview, listOf("0", "C-COL-COL1", "C-TTL-FRAM"))
-                preview.append("0\nSECTION\n2\nENTITIES\n")
-                writer = preview
-                dxfEntity = DxfEntity(handles, 1f, preciseModelTextHeight = true)
-                try {
-                    if (overview != null) drawScene(overview.ink)
-                    drawScene(route?.pageLocators?.get(sheet.sheetNumber).orEmpty())
-                    for (band in sheet.bands) {
-                        val run = if (route != null) previewRuns.next() else null
-                        val factor = 1000.0 * band.paperHeight / band.viewHeight
-                        val center = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
-                        val rotated = center.rotate(PointXY(0.0, 0.0), band.twistAngleDeg)
-                        val offset = PointXY(band.paperCenterX / factor - rotated.x,
-                            band.paperCenterY / factor - rotated.y)
-                        dxfEntity.setUnitScale(factor.toFloat())
-                        if (run != null) {
-                            drawScene((run.geometry + run.annotations).map { it.place(band.twistAngleDeg, offset) })
-                            dxfEntity.setUnitScale(1f)
-                            drawScene(run.paperSigns)
-                        } else {
-                            // 単一図の寸法は保存時に確定した配置をそのまま転写する。
-                            val ink = triangles.flatMap { buildTriangleHatchPrims(it) } +
-                                triangles.flatMap { buildTrianglePrims(it) } +
-                                traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, trilistNumbered.size() + i + 1) }
-                            drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
-                            val deductions = myDXFDedList.clone()
-                            deductions.move(offset)
-                            for (i in 1..deductions.size()) writeDeduction(deductions.get(i))
-                        }
-                    }
-                    if (mixedScales) {
-                        dxfEntity.setUnitScale(1f)
-                        drawScene(bandScaleLabels(sheet.bands))
-                    }
-                    dxfEntity.setUnitScale(10f)
-                    dxfEntity.setActiveLayer("C-TTL-FRAM")
-                    writeOuterFrame(1f)
-                    writeTopTitle(scale = 1f, textsize = textscale_)
-                    writeTitleBlockOnly(
-                        scale = 1f,
-                        includeCredit = true,
-                        scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
-                        scaleLabel = if (mixedScales) "図示" else null,
-                    )
-                    preview.append("0\nENDSEC\n")
-                    ObjectsBuilder(handles).writeCompleteObjects(preview, paper, unit, useLegacyLayoutHandles = true)
-                    send(sheet.sheetNumber, preview.toString())
-                } finally {
-                    writer = sheetBuf
-                    dxfEntity = sheetEntity
-                }
+            if (previewSheet != null || paperSheet != null) {
+                val composed = composeSheet(
+                    sheet, plan.sheets.size, overview?.ink.orEmpty(), route, previewRuns, triangles, trilistNumbered, myDXFDedList,
+                    scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
+                    mixedScales = mixedScales,
+                    modelScaleDen = plan.scaleDen,
+                )
+                paperSheet?.invoke(composed)
+                previewSheet?.invoke(sheet.sheetNumber, previewDxf(composed))
             }
 
             titleGroups.add(
@@ -618,6 +576,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 )
             }
         }
+
+        if (route != null && plan.sheets.size > 1) paperModel?.invoke(
+            PaperPart(PaperPart.Kind.MODEL, 1000.0 / plan.scaleDen, recorded {
+                for (run in route.runs) drawScene(run.geometry + run.annotations)
+            }),
+        )
 
         // 状態復元してモデル空間エンティティを書き出す
         writer = mainWriter
@@ -711,6 +675,107 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         work.add(ExportWork.WRITE, written)
     }
 
+    /** 紙面 1 枚の中身を書式によらない形で集める。位置・大きさ・文字は書き出す DXF と同じ値を使う。 */
+    private fun composeSheet(
+        sheet: PaperLayoutPlanner.SheetPlan,
+        sheetCount: Int,
+        overview: List<DrawPrim>,
+        route: RouteOutput?,
+        runs: Iterator<RouteRun>,
+        triangles: List<Triangle>,
+        trilistNumbered: TriangleList,
+        deductions: DeductionList,
+        scaleDen: Int?,
+        mixedScales: Boolean,
+        modelScaleDen: Double,
+    ): PaperSheet {
+        fun part(kind: PaperPart.Kind, mmPerUnit: Double, draw: () -> Unit) = PaperPart(kind, mmPerUnit, recorded(draw))
+        val parts = buildList {
+            add(part(PaperPart.Kind.SIGN, 1.0) {
+                drawScene(overview)
+                drawScene(route?.pageLocators?.get(sheet.sheetNumber).orEmpty())
+            })
+            for (band in sheet.bands) {
+                val run = if (route != null) runs.next() else null
+                val offset = band.paperOffset()
+                add(part(PaperPart.Kind.BAND, band.mmPerUnit) {
+                    if (run != null) drawScene((run.geometry + run.annotations).map { it.place(band.twistAngleDeg, offset) })
+                    else {
+                        // 単一図の寸法は保存時に確定した配置をそのまま転写する。
+                        val ink = triangles.flatMap { buildTriangleHatchPrims(it) } +
+                            triangles.flatMap { buildTrianglePrims(it) } +
+                            traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, trilistNumbered.size() + i + 1) }
+                        drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
+                        val moved = deductions.clone()
+                        moved.move(offset)
+                        for (i in 1..moved.size()) writeDeduction(moved.get(i))
+                    }
+                })
+                if (run != null) add(part(PaperPart.Kind.SIGN, 1.0) { drawScene(run.paperSigns) })
+            }
+            if (mixedScales) add(part(PaperPart.Kind.SIGN, 1.0) { drawScene(bandScaleLabels(sheet.bands)) })
+            add(part(PaperPart.Kind.FRAME, 10.0) {
+                writeOuterFrame(1f)
+                writeTopTitle(scale = 1f, textsize = textscale_)
+            })
+            add(part(PaperPart.Kind.TITLE, 10.0) {
+                writeTitleBlockOnly(
+                    scale = 1f,
+                    includeCredit = true,
+                    scaleDen = scaleDen,
+                    scaleLabel = if (mixedScales) "図示" else null,
+                )
+            })
+            if (sheet.sheetNumber == sheetCount && paperSheet != null) add(part(PaperPart.Kind.CALCULATION, 1000.0 / modelScaleDen) {
+                writeCalcSheet(1f, textscale_, if (isReverse_) trilistNumbered.reverse() else trilistNumbered, deductions)
+            })
+        }
+        return PaperSheet(sheet.sheetNumber, sheetCount, paper, parts)
+    }
+
+    /** 紙面を用紙 mm の DXF にする (プレビューと PDF はこれを描く)。 */
+    private fun previewDxf(sheet: PaperSheet): String {
+        val sheetWriter = writer
+        val sheetEntity = dxfEntity
+        val handles = HandleGen(100)
+        val preview = StringBuilder()
+        val unit = PrintScale(1f, 1f)
+        DxfHeader(handles).header(preview, sheet.paper, unit)
+        TablesBuilder().writeMinimalTables(preview, listOf("0", "C-COL-COL1", "C-TTL-FRAM"))
+        preview.append("0\nSECTION\n2\nENTITIES\n")
+        writer = preview
+        dxfEntity = DxfEntity(handles, 1f, preciseModelTextHeight = true)
+        try {
+            for (part in sheet.parts) {
+                if (part.kind == PaperPart.Kind.CALCULATION) continue
+                val onFrame = part.kind == PaperPart.Kind.FRAME || part.kind == PaperPart.Kind.TITLE
+                dxfEntity.setActiveLayer(if (onFrame) "C-TTL-FRAM" else "0")
+                dxfEntity.setUnitScale(part.mmPerUnit.toFloat())
+                drawScene(part.prims)
+            }
+            preview.append("0\nENDSEC\n")
+            ObjectsBuilder(handles).writeCompleteObjects(preview, sheet.paper, unit, useLegacyLayoutHandles = true)
+        } finally {
+            writer = sheetWriter
+            dxfEntity = sheetEntity
+        }
+        return preview.toString()
+    }
+
+    private var recording: MutableList<DrawPrim>? = null
+
+    /** [draw] が描く線・円・文字・塗りを、書かずに集める。 */
+    private fun recorded(draw: () -> Unit): List<DrawPrim> {
+        val prims = mutableListOf<DrawPrim>()
+        recording = prims
+        try {
+            draw()
+        } finally {
+            recording = null
+        }
+        return prims
+    }
+
     private fun writeModelSpaceSheets(
         work: ExportWork,
         written: ExportWork.Mark,
@@ -755,14 +820,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
             for (band in sheet.bands) {
                 val run = if (route != null && runIter.hasNext()) runIter.next() else null
-                val factor = 1000.0 * band.paperHeight / band.viewHeight
-                val factorModel = factor * scaleDen
-                val center = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
-                val rotated = center.rotate(PointXY(0.0, 0.0), band.twistAngleDeg)
-                val offset = PointXY(
-                    band.paperCenterX / factor - rotated.x,
-                    band.paperCenterY / factor - rotated.y,
-                )
+                val factorModel = band.mmPerUnit * scaleDen
+                val offset = band.paperOffset()
                 unitscale_ = factorModel.toFloat()
                 dxfEntity.setUnitScale(factorModel.toFloat())
                 if (run != null) {
@@ -2002,15 +2061,18 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         angle: Double,
         scale: Float
     ){
+        recording?.let { it += DrawPrim.Text(text, point, color, textsize, alignH, alignV, angle); return }
         dxfEntity.writeTextHV(writer, text, calculationOffset?.let { point.plus(it) } ?: point, color, textsize, alignH, alignV, angle)
     }
 
     override fun writeLine(p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY, color: Int, scale: Float ) {
+        recording?.let { it += DrawPrim.Line(p1, p2, color); return }
         val offset = calculationOffset
         dxfEntity.writeLine(writer, offset?.let { p1.plus(it) } ?: p1, offset?.let { p2.plus(it) } ?: p2, color)
     }
 
     override fun writeCircle(point: com.example.trilib.PointXY, size: Float, color: Int, scale: Float){
+        recording?.let { it += DrawPrim.Circle(point, size, color); return }
         dxfEntity.writeCircle(writer, point, size, color)
     }
 
@@ -2021,6 +2083,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         textsize: Float,
         scale: Float
     ){
+        // DxfEntity.writeTextAndLine と同じ文字と線
+        recording?.let {
+            it += DrawPrim.Text(st, p1.plus(textsize.toDouble(), textsize.toDouble() * 0.2), 1, textsize, 0, 1)
+            it += DrawPrim.Line(p1, p2, 1)
+            return
+        }
         dxfEntity.writeTextAndLine(writer, st, p1, p2, textsize)
     }
 
@@ -2226,6 +2294,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     override fun writeHatch(points: List<com.example.trilib.PointXY>, color: Int, colorIdx: Int, scale: Float) {
+        recording?.let { it += DrawPrim.Hatch(points.toList(), color, colorIdx); return }
         val sixtytwo = arrayOf(254, 254, 51, 254, 254) // CADWe'll は 420 を無視し 62 で塗る: 7 だと黒になる
         val cIdx = colorIdx.coerceIn(0, 4)
         val pointsList = ArrayList(points)

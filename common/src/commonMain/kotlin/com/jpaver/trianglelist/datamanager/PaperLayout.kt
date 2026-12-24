@@ -96,6 +96,10 @@ class PaperLayout(
     /** この紙面を書き出した時の仕事量 (図面名だけの変更で配置を回していないことの確認用)。 */
     val lastWork: ExportWork = ExportWork(),
     val editorPaperPrimitives: List<DrawPrim> = emptyList(),
+    /** 割り付け済みの紙面 (1 枚目から順)。[sheets] と SFC の元。 */
+    val paperSheets: List<PaperSheet> = emptyList(),
+    /** 複数枚に切り分けた路線の、切り分けない全体図。 */
+    val paperModel: PaperPart? = null,
 ) {
     /**
      * 図面名だけを変えた紙面。配置と割り付けはそのまま、書き出しだけをやり直す
@@ -109,6 +113,13 @@ class PaperLayout(
         return collect(key, w) { w.rewrite() }
     }
 
+    /**
+     * SFC (CP932 で書く)。複数枚の図面も 1 ファイルに全体図と図面枠を並べる。
+     * [created] は作成日時 (yyyy-MM-ddTHH:mm:ss)。
+     */
+    fun sfc(fileName: String, created: String): String =
+        SfcSheetWriter(titles.route.ifBlank { fileName.removeSuffix(".sfc") }, fileName, created).write(paperSheets, paperModel)
+
     /** 配置を図面へ写す (手で動かした番号丸はそのまま)。画面を紙面に合わせるのに使う。 */
     fun applyPlacements(list: TriangleList) {
         for ((num, p) in placements) if (num in 1..list.size()) p.applyTo(list.getBy(num))
@@ -120,7 +131,13 @@ class PaperLayout(
 
         private fun collect(key: String, writer: DxfFileWriter, write: () -> Unit): PaperLayout {
             val sheets = mutableMapOf<Int, String>()
+            val paperSheets = mutableListOf<PaperSheet>()
             val chained = writer.previewSheet
+            var paperModel: PaperPart? = null
+            val chainedPaper = writer.paperSheet
+            val chainedModel = writer.paperModel
+            writer.paperModel = { model -> paperModel = model; chainedModel?.invoke(model) }
+            writer.paperSheet = { sheet -> paperSheets += sheet; chainedPaper?.invoke(sheet) }
             writer.previewSheet = { n, content -> sheets[n] = content; chained?.invoke(n, content) }
             val out = StringBuilder()
             writer.writer = out
@@ -128,6 +145,8 @@ class PaperLayout(
                 write()
             } finally {
                 writer.previewSheet = chained
+                writer.paperSheet = chainedPaper
+                writer.paperModel = chainedModel
             }
             return PaperLayout(
                 key = key,
@@ -142,15 +161,24 @@ class PaperLayout(
                 writer = writer,
                 lastWork = writer.exportWork.copy(),
                 editorPaperPrimitives = writer.editorPaperPrimitives,
+                paperSheets = paperSheets,
+                // 区間ごとに縮尺が違うので、全体図は最も多くの三角形が載っている縮尺で置く (文字の大きさがそこで揃う)
+                paperModel = paperModel?.let { m -> mainScaleDen(writer)?.let { m.copy(mmPerUnit = 1000 / it) } ?: m },
             )
         }
 
         private fun screenTextSize(writer: DxfFileWriter): Float {
             val base = writer.textscale_
-            val plan = writer.lastLayoutPlan ?: return base
+            val den = mainScaleDen(writer) ?: return base
+            return (base * den / writer.lastLayoutPlan!!.scaleDen).toFloat()
+        }
+
+        /** 最も多くの三角形が載っている区間の縮尺の分母。区間が無ければ null。 */
+        private fun mainScaleDen(writer: DxfFileWriter): Double? {
+            val plan = writer.lastLayoutPlan ?: return null
             val bands = plan.sheets.flatMap { it.bands }
             val ranges = writer.lastRoutePlacements
-            if (bands.isEmpty() || bands.size != ranges.size || plan.scaleDen <= 0.0) return base
+            if (bands.isEmpty() || bands.size != ranges.size || plan.scaleDen <= 0.0) return null
             val counts = mutableMapOf<Long, Int>()
             bands.zip(ranges).forEach { (b, r) ->
                 if (b.paperHeight > 0.0) {
@@ -158,8 +186,7 @@ class PaperLayout(
                     counts[den] = (counts[den] ?: 0) + (r.last - r.first + 1)
                 }
             }
-            val den = counts.maxByOrNull { it.value }?.key ?: return base
-            return (base * den / plan.scaleDen).toFloat()
+            return counts.maxByOrNull { it.value }?.key?.toDouble()
         }
 
         /**

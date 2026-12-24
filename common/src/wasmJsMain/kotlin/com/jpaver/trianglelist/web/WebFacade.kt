@@ -26,14 +26,6 @@ fun buildDxfText(csv: String): String =
     WebDrawingExport.buildDxfText(csv)
 
 /**
- * Web 段階2b (task #10): CSV → SFC 全文。filename は SFC ヘッダの FILE_NAME に入る。
- */
-@OptIn(ExperimentalJsExport::class)
-@JsExport
-fun buildSfcText(csv: String, filename: String): String =
-    WebDrawingExport.buildSfcText(csv, filename)
-
-/**
  * Web 段階2c (task #11): タップ点 (モデル座標、y 上向き) → 三角形番号 (1-based、0 = 無し)。
  * px → モデル座標の逆変換は JS 側 (ViewTransform)。判定は common の
  * TriangleList.isCollide に委譲 (WebHitTest、desktopTest でテスト済み)。
@@ -70,12 +62,6 @@ fun renderShadow(csv: String, scale: Float, overridesJson: String): String =
 fun buildDxfTextWithOverrides(csv: String, overridesJson: String): String =
     WebDrawingExport.buildDxfText(csv, overridesJson)
 
-/** Web 段階2e (task #15): overrides 付き SFC */
-@OptIn(ExperimentalJsExport::class)
-@JsExport
-fun buildSfcTextWithOverrides(csv: String, filename: String, overridesJson: String): String =
-    WebDrawingExport.buildSfcText(csv, filename, overridesJson)
-
 /**
  * 番号逆順 (アプリ保存ダイアログの NumReverse、MainActivity.kt:2293) 付き DXF。
  * 効き方は DxfFileWriter.writeEntities:319-323 (resetNumReverse + 控除 reverse) が正。
@@ -86,11 +72,11 @@ fun buildSfcTextWithOverrides(csv: String, filename: String, overridesJson: Stri
 fun buildDxfTextNumReverse(csv: String, overridesJson: String, numReverse: Boolean): String =
     WebDrawingExport.buildDxfText(csv, overridesJson, numReverse)
 
-/** 番号逆順付き SFC (SfcWriter.kt:49-53 と同経路) */
+/** SFC 全文 (DXF と同じ割り付け)。created は作成日時 yyyy-MM-ddTHH:mm:ss */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
-fun buildSfcTextNumReverse(csv: String, filename: String, overridesJson: String, numReverse: Boolean): String =
-    WebDrawingExport.buildSfcText(csv, filename, overridesJson, numReverse)
+fun buildSfcText(csv: String, filename: String, created: String, overridesJson: String, numReverse: Boolean): String =
+    WebDrawingExport.buildSfcText(csv, filename, created, overridesJson, numReverse)
 
 /**
  * ADR 0008: overrides 焼き込み済みの完全形式 28 列 CSV。保存 CSV にも手動配置

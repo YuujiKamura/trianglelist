@@ -143,11 +143,13 @@ class WebTrapezoidTest {
 
     @Test
     fun sfc_rectangle_line_coordinates_match_geometry() {
-        val sfc = WebDrawingExport.buildSfcText("1,3.0,4.0,3.0,-1,-1\nRectangle,1,3,4,2,-1,0\n", "t.sfc")
-        val num = """-?([0-9.]+|[0-9.]+[eE]-?[0-9]+)"""
-        // br->bl = (0,0)->(-4000,0)
-        val reA = Regex("""line_feature\('[^']+','[^']+','[^']+','[^']+','$num','$num','-4000\.0','$num'\)""")
-        assertTrue(reA.containsMatchIn(sfc), "底辺A")
+        val sfc = WebDrawingExport.buildSfcText("1,3.0,4.0,3.0,-1,-1\nRectangle,1,3,4,2,-1,0\n", "t.sfc", "")
+        // 紙面へ平行移動しても長さは実寸 (mm) のまま: 底辺A = 4000 (横)、右脚D = 3000 (縦)
+        val lines = Regex("""= line_feature\((.*)\)""").findAll(sfc)
+            .map { m -> m.groupValues[1].replace("'", "").split(",").drop(4).map { it.toDouble() } }.toList()
+        fun near(a: Double, b: Double) = kotlin.math.abs(a - b) < 0.01
+        assertTrue(lines.any { near(kotlin.math.abs(it[0] - it[2]), 4000.0) && near(it[1], it[3]) }, "底辺A")
+        assertTrue(lines.any { near(kotlin.math.abs(it[1] - it[3]), 3000.0) && near(it[0], it[2]) }, "右脚D")
     }
 
     @Test

@@ -103,17 +103,13 @@ class WebDrawingExportNumReverseTest {
             WebDrawingExport.buildDxfText(fixtureCsv, ""),
             WebDrawingExport.buildDxfText(fixtureCsv, "", false),
         )
-        assertEquals(
-            WebDrawingExport.buildSfcText(fixtureCsv, "test.sfc", ""),
-            WebDrawingExport.buildSfcText(fixtureCsv, "test.sfc", "", false),
-        )
     }
 
     @Test
     fun sfc_numreverse_changes_output() {
-        // SFC も同じ resetNumReverse 経路 (SfcWriter.kt:49-53)。反転で出力が変わることを pin
-        val normal = WebDrawingExport.buildSfcText(fixtureCsv, "test.sfc", "", false)
-        val reversed = WebDrawingExport.buildSfcText(fixtureCsv, "test.sfc", "", true)
+        // SFC も DXF と同じ紙面から書く。反転で出力が変わることを pin
+        val normal = WebDrawingExport.buildSfcText(fixtureCsv, "test.sfc", "", "", false)
+        val reversed = WebDrawingExport.buildSfcText(fixtureCsv, "test.sfc", "", "", true)
         assertTrue(normal != reversed)
     }
 }

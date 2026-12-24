@@ -1,8 +1,8 @@
 package com.jpaver.trianglelist
 
 import com.example.trilib.PointXY
-import com.jpaver.trianglelist.datamanager.SfcWriter
-import com.jpaver.trianglelist.datamanager.saveTo
+import com.jpaver.trianglelist.datamanager.DxfFileWriter
+import com.jpaver.trianglelist.datamanager.PaperLayout
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
@@ -10,35 +10,19 @@ import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.viewmodel.TitleParamStr
 import org.junit.Assert.fail
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.charset.Charset
 
 /**
- * ADR 0003 Phase 2b の golden diff テスト (Phase 2a DxfDimensionLayoutGoldenTest の SFC 版)。
+ * 小さな図面の SFC (SXF テキスト) を固定する golden diff テスト (DxfDimensionLayoutGoldenTest の SFC 版)。
+ * DXF との一致は SfcSheetWriterTest が見る。ここは書式が知らないうちに変わらないことを見る。
  *
- * SfcWriter の寸法座標の出所を Triangle のキャッシュ (dimpoint / dimOnPath / pathS) から
- * common の DimensionLayout (gapPaperMm=0) に切り替えても、出力 SFC (SXF テキスト) が
- * 切替前と意味的に一致することを固定する。
- *
- * SFC 固有の事情:
- * - 寸法値テキストの垂直アライメントは SfcWriter.alignVByVector (2=下/8=上) で計算され、
- *   今回の切替対象外 (座標の出所のみを式に替える)。よって DXF の verticalDxf 揺れ (73) は
- *   SFC には現れない。
- * - 出力は BufferedOutputStream に SJIS (CP932) で書かれる。読み戻しも SJIS。
- *
- * 比較は Phase 2a と同じ意味的 diff:
  * - 行数と非数値 token は完全一致 (構造差・テキスト差は 1 件でも fail)
- * - 数値 token は abs 差 <= 1e-3 (出力単位 = model mm) を許容。旧経路の dimpoint キャッシュは
- *   move() 累積加算を経た値で、式のクリーン再計算と float 末桁が一致し得ないため。
- * - 図枠の作成日 (LocalDate.now() 由来) だけ #DATE# に正規化する。
+ * - 数値 token は abs 差 <= 1e-3 を許容 (float の末桁)
+ * - 図枠の作成日 (LocalDate.now() 由来) だけ #DATE# に正規化する
  */
 class SfcDimensionLayoutGoldenTest {
-
-    @get:Rule
-    val tempFolder = TemporaryFolder()
 
     private val charset = Charset.forName("windows-31j") // CP932、書き出し側と同じ
     private val datePattern = Regex("""\d+ 年 \d+ 月 \d+ 日""")
@@ -113,20 +97,13 @@ class SfcDimensionLayoutGoldenTest {
     }
 
     private fun writeSfcString(tList: TriangleList, dedlist: DeductionList = DeductionList()): String {
-        val outFile = tempFolder.newFile("out.sfc")
-        val os = outFile.outputStream().buffered()
-        val w = SfcWriter(tList, dedlist, "test.sfc", 1, 1f)
+        val w = DxfFileWriter(tList).apply { dedlist_ = dedlist; viewscale_ = 1f }
         w.titleTri_ = TitleParamStr()
         w.titleDed_ = TitleParamStr()
         w.zumeninfo = newZumenInfo()
-        // textscale は内部値 (getPrintTextScale) を使う。単位モデル統一後は DXF と同じ実寸基準で、
-        // 旧来の 500 (mm 直値) 上書きは primitive の ×unitscale と二重になるため外す。
         w.setNames("市道○○号線 舗装打換工事", "市道○○号線", "○○建設株式会社", "1/1")
         w.setStartNumber(1)
-        w.isReverse_ = false
-        w.saveTo(os)
-        os.close()
-        return outFile.readText(charset)
+        return PaperLayout.compute("", w).sfc("test.sfc", "2026-12-24T10:00:00")
     }
 
     // ---- golden 機構 (Phase 2a と同一) ----

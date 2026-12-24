@@ -3,8 +3,6 @@ package com.jpaver.trianglelist
 import com.jpaver.trianglelist.datamanager.DrawingFileWriter
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
 import com.jpaver.trianglelist.datamanager.PaperOutputForm
-import com.jpaver.trianglelist.datamanager.SfcWriter
-import com.jpaver.trianglelist.datamanager.saveTo
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
@@ -80,19 +78,10 @@ internal class DrawingFormat<W : DrawingFileWriter>(
             buffer.flush()
         })
 
-        val SFC = DrawingFormat("SFC", { drawing ->
-            // 編集中の図面に配置結果を書き戻さない。
-            // 寸法文字は DXF・PDF と同じ紙面の大きさで書き、配置もその大きさで決める。
-            val textSize = TextSizePolicy.paperMmToModelSize(
-                drawing.paperTextMm, drawing.triangles.getPrintScale(1f) * 100f,
-            )
-            drawing.triangles.arrangeLabelsForDrawing(textSize)
-            SfcWriter(drawing.triangles, drawing.deductions, drawing.filename, drawing.startNumber, 47.6f)
-                .apply { textscale_ = textSize }
-        }, { writer, out ->
-            val buffer = out.buffered()
-            writer.saveTo(buffer)
-            buffer.flush()
+        /** SFC は DXF と同じ割り付けの紙面から書く (SfcSheetWriter)。 */
+        val SFC = DrawingFormat("SFC", DXF.createWriter, { writer, out ->
+            val layout = com.jpaver.trianglelist.datamanager.PaperLayout.compute("", writer)
+            writeSfc(layout, layout.titles.route.ifBlank { "drawing" } + ".sfc", out)
         })
 
         fun find(name: String): DrawingFormat<*>? = when (name.uppercase()) {
@@ -101,6 +90,13 @@ internal class DrawingFormat<W : DrawingFileWriter>(
             else -> null
         }
     }
+}
+
+/** 割り付け済みの紙面を SFC として CP932 で書く。 */
+internal fun writeSfc(layout: com.jpaver.trianglelist.datamanager.PaperLayout, fileName: String, out: OutputStream) {
+    val now = java.time.LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+    out.write(layout.sfc(fileName, now.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)).toByteArray(charset("windows-31j")))
+    out.flush()
 }
 
 internal class DrawingSnapshot(

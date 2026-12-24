@@ -171,7 +171,7 @@ class AwtCadPanelImageGoldenTest {
     }
 
     private fun renderToImageSfc(csv: String): BufferedImage {
-        val sfc = WebDrawingExport.buildSfcText(csv, "awt-sample.sfc")
+        val sfc = WebDrawingExport.buildSfcText(csv, "awt-sample.sfc", "")
             .replace(datePattern, "#### 年 ## 月 ## 日")
         val parsed = SfcParser().parse(sfc).let { r ->
             r.copy(texts = r.texts.filter { it.text.isNotEmpty() })

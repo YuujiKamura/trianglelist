@@ -357,6 +357,11 @@ class AutoLayoutPassFlowRobolectricTest {
             }
             composeTestRule.onNodeWithText(act.getString(R.string.project_output_settings)).performClick()
             composeTestRule.waitForIdle()
+            // プリセットは無料版には出さない
+            if (BuildConfig.FLAVOR == "free") {
+                composeTestRule.onNodeWithTag("preset_load_btn").assertDoesNotExist()
+                return
+            }
             composeTestRule.onNodeWithTag("preset_load_btn").performScrollTo().performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithText("舗装工事").performScrollTo().performClick()

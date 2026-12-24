@@ -215,12 +215,6 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
             scenario.onActivity { activity ->
                 openCsv(activity, csv)
                 val out = File(context.cacheDir, "saved.${format.lowercase()}")
-                if (failure && format == "SFC") {
-                    // SFC には DXF の割り付け上限がない。保存先と同名のディレクトリで失敗させる。
-                    val today = java.time.LocalDate.now()
-                    val dest = if (mime == null) out else File(activity.filesDir, "${today.monthValue}.${today.dayOfMonth} route.sfc")
-                    check(dest.mkdir())
-                }
                 val shadow = shadowOf(activity)
                 startExport(activity, out)
                 assertTrue("$route が同期で完了した", nextScreen(shadow) == null)
@@ -250,7 +244,8 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
                     chooser != null || toasted() || message()?.startsWith(expected) == true
                 }
                 if (failure) {
-                    if (format != "SFC") assertTrue(message()?.contains("DXF annotations") == true)
+                    // SFC も DXF と同じ割り付けから書くので、同じ理由で止まる
+                    assertTrue(message()?.contains("DXF annotations") == true)
                     assertTrue("$route で割り付け失敗が出ない: ${message()}", message()?.startsWith(expected) == true)
                     assertTrue(chooser == null && !toasted())
                 } else {

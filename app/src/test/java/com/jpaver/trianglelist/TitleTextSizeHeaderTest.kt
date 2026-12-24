@@ -254,13 +254,16 @@ class TitleTextSizeHeaderTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var act: MainActivity
             scenario.onActivity { act = it }
-            val den = act.trianglelist.getPrintScale(1f) * 100f
             for (mm in listOf(null, 1.8f, 2.5f, 3.5f, 5f)) {
                 val snapshot = act.drawingSnapshot(PaperGateParams(1, false, mm, false))
                 val out = java.io.ByteArrayOutputStream()
                 DrawingFormat.SFC.write(snapshot.writer(DrawingFormat.SFC), out)
-                val dims = Regex("text_string_feature\\('[^']*','[^']*','[^']*','\\s*5\\.0+\\s*','[^']*','[^']*','([^']*)'")
-                    .findAll(out.toString("windows-31j")).map { it.groupValues[1].toFloat() / den }.toList()
+                // 寸法は区間の部分図に実寸 mm で入り、部分図の縮尺で紙面の大きさになる
+                val band = out.toString("windows-31j").substringBefore("sfig_org_feature")
+                val scale = Regex("""sfig_locate_feature\('0',\\'1/[^']*','[^']*','[^']*','[^']*','([^']*)'""")
+                    .find(out.toString("windows-31j"))!!.groupValues[1].toFloat()
+                val dims = Regex("""text_string_feature\('[^']*','[^']*','[^']*',\\'\s*5\.0+\s*\\','[^']*','[^']*','([^']*)'""")
+                    .findAll(band).map { it.groupValues[1].toFloat() * scale }.toList()
                 assertTrue("寸法 5.00 が無い", dims.isNotEmpty())
                 for (d in dims) assertEquals(mm ?: snapshot.paperTextMm, d, 0.01f)
             }

@@ -3282,8 +3282,12 @@ class MainActivity : AppCompatActivity(),
         open: () -> OutputStream?,
         deleteOnFailure: () -> Unit,
     ): Boolean =
-        // DXF は保持した紙面レイアウトから書く (同じ図面なら比較プレビューの計算をそのまま使う)
+        // DXF と SFC は保持した紙面レイアウトから書く (同じ図面なら比較プレビューの計算をそのまま使う)
         if (format === DrawingFormat.DXF) exportWith(format.name, textSizeMm, ::heldPaperLayout, ::writeHeldDxf, open, deleteOnFailure)
+        else if (format === DrawingFormat.SFC) {
+            val name = filename.substringBeforeLast('.').trim() + ".sfc"
+            exportWith(format.name, textSizeMm, ::heldPaperLayout, { layout, out -> writeSfc(layout, name, out) }, open, deleteOnFailure)
+        }
         else exportWith(format.name, textSizeMm, { it.writer(format) }, format.write, open, deleteOnFailure)
 
     private suspend fun <T> exportWith(

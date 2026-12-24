@@ -143,8 +143,8 @@ class WebOverridesTest {
     fun empty_overrides_keep_dxf_and_sfc_identical() {
         assertEquals(WebDrawingExport.buildDxfText(sampleCsv), WebDrawingExport.buildDxfText(sampleCsv, "{}"))
         assertEquals(
-            WebDrawingExport.buildSfcText(sampleCsv, "t.sfc"),
-            WebDrawingExport.buildSfcText(sampleCsv, "t.sfc", "{}")
+            WebDrawingExport.buildSfcText(sampleCsv, "t.sfc", ""),
+            WebDrawingExport.buildSfcText(sampleCsv, "t.sfc", "", "{}")
         )
     }
 

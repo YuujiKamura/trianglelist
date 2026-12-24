@@ -5,7 +5,8 @@ import kotlin.math.abs
 
 /**
  * SFC (ISO-10303-21) ファイル解析クラス
- * SfcWriter の出力に対応した読み込み機能を提供し、DxfParseResult に変換する
+ * SfcSheetWriter の出力に対応した読み込み機能を提供し、DxfParseResult に変換する。
+ * 部分図 (sfig) は縮尺が違っても紙面の位置関係がそろうように、最も縮小された部分図の座標 (実寸 mm) に合わせる。
  */
 class SfcParser {
     fun parse(sfcText: String): DxfParseResult {
@@ -17,6 +18,12 @@ class SfcParser {
         val hatches = mutableListOf<DxfHatch>()
 
         var drawingScaleDenominator: Float? = null
+        var pendingPolyline: List<Pair<Double, Double>>? = null
+        val curves = mutableListOf<List<Pair<Double, Double>>>()
+        val userColours = mutableListOf<Int>()
+        val parts = locatedParts(sfcText)
+        val smallest = parts.values.minOfOrNull { it.scale } ?: 1.0
+        val marks = IntArray(4)
 
         // コマンドは #番号 = コマンド名(引数リスト) の形式
         val commandRegex = Regex("""#\d+\s*=\s*(\w+)\((.*)\)""")
@@ -82,6 +89,41 @@ class SfcParser {
                         }
                     }
                 }
+                "user_defined_colour_feature" -> {
+                    val rgb = args.map { it.toIntOrNull() ?: 0 }
+                    if (rgb.size >= 3) userColours.add((rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2])
+                }
+                "polyline_feature" -> if (args.size >= 7) {
+                    fun list(s: String) = s.trim('(', ')').split(',').mapNotNull { it.trim().toDoubleOrNull() }
+                    pendingPolyline = list(args[5]).zip(list(args[6]))
+                }
+                "composite_curve_org_feature" -> {
+                    curves.add(pendingPolyline.orEmpty())
+                    pendingPolyline = null
+                }
+                "fill_area_style_colour_feature" -> if (args.size >= 3) {
+                    // 'layer','color','境界の複合曲線の通し番号',…
+                    val points = curves.getOrNull((args[2].toIntOrNull() ?: 0) - 1).orEmpty()
+                    val open = if (points.size > 1 && points.first() == points.last()) points.dropLast(1) else points
+                    val colour = args[1].toIntOrNull() ?: 8
+                    if (open.size >= 3) hatches.add(DxfHatch(open, sfcColorToAci(colour), args[0], userColours.getOrNull(colour - 17)))
+                }
+                "sfig_org_feature" -> {
+                    parts[args[0]]?.let { part ->
+                        val k = part.scale / smallest
+                        val dx = part.x / smallest
+                        val dy = part.y / smallest
+                        if (k != 1.0 || dx != 0.0 || dy != 0.0) {
+                            fun x(v: Double) = v * k + dx
+                            fun y(v: Double) = v * k + dy
+                            for (i in marks[0] until lines.size) lines[i] = lines[i].let { it.copy(x1 = x(it.x1), y1 = y(it.y1), x2 = x(it.x2), y2 = y(it.y2)) }
+                            for (i in marks[1] until circles.size) circles[i] = circles[i].let { it.copy(centerX = x(it.centerX), centerY = y(it.centerY), radius = it.radius * k) }
+                            for (i in marks[2] until texts.size) texts[i] = texts[i].let { it.copy(x = x(it.x), y = y(it.y), height = it.height * k) }
+                            for (i in marks[3] until hatches.size) hatches[i] = hatches[i].let { h -> h.copy(vertices = h.vertices.map { x(it.first) to y(it.second) }) }
+                        }
+                    }
+                    marks[0] = lines.size; marks[1] = circles.size; marks[2] = texts.size; marks[3] = hatches.size
+                }
                 "face_fill_feature" -> {
                     // 'layer','color','filltype','hatchtype','hatchangle','hatchspacing','points_count',x1,y1,x2,y2,...
                     if (args.size >= 7) {
@@ -131,12 +173,24 @@ class SfcParser {
         )
     }
 
+    private class Part(val x: Double, val y: Double, val scale: Double)
+
+    /** 用紙に直接置かれた部分図の位置と縮尺。回転と縦横比の違う部分図は扱わない。 */
+    private fun locatedParts(sfcText: String): Map<String, Part> =
+        Regex("""sfig_locate_feature\((.*)\)""").findAll(sfcText).mapNotNull { m ->
+            val a = parseArgs(m.groupValues[1])
+            val scale = a.getOrNull(5)?.toDoubleOrNull() ?: return@mapNotNull null
+            if (scale <= 0.0) return@mapNotNull null
+            a[1] to Part(a[2].toDoubleOrNull() ?: 0.0, a[3].toDoubleOrNull() ?: 0.0, scale)
+        }.toMap()
+
     private fun parseArgs(argsStr: String): List<String> {
         val list = mutableListOf<String>()
-        val regex = Regex("""'(.*?)'|([^,'\s]+)""")
+        val regex = Regex("""\\?'(.*?)\\?'|([^,'\s]+)""")
         regex.findAll(argsStr).forEach {
             val quoted = it.groups[1]?.value
             val unquoted = it.groups[2]?.value
+            // 文字列は \'…\' で囲まれる (古い書き出しは '…')
             list.add(quoted ?: unquoted ?: "")
         }
         return list
@@ -183,7 +237,7 @@ class SfcParser {
 
     /**
      * SFC text_string_feature の width (args[7]) から実効幅係数 (widthFactor) を算出する。
-     * SfcWriter の出力式 `width = sjisByteLength(text) * height * 0.5` を基準とし、
+     * SfcSheetWriter の出力式 `width = sjisByteLength(text) * height * 0.5` を基準とし、
      * 1.0 からの微小誤差は 1.0 に丸めて既存 SFC との互換性を保つ。
      */
     private fun computeWidthFactor(text: String, height: Double, width: Double?): Double {

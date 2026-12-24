@@ -88,7 +88,6 @@ open class DrawingFileWriter {
     //  - writeDimFlags は tri.dimOnPath (旧キャッシュ) を読む経路で、
     //    DimensionLayout へ移行した現在の設計と食い違う
     // writeTextSwitch は writeSokuten が唯一の呼び出し元だったため道連れ。
-    // writeTextA9 は SfcWriter が使うので残す。
 
     fun setNames(kn: String, rn: String, gn: String, zn: String){
         koujiname_ = kn
@@ -344,18 +343,6 @@ open class DrawingFileWriter {
     }
 
     // align tenkey ( ex 8 is top and center ) in sfc
-    open fun writeTextA9(
-        text: String,
-        point: com.example.trilib.PointXY,
-        color: Int = 8,
-        tsy: Float,
-        align: Int = 2,
-        angle: Double = 0.0,
-        scale: Float
-    ){
-    }
-
-    // Align H and V ( 0 is center, 1 is left/top, 3 is right/bottom ) in dxf
     open fun writeTextHV(
         text: String,
         point: com.example.trilib.PointXY,

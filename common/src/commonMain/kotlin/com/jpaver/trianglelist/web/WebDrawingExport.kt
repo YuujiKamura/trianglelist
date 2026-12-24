@@ -4,7 +4,6 @@ import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
 import com.jpaver.trianglelist.datamanager.RouteLayoutMode
 import com.jpaver.trianglelist.datamanager.DrawingConventions
-import com.jpaver.trianglelist.datamanager.SfcWriter
 import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.ZumenInfo
@@ -109,7 +108,7 @@ object WebDrawingExport {
      * CSV の Deduction 行 → 書き出し用 DeductionList (CsvCodec.buildDeductions、viewscale=1)。
      * アプリは saveDXF/saveSFC で myDeductionList.clone() を渡す (MainActivity.kt:2573/2588) —
      * web も同じ口に CSV 由来の dedlist を渡す。座標はビュー空間 (y 下向き) で、writer 側が
-     * Y 反転する (DxfFileWriter.writeEntities:299 / SfcWriter:35)。viewscale=1 なので
+     * Y 反転する (DxfFileWriter.writeEntities:299)。viewscale=1 なので
      * DxfFileWriter の viewscale_ (既定 47.6 = アプリのビュー倍率) は 1f に明示する
      */
     private fun dedsForExport(csv: String) = CsvCodec.buildDeductions(CsvCodec.parse(csv))
@@ -159,6 +158,27 @@ object WebDrawingExport {
         modelSpaceSheets: Boolean = false,
         customScaleDen: Double? = null,
     ): String {
+        val writer = dxfWriter(csv, overridesJson, numReverse, dimTextPaperMm, escapeNumbers, paperSpaceAutoLayout,
+            routeLayoutMode, conventions, placementSolver, modelSpaceSheets, customScaleDen)
+        val sb = StringBuilder()
+        writer.writer = sb
+        writer.save()
+        return sb.toString()
+    }
+
+    private fun dxfWriter(
+        csv: String,
+        overridesJson: String,
+        numReverse: Boolean,
+        dimTextPaperMm: Float?,
+        escapeNumbers: Boolean?,
+        paperSpaceAutoLayout: Boolean,
+        routeLayoutMode: RouteLayoutMode?,
+        conventions: DrawingConventions,
+        placementSolver: com.jpaver.trianglelist.label.PlacementSolver?,
+        modelSpaceSheets: Boolean,
+        customScaleDen: Double?,
+    ): DxfFileWriter {
         val header = parseHeader(csv)
         val doc = CsvCodec.parse(csv)
         val trilist = readForExport(csv)
@@ -199,10 +219,7 @@ object WebDrawingExport {
         val trapTris = mixedDxfAll.filterIsInstance<Triangle>().filter { it !in trilistTrisDxf }
         writer.traps_ = traps
         writer.trapTris_ = numberTrapTris(trapTris, trilist.size(), traps.size)
-        val sb = StringBuilder()
-        writer.writer = sb
-        writer.save()
-        return sb.toString()
+        return writer
     }
 
     /** Rectangle を親に持つ Triangle に mynumber / pointnumber を WebPrimitiveRenderer と同じ仕様で振る。
@@ -232,39 +249,24 @@ object WebDrawingExport {
         return CsvCodec.serialize(CsvCodec.bakeMixed(mixed, doc, trilist.angle, trilist.scale))
     }
 
-    /** CSV → SFC 全文 (SJIS エンコード前の String)。初期化列は SfcDimensionLayoutGoldenTest.writeSfcString と同一 */
-    fun buildSfcText(csv: String, filename: String): String = buildSfcText(csv, filename, "")
+    /**
+     * CSV → SFC 全文 (SJIS エンコード前)。DXF と同じ割り付けの紙面から書く。
+     * [created] は作成日時 (yyyy-MM-ddTHH:mm:ss)。
+     */
+    fun buildSfcText(
+        csv: String, filename: String, created: String, overridesJson: String = "", numReverse: Boolean = false,
+    ): String {
+        val writer = dxfWriter(csv, overridesJson, numReverse, null, null, true, null, DrawingConventions.STANDARD, null, false, null)
+        return com.jpaver.trianglelist.datamanager.PaperLayout.compute("", writer).sfc(filename, created)
+    }
 
-    /** 段階2e (task #15): overrides 付き経路 (buildDxfText の overrides 版と同じ理屈) */
-    fun buildSfcText(csv: String, filename: String, overridesJson: String): String =
-        buildSfcText(csv, filename, overridesJson, false)
-
-    /** 番号逆順付き経路 (SfcWriter.kt:49-53 = DXF と同じ resetNumReverse + 控除 reverse) */
-    fun buildSfcText(csv: String, filename: String, overridesJson: String, numReverse: Boolean): String {
-        val header = parseHeader(csv)
-        val doc = CsvCodec.parse(csv)
-        val trilist = readForExport(csv)
-        val mixedSfc = CsvCodec.buildMixed(doc, trilist, 1f)
-        WebOverrides.applyJson(mixedSfc, overridesJson)
-        trilist.arrangePointNumbers()
-        val writer = SfcWriter(trilist, dedsForExport(csv), filename, 1, 1f)
-        writer.titleTri_ = TitleParamStr()
-        writer.titleDed_ = TitleParamStr()
-        writer.zumeninfo = defaultZumenInfo()
-        // textscale は内部値 (getPrintTextScale = DXF と同一)。単位モデル統一 (段4) 後は
-        // 500 直値上書きは primitive の ×unitscale と二重になるため外す。
-        writer.setNames(header.koujiname, header.rosenname, header.gyousyaname, header.zumennum)
-        writer.setStartNumber(1)
-        writer.isReverse_ = numReverse
-        // Rectangle (台形) を実寸 (scale=1) で組む。DXF 側と同形。
-        // trilist は overrides 適用済を明示渡し。三角形のみ CSV なら traps/trapTris が空 = SFC golden 不変。
-        // buildMixed → trilist set membership で 2 種抽出 (= DXF 側と同型)。
-        val mixedSfcAll = (1..mixedSfc.size()).map { mixedSfc.get(it) }
-        val traps = mixedSfcAll.filterIsInstance<Rectangle>()
-        val trilistTrisSfc: Set<Triangle> = (1..trilist.size()).map { trilist.getBy(it) }.toSet()
-        val trapTris = mixedSfcAll.filterIsInstance<Triangle>().filter { it !in trilistTrisSfc }
-        writer.traps_ = traps
-        writer.trapTris_ = numberTrapTris(trapTris, trilist.size(), traps.size)
-        return writer.buildSfcString()
+    private fun jsonString(text: String): String = buildString {
+        append('"')
+        for (c in text) when {
+            c == '"' || c == '\\' -> append('\\').append(c)
+            c < ' ' -> append("\\u").append(c.code.toString(16).padStart(4, '0'))
+            else -> append(c)
+        }
+        append('"')
     }
 }

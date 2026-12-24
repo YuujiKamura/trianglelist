@@ -140,10 +140,10 @@ class WebDrawingExportGoldenTest {
 
     @Test
     fun sfcFromCsvMatchesAppGolden() {
-        // golden は filename="test.sfc" で採取されている (SfcDimensionLayoutGoldenTest.writeSfcString)
+        // 名前と作成日時は SfcDimensionLayoutGoldenTest.writeSfcString と同じ
         assertGolden(
             "sfc-golden-default.sfc",
-            WebDrawingExport.buildSfcText(defaultFixtureCsv, "test.sfc"),
+            WebDrawingExport.buildSfcText(defaultFixtureCsv, "test.sfc", "2026-12-24T10:00:00"),
             ::tokenizeSfc,
         )
     }

@@ -18,7 +18,7 @@
 
 ## モデル層の開発ルール — TDD必須 (2026-08-12 user指示「モデル層は基本TDDでやってきた」)
 
-`common/src/commonMain/kotlin/com/jpaver/trianglelist/editmodel/` と `datamanager/` (dxf/label/viewmodel含む、Android/Web/Desktop 3プラットフォームが共有するcommonMainのモデル・書き出しロジック全般。CsvCodec / TriangleList / Triangle / Rectangle / CycleShape / DrawingFileWriter / DxfFileWriter / SfcWriter 等) を変更するときは **テストを先に書いてから実装する (TDD)**。
+`common/src/commonMain/kotlin/com/jpaver/trianglelist/editmodel/` と `datamanager/` (dxf/label/viewmodel含む、Android/Web/Desktop 3プラットフォームが共有するcommonMainのモデル・書き出しロジック全般。CsvCodec / TriangleList / Triangle / Rectangle / CycleShape / DrawingFileWriter / DxfFileWriter / SfcSheetWriter 等) を変更するときは **テストを先に書いてから実装する (TDD)**。
 
 - 新規関数・新規分岐を足す前に、期待値をassertするtestを先に書き、redを確認してから実装する
 - 既存挙動の変更(bug fix含む)も、再現するfailing testを先に書いてから直す。後追いでtestを足すだけの順序は不可

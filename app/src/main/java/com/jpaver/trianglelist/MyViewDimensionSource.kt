@@ -8,7 +8,7 @@ import com.jpaver.trianglelist.label.DimensionPlacement
 /**
  * MyView (Android 画面 + PDF 印刷) の寸法系描画が使う座標の出所。ADR 0003 Phase 2c。
  *
- * DxfFileWriter / SfcWriter の private layoutTriple と同型で、Triangle のキャッシュ
+ * DxfFileWriter の private layoutTriple と同型で、Triangle のキャッシュ
  * (dimOnPath / pathS) と同じ引数順を common の式 DimensionLayout.layout(gapPaperMm=0) に渡す:
  *   A = (pointAB, point[0], dim.vertical.a, dim.horizontal.a)
  *   B = (pointBC, pointAB, dim.vertical.b, dim.horizontal.b)

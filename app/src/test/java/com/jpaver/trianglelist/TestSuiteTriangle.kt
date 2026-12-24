@@ -5,7 +5,6 @@ import org.junit.runners.Suite
 
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
-    SfcWriterTest::class,
     TriangleTest::class,
     TriangleListTest::class,
     PointNumberTest::class

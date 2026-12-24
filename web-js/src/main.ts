@@ -49,7 +49,7 @@ import {
   renderCsvToPrimitivesWithOverrides,
   renderCsvToPrimitivesWithOverridesAndThreshold,
   buildDxfTextNumReverse,
-  buildSfcTextNumReverse,
+  buildSfcText,
   buildCsvTextWithOverrides,
   hitTriangle,
   overlapBoxesJson,
@@ -4058,7 +4058,9 @@ function wireExportButtons(): void {
   });
   document.getElementById('saveSfc')?.addEventListener('click', () => {
     exportFile('SFC', 'triangles.sfc', () =>
-      toSjisBlob(buildSfcTextNumReverse(serializeState(), 'triangles.sfc', overridesJson(), numReverse())),
+      toSjisBlob(buildSfcText(
+        serializeState(), 'triangles.sfc', new Date().toISOString().slice(0, 19), overridesJson(), numReverse(),
+      )),
     );
   });
   // XLSX: アプリの XlsxWriter と同じ面積計算書 (組み立ては xlsx-export.ts に独立、
