@@ -1,12 +1,12 @@
 package com.jpaver.trianglelist.preview
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -138,12 +140,25 @@ fun PhotoImportScreen(
                 )
 
                 if (res == null && !state.photoSent) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    // 現場で撮るのが本筋なので、カメラを大きく黄色に。主画面のカメラボタンと同じ色
+                    Button(
+                        onClick = onTakePhoto,
+                        modifier = Modifier.fillMaxWidth().height(128.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFFF99), contentColor = Color.Black),
+                        border = BorderStroke(1.dp, Color(0xFFCCCC55)),
                     ) {
-                        SourceButton("\uD83D\uDCF7", strings.takePhoto, onTakePhoto, Modifier.weight(1f))
-                        SourceButton("\uD83D\uDDBC\uFE0F", strings.pickPhoto, onPickPhoto, Modifier.weight(1f))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("\uD83D\uDCF7", fontSize = 44.sp)
+                            Text(strings.takePhoto, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onPickPhoto,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("\uD83D\uDDBC\uFE0F  " + strings.pickPhoto, fontSize = 16.sp, maxLines = 1)
                     }
                     Text(strings.howItWorks, color = Color(0xFF666666), style = MaterialTheme.typography.bodyMedium)
                 } else if (res == null) {
@@ -221,21 +236,6 @@ fun PhotoImportScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SourceButton(icon: String, label: String, onClick: () -> Unit, modifier: Modifier) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.height(112.dp),
-        shape = RoundedCornerShape(12.dp),
-        contentPadding = PaddingValues(8.dp),
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(icon, fontSize = 32.sp)
-            Text(label, fontSize = 16.sp, maxLines = 1)
         }
     }
 }

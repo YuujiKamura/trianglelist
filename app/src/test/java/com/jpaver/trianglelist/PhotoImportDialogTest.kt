@@ -72,11 +72,12 @@ class PhotoImportDialogTest {
             scenario.onActivity { button = it.findViewById(R.id.fab_camera) }
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue("画面の外にはみ出している", button.isShown && button.getGlobalVisibleRect(android.graphics.Rect()))
+            assertEquals(button.context.getColor(R.color.colorYellow), button.backgroundTintList!!.defaultColor)
             scenario.onActivity { assertTrue(button.performClick()) }
             shadowOf(Looper.getMainLooper()).idle()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
-            composeRule.onNodeWithText("写真を選ぶ").assertIsEnabled()
+            composeRule.onNodeWithText("写真を選ぶ", substring = true).assertIsEnabled()
         }
     }
 
@@ -103,7 +104,7 @@ class PhotoImportDialogTest {
             assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, camera.action)
             @Suppress("DEPRECATION")
             assertEquals(target, camera.getParcelableExtra<Uri>(android.provider.MediaStore.EXTRA_OUTPUT))
-            composeRule.onNodeWithText("写真を選ぶ").performClick()
+            composeRule.onNodeWithText("写真を選ぶ", substring = true).performClick()
             settle()
             val picker = shadowOf(act).nextStartedActivityForResult.intent
             assertEquals(Intent.ACTION_GET_CONTENT to "image/*", picker.action to picker.type)
