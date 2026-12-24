@@ -16,7 +16,7 @@ import com.jpaver.trianglelist.editmodel.isCollide
  * UI のタップ→選択経路も mixed 番号に揃える。これで __tlcp/select?n=<mixed> と UI タップが
  * 同じ番号で動く ── render の tri:N と UI の current/selected が常に一致する。
  *
- * 戻り値: CsvCodec.buildMixed が組む混在 EditList の 1-based 通し番号 (figureRows 出現順)。
+ * 戻り値: figureRows の 1-based の行の番号 (UI の rows[] と同じ。図にならない行も数える)。
  * Triangle / Rectangle の両方をヒット対象にする (= UI クリックで Rectangle も選択できる)。
  *
  * 内外判定:
@@ -36,7 +36,7 @@ object WebHitTest {
         val mixed = CsvCodec.buildMixed(doc, trilist, 1f)
         val tap = PointXY(x, y)
         for (i in 1..mixed.size()) {
-            if (hits(mixed.get(i), tap)) return i
+            if (hits(mixed.get(i), tap)) return CsvCodec.drawnRows(doc)[i - 1]
         }
         return 0
     }

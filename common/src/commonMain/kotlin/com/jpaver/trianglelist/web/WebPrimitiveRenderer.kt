@@ -40,9 +40,10 @@ object WebPrimitiveRenderer {
         val effScale = if (scale > 0f) scale else 1f
         val textSize = DEFAULT_TEXT_SIZE * sizeRatio * effScale
         val mixed = CsvCodec.buildMixed(doc, trilist, effScale)
-        WebOverrides.applyJson(mixed, overridesJson)
+        val rows = CsvCodec.drawnRows(doc)
+        WebOverrides.applyJson(mixed, overridesJson, rows)
         trilist.arrangePointNumbers()
-        return render(mixed, textSize, CsvCodec.buildDeductions(doc), effScale, trilist.sokutenListVector, thresholdAngle)
+        return render(mixed, textSize, CsvCodec.buildDeductions(doc), effScale, trilist.sokutenListVector, thresholdAngle, rows)
     }
 
     fun render(trilist: TriangleList, textSize: Float): String {
@@ -57,7 +58,8 @@ object WebPrimitiveRenderer {
         dedlist: DeductionList = DeductionList(),
         scale: Float = 1f,
         sokutenListVector: Int = 0,
-        thresholdAngle: Float = 125f
+        thresholdAngle: Float = 125f,
+        rows: List<Int>? = null, // 図形ごとの行の番号 (UI の番号)。無ければ並びの順
     ): String {
         val sb = StringBuilder()
         sb.append('[')
@@ -76,11 +78,12 @@ object WebPrimitiveRenderer {
         }
 
         // 段階1a: 塗り (N 角形を v[0] 起点の扇に分解、Triangle=1 三角・Rectangle=2 三角 統一処理)
-        list.forEachItemIndexed { num, obj ->
+        list.forEachItemIndexed { i, obj ->
+            val num = rows?.get(i - 1) ?: i
             val verts = obj.vertices()
             if (verts.size < 3) return@forEachItemIndexed
-            for (i in 1 until verts.size - 1) {
-                val a = verts[0]; val b = verts[i]; val c = verts[i + 1]
+            for (k in 1 until verts.size - 1) {
+                val a = verts[0]; val b = verts[k]; val c = verts[k + 1]
                 item(
                     """{"type":"fill","layer":"fill","x1":${a.x},"y1":${a.y},"x2":${b.x},"y2":${b.y},"x3":${c.x},"y3":${c.y},"color":${obj.mycolor},"tri":$num}"""
                 )
@@ -89,7 +92,8 @@ object WebPrimitiveRenderer {
 
         // 段階1b: 辺 + 寸法 + 番号サークル + 番号テキスト
         val effScale = if (scale > 0f) scale else 1f
-        list.forEachItemIndexed { num, obj ->
+        list.forEachItemIndexed { i, obj ->
+            val num = rows?.get(i - 1) ?: i
             // 辺
             for (side in 0 until obj.sideCount) {
                 val ln = obj.getLine(side)

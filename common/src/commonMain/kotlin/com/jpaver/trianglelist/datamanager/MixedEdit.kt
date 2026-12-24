@@ -64,14 +64,15 @@ object MixedEdit {
         val mixed = MixedShapes.of(doc, trilist)
         val independent = line.code == 0
         val parent = if (independent) null else shapeAt(line.parent, trilist, mixed) ?: return Outcome(Error.PARENT)
-        val rows = numbering(doc)
+        val figures = CsvCodec.figures(doc)
         val chunks = if (trapezoid) MutableList(11) { "" }.also {
-            it[0] = "Rectangle"; it[1] = "${rows.size + 1}"
+            it[0] = "Rectangle"
             // 道は中央寄せで続く。片寄せの台形の先は同じ寄せ
             it[7] = "${(parent as? Rectangle)?.alignment ?: 1}"
-        } else MutableList(7) { "" }.also { it[0] = "${rows.size + 1}" }
-        write(chunks, line, parent, if (parent == null) -1 else rowNumber(rows, line.parent, trilist), null)?.let { return Outcome(it) }
-        val next = doc.copy(figureRows = doc.figureRows + CsvCodec.CsvRow(chunks))
+        } else MutableList(7) { "" }
+        write(chunks, line, parent, null)?.let { return Outcome(it) }
+        val added = CsvCodec.Figure(CsvCodec.CsvRow(chunks), if (parent == null) null else figureOf(figures, line.parent, trilist))
+        val next = CsvCodec.withFigures(doc, figures + added)
         val number = trilist.size() + mixed.size + 1
         val crossing = trapezoid && MixedShapes.of(next, trilist).numbered(number)?.let(::looksTurned) == true
         return if (crossing) turn(next, trilist, number) else Outcome(next, null)
@@ -80,17 +81,18 @@ object MixedEdit {
     fun replace(doc: CsvCodec.CsvDoc, trilist: TriangleList, number: Int, line: Line): Outcome {
         val mixed = MixedShapes.of(doc, trilist)
         val shape = mixed.numbered(number) ?: return Outcome(Error.PARENT)
-        val rows = numbering(doc)
-        val own = rowNumber(rows, number, trilist)
+        val figures = CsvCodec.figures(doc)
+        val own = figureOf(figures, number, trilist)
         val parent = if (line.code == 0) null else shapeAt(line.parent, trilist, mixed) ?: return Outcome(Error.PARENT)
         // つながっていた図形を離すと原点へ飛ぶ
         if (parent == null && shape.node.a != null) return Outcome(Error.SIDE)
-        val parentRow = if (parent == null) -1 else rowNumber(rows, line.parent, trilist)
-        if (parentRow >= own) return Outcome(Error.PARENT)
-        val index = rows[own - 1].first
-        val chunks = doc.figureRows[index].chunks.toMutableList()
-        write(chunks, line, parent, parentRow, shape)?.let { return Outcome(it) }
-        val next = doc.copy(figureRows = doc.figureRows.toMutableList().also { it[index] = CsvCodec.CsvRow(chunks) })
+        val parentFigure = if (parent == null) null else figureOf(figures, line.parent, trilist)
+        if (parentFigure != null && figures.indexOf(parentFigure) >= figures.indexOf(own)) return Outcome(Error.PARENT)
+        val chunks = own.row.chunks.toMutableList()
+        write(chunks, line, parent, shape)?.let { return Outcome(it) }
+        own.row = CsvCodec.CsvRow(chunks)
+        own.parent = parentFigure
+        val next = CsvCodec.withFigures(doc, figures)
         return Outcome(followParents(next, trilist), null)
     }
 
@@ -98,22 +100,8 @@ object MixedEdit {
         val mixed = MixedShapes.of(doc, trilist)
         val shape = mixed.numbered(number) ?: return Outcome(Error.PARENT)
         if (mixed.isAttachedTo(shape)) return Outcome(Error.HAS_CHILDREN)
-        val rows = numbering(doc)
-        val own = rowNumber(rows, number, trilist)
-        val gone = rows[own - 1].first
-        val figures = rows.map { it.first }.toSet()
-        val next = doc.figureRows.mapIndexedNotNull { i, row ->
-            if (i == gone) return@mapIndexedNotNull null
-            if (i !in figures) return@mapIndexedNotNull row
-            val c = row.chunks.toMutableList()
-            // 番号と親番号は行の通しなので、後ろを 1 つ詰める
-            for (column in if (c[0] == "Rectangle") listOf(1, 5) else listOf(0, 4)) {
-                val n = c.getOrNull(column)?.toIntOrNull() ?: continue
-                if (n > own) c[column] = "${n - 1}"
-            }
-            CsvCodec.CsvRow(c)
-        }
-        return Outcome(doc.copy(figureRows = next), null)
+        val figures = CsvCodec.figures(doc)
+        return Outcome(CsvCodec.withFigures(doc, figures - figureOf(figures, number, trilist)), null)
     }
 
     /** 三角形 (隅切り) の先に付いた、幅より延長が短い四角。路線が変わっていて、付いているのは横腹とみる。 */
@@ -150,10 +138,10 @@ object MixedEdit {
         fun moved(side: Int) = (side - shape.ownSide + own + 8) % 4
         val children = MixedShapes.of(doc, trilist).all.filter { it.node.a?.mynumber == shape.mynumber }
         if (children.any { moved(connection(it).first) == 0 }) return null
-        val rows = numbering(doc)
+        val figures = CsvCodec.figures(doc)
         val next = doc.figureRows.toMutableList()
         fun edit(number: Int, change: (MutableList<String>) -> Unit) {
-            val i = rows[rowNumber(rows, number, trilist) - 1].first
+            val i = figures.indexOf(figureOf(figures, number, trilist))
             next[i] = CsvCodec.CsvRow(next[i].chunks.toMutableList().also(change))
         }
         edit(shape.mynumber) { c ->
@@ -179,7 +167,7 @@ object MixedEdit {
         // 脚の長さは幅で変わるので、先の図形まで順に伝える
         repeat(doc.figureRows.size) {
             val mixed = MixedShapes.of(current, trilist)
-            val rows = numbering(current)
+            val figures = CsvCodec.figures(current)
             val next = current.figureRows.toMutableList()
             var changed = false
             for (shape in mixed.all) {
@@ -187,7 +175,7 @@ object MixedEdit {
                 val (side, cp) = connection(shape)
                 if (cp.type != 0) continue
                 val edge = edgeLength(parent, side) ?: continue
-                val index = rows[rowNumber(rows, shape.mynumber, trilist) - 1].first
+                val index = figures.indexOf(figureOf(figures, shape.mynumber, trilist))
                 val turned = shape is Rectangle && shape.ownSide != 0
                 val column = if (turned) 2 else if (shape is Rectangle) 3 else 1
                 val length = if (turned) (shape as Rectangle).height.toFloat() else edge
@@ -203,8 +191,8 @@ object MixedEdit {
         return current
     }
 
-    /** 行の列を書く。だめなら理由を返す。[was] は直す前の図形。 */
-    private fun write(c: MutableList<String>, line: Line, parent: CycleShape?, parentRow: Int, was: CycleShape?): Error? {
+    /** 行の列を書く。だめなら理由を返す。[was] は直す前の図形。番号と親番号は [CsvCodec.withFigures] が入れる。 */
+    private fun write(c: MutableList<String>, line: Line, parent: CycleShape?, was: CycleShape?): Error? {
         val trapezoid = c[0] == "Rectangle"
         if (listOf(line.a, line.b, line.c).any { it < 0.1f || !it.isFinite() }) return Error.SIZE
         if (!trapezoid && (line.a + line.b <= line.c || line.b + line.c <= line.a || line.c + line.a <= line.b)) return Error.TRIANGLE
@@ -233,10 +221,10 @@ object MixedEdit {
         }
         if (trapezoid) {
             put(2, text(line.b)); put(3, text(line.a)); put(4, text(line.c))
-            put(5, "$parentRow"); put(6, "$side"); put(8, if (parent is Rectangle) "1" else "0"); put(9, "$type"); put(10, line.name)
+            if (parent == null) put(5, "-1"); put(6, "$side"); put(8, if (parent is Rectangle) "1" else "0"); put(9, "$type"); put(10, line.name)
             if (type != 0 && "$lcr" != c[7]) put(19, "$lcr") else if (c.size > 19) c[19] = ""
         } else {
-            put(1, text(line.a)); put(2, text(line.b)); put(3, text(line.c)); put(4, "$parentRow")
+            put(1, text(line.a)); put(2, text(line.b)); put(3, text(line.c)); if (parent == null) put(4, "-1")
             put(5, "${if (parent == null) -1 else if (parent is Rectangle) side else ConnCode.fromParts(side, type, lcr)}"); put(6, line.name)
             if (type != 0) { put(17, "$side"); put(18, "$type"); put(19, "$lcr") }
             else for (i in 17..19) if (c.size > i) c[i] = ""
@@ -246,12 +234,8 @@ object MixedEdit {
 
     private fun text(v: Float) = v.formattedString(2).trim()
 
-    /** 図形の行の (figureRows の位置, 一覧の番号)。並びが行の通し番号。 */
-    private fun numbering(doc: CsvCodec.CsvDoc) = CsvCodec.figurePositions(doc)
-
-    private fun rowNumber(rows: List<Pair<Int, Int?>>, number: Int, trilist: TriangleList): Int {
-        if (number <= trilist.size()) return rows.indexOfFirst { it.second == number } + 1
-        var left = number - trilist.size()
-        return rows.indexOfFirst { it.second == null && --left == 0 } + 1
-    }
+    /** 画面の番号 [number] の図形の行。一覧の三角形の後に、図になる残りの図形が行の順で続く ([MixedShapes.of] と同じ)。 */
+    private fun figureOf(figures: List<CsvCodec.Figure>, number: Int, trilist: TriangleList): CsvCodec.Figure =
+        if (number <= trilist.size()) figures.first { it.listNumber == number }
+        else figures.filter { it.drawn && it.listNumber == null }[number - trilist.size() - 1]
 }

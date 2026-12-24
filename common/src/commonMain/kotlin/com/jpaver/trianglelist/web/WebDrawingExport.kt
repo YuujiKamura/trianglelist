@@ -183,7 +183,7 @@ object WebDrawingExport {
         val doc = CsvCodec.parse(csv)
         val trilist = readForExport(csv)
         val mixedDxf = CsvCodec.buildMixed(doc, trilist, 1f)
-        WebOverrides.applyJson(mixedDxf, overridesJson)
+        WebOverrides.applyJson(mixedDxf, overridesJson, CsvCodec.drawnRows(doc))
         trilist.arrangePointNumbers()
         val writer = DxfFileWriter(trilist, conventions = conventions).apply {
             dedlist_ = dedsForExport(csv)
@@ -245,7 +245,7 @@ object WebDrawingExport {
         val doc = CsvCodec.parse(csv)
         val trilist = readForExport(csv)
         val mixed = CsvCodec.buildMixed(doc, trilist, 1f)
-        WebOverrides.applyJson(mixed, overridesJson)
+        WebOverrides.applyJson(mixed, overridesJson, CsvCodec.drawnRows(doc))
         return CsvCodec.serialize(CsvCodec.bakeMixed(mixed, doc, trilist.angle, trilist.scale))
     }
 

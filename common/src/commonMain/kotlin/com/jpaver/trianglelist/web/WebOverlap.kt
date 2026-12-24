@@ -27,7 +27,7 @@ object WebOverlap {
         val effScale = if (scale > 0f) scale else 1f
         val textSize = WebPrimitiveRenderer.DEFAULT_TEXT_SIZE * sizeRatio * effScale
         val mixed = CsvCodec.buildMixed(doc, trilist, effScale)
-        WebOverrides.applyJson(mixed, overridesJson)
+        WebOverrides.applyJson(mixed, overridesJson, CsvCodec.drawnRows(doc))
         Triple(mixed, textSize, effScale to trilist.sokutenListVector)
     }
 

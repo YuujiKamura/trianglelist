@@ -57,6 +57,15 @@ object WebOverrides {
     fun applyJson(list: EditList<CycleShape>, overridesJson: String) =
         apply(list, parse(overridesJson))
 
+    /** UI の番号は行の番号。[rows] は [list] の図形ごとの行の番号 (使えない行があると並びの順とずれる)。 */
+    fun applyJson(list: EditList<CycleShape>, overridesJson: String, rows: List<Int>) {
+        val o = parse(overridesJson)
+        apply(list, Overrides(
+            o.dims.map { it.copy(tri = rows.indexOf(it.tri) + 1) },
+            o.numbers.map { it.copy(tri = rows.indexOf(it.tri) + 1) },
+        ))
+    }
+
     fun parse(json: String): Overrides {
         if (json.isBlank()) return Overrides()
         val dims = objectsIn(arrayAfterKey(json, "dims")).mapNotNull { obj ->

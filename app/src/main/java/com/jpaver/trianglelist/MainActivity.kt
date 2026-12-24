@@ -3932,7 +3932,6 @@ class MainActivity : AppCompatActivity(),
             if (!restoring) showToast(getString(R.string.csv_no_shapes))
             return false
         }
-        if (restoring && !doc.hasRectangles && trilist.size() != doc.figureRows.size) return false
         val dedlist = CsvCodec.buildDeductions(doc, viewscale)
 
         if (!restoring) {

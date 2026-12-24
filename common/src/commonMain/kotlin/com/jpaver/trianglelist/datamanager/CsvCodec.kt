@@ -139,7 +139,7 @@ object CsvCodec {
             // user 確定 2026-06-16「親がどうとかでデータ型を分けるな、 トライトラップとか排除しろ」
             // ── Triangle 行は parent (混在通し番号) で親種別を解決する 1 種類のみ。
             // CSV タグは Rectangle のみ、 TriTrap タグは完全廃止 (後方互換も切る)。
-            // どの行が一覧に入り、親がどの図形かは resolveFigures が決める。
+            // どの行が一覧に入り、親がどの図形かは figures が決める。
             figureRows.add(CsvRow(chunks))
         }
         return CsvDoc(preLines, listAngle, postLines, dedRows, textSize, listScale, figureRows, textSizeMm)
@@ -166,62 +166,135 @@ object CsvCodec {
         return sb.toString()
     }
 
-    /** 図形の行 1 つの読み方。[listNumber] は一覧 (TriangleList) の中の番号で、一覧に入らない図形は null。 */
-    private class Figure(val row: CsvRow, val listNumber: Int?, var parent: Figure?) {
+    /**
+     * 図形の行 1 つの読み方。figureRows の行と 1 対 1 で、同じ並び。
+     * [number] は開いたファイルでの行の番号 (親番号が指す番号)。番号に数えない行は null。
+     * [listNumber] は一覧 (TriangleList) の中の番号で、一覧に入らない図形は null。
+     * [drawn] が false の行は使えない (長さがだめ・閉じない・親がそういう行)。図形にはならないが、
+     * 番号には数え、行も残す。
+     */
+    internal class Figure(var row: CsvRow, var parent: Figure?, val listNumber: Int? = null, val number: Int? = null, var drawn: Boolean = true) {
         val isRectangle get() = row.chunks.firstOrNull() == "Rectangle"
         val parentColumn get() = if (isRectangle) 5 else 4
         val numberColumn get() = if (isRectangle) 1 else 0
+
+        /** 親の三角形から順につながっていて、一覧に入るはずの三角形 (使えない行も含む)。 */
+        internal var inTriangles = false
+
+        /** 台形の無い文書で番号に数えるか。 */
+        internal var counted = true
+
+        /** 一覧の三角形の長さ (A が 0 の行は親の辺の長さ)。 */
+        internal var lengths: List<Float> = emptyList()
     }
 
-    private fun hasRectangle(rows: List<CsvRow>) = rows.any { it.chunks.firstOrNull() == "Rectangle" }
+    private fun hasRectangle(figures: List<Figure>) = figures.any { it.isRectangle }
 
-    /** 行と、その行の図形 (図形に数えない行は null) と、図形の行の通し番号。 */
-    private fun rowsWithFigures(rows: List<CsvRow>, figures: List<Figure>): List<Triple<CsvRow, Figure?, Int>> {
-        var i = 0
-        return rows.map { row ->
-            if (figures.getOrNull(i)?.row === row) Triple(row, figures[i++], i) else Triple(row, null, 0)
-        }
+    /** 三角形の行のつなぎ方。完全形式 (列17-19 = cp.side/type/lcr) があれば優先する。分からない接続コードは null。 */
+    private fun connParam(c: List<String>, conn: Int, lengthA: Float): ConnParam? {
+        val (side, type, lcr) = (17..19).map { c.getOrNull(it)?.toIntOrNull() }
+        return if (side != null && type != null && lcr != null) ConnParam(side, type, lcr, lengthA)
+        else ConnCode.toConnParam(conn, lengthA)
     }
 
     /**
-     * 行の親番号の読み方はここだけで決める。親番号は図形の行の通し番号 (台形も数える)。
+     * 行の番号・親・一覧の番号・使えるかは、ここだけで決める。読む・組む・書く・直す・消すは全部この結果に従う。
+     * 親番号は図形の行の通し番号 (台形も、使えない行も数える)。
      * 一覧に入るのは、独立の三角形と、一覧の三角形につながる三角形。台形と、台形から先の三角形は入らない。
-     * 台形の無い文書では、親が見つからない行を番号に数えない (昔からの一覧の中の番号のまま)。
-     * 長さの読めない行は図形に数えない。
+     * 台形の無い文書では、親が見つからない行だけは番号に数えない (昔からの読み方)。
      */
-    private fun resolveFigures(rows: List<CsvRow>): List<Figure> {
-        val hasRectangle = hasRectangle(rows)
+    internal fun figures(doc: CsvDoc): List<Figure> {
+        val rows = doc.figureRows
+        val hasRectangle = rows.any { it.chunks.firstOrNull() == "Rectangle" }
         val figures = mutableListOf<Figure>()
         val numbered = mutableListOf<Figure>()
-        val listed = mutableListOf<Figure>()
+        val triangles = mutableListOf<Figure>()
         val forward = mutableListOf<Pair<Figure, Int>>()
-        for (row in rows) {
+        var listed = 0
+        fun lengthsOf(row: CsvRow) = (if (row.chunks[0] == "Rectangle") 2..4 else 1..3).map { row.chunks.getOrNull(it)?.toFloatOrNull() }
+        for ((i, row) in rows.withIndex()) {
             val c = row.chunks
-            val isRectangle = c.firstOrNull() == "Rectangle"
-            val lengths = if (isRectangle) 2..4 else 1..3
-            if (lengths.any { c.getOrNull(it)?.toFloatOrNull() == null }) continue
-            val number = c.getOrNull(if (isRectangle) 5 else 4)?.toIntOrNull() ?: -1
+            val isRectangle = c[0] == "Rectangle"
+            val read = lengthsOf(row)
+            val parentNumber = c.getOrNull(if (isRectangle) 5 else 4)?.toIntOrNull() ?: -1
             val conn = if (isRectangle) 1 else c.getOrNull(5)?.toIntOrNull() ?: -1
-            val alone = number < 1 || conn < 1
-            val counted = if (alone) null else numbered.getOrNull(number - 1)
-            val inList = !isRectangle && (alone || counted?.listNumber != null)
+            val alone = parentNumber < 1 || conn < 1
+            val counted = if (alone) null else numbered.getOrNull(parentNumber - 1)
+            val inTriangles = !isRectangle && (alone || counted?.inTriangles == true)
             // 一覧に入らない行は、数えない行も含めた並びで親を探す (昔の buildMixed と同じ)
-            val parent = counted ?: if (alone) null else figures.getOrNull(number - 1)
-            val figure = Figure(row, if (inList) listed.size + 1 else null, parent)
-            if (inList) listed.add(figure)
-            if (isRectangle && !alone && parent == null) forward.add(figure to number)
-            if (hasRectangle || inList) numbered.add(figure)
+            val parent = counted ?: if (alone) null else figures.getOrNull(parentNumber - 1)
+
+            val unread = read.any { it == null }
+            var lengths = if (unread) emptyList() else read.filterNotNull()
+            var sound = !unread && lengths.all { it.isFinite() }
+            if (sound && isRectangle) sound = lengths.all { it > 0f }
+            else if (sound && (inTriangles || parent == null)) {
+                val cp = if (counted == null) null else connParam(c, conn, lengths[0])
+                if (counted != null && cp == null) sound = false
+                if (cp != null && cp.type == 0 && lengths[0] == 0f && cp.side in 1..2)
+                    lengths = listOf(counted!!.lengths.getOrElse(cp.side) { 0f }) + lengths.drop(1)
+                val (a, b, d) = lengths
+                sound = sound && a > 0f && b > 0f && d > 0f && a + b > d && b + d > a && d + a > b
+            } else if (sound) sound = lengths[0] >= 0f && lengths[1] > 0f && lengths[2] > 0f // A は台形の辺の長さになる
+
+            // 前の版は、台形の無い文書で長さの読めない行を番号に数えずに保存した。次の行の番号で見分ける
+            val skipped = !hasRectangle && unread &&
+                rows.drop(i + 1).firstOrNull { r -> lengthsOf(r).none { it == null } }?.number == numbered.size + 1
+            val isNumbered = hasRectangle || (inTriangles && !skipped)
+            val drawn = sound && parent?.drawn != false
+            val figure = Figure(
+                row, parent, if (inTriangles && drawn) ++listed else null, if (isNumbered) numbered.size + 1 else null, drawn,
+            )
+            figure.inTriangles = inTriangles
+            figure.counted = inTriangles
+            figure.lengths = lengths
+            if (inTriangles) triangles.add(figure)
+            if (isRectangle && !alone && parent == null) forward.add(figure to parentNumber)
+            if (isNumbered) numbered.add(figure)
             figures.add(figure)
         }
         // 旧形式: 接続先の三角形より前に書かれた台形は、一覧の中の番号で親を指す
-        for ((figure, number) in forward) figure.parent = listed.getOrNull(number - 1)
+        for ((figure, number) in forward) figure.parent = triangles.getOrNull(number - 1)
+        if (forward.isNotEmpty()) for (f in figures) if (f.parent?.drawn == false) f.drawn = false
         return figures
     }
 
-    /** 図形の行ごとの (figureRows の位置, 一覧の番号。一覧の外なら null)。並び順が行の通し番号。 */
-    internal fun figurePositions(doc: CsvDoc): List<Pair<Int, Int?>> =
-        rowsWithFigures(doc.figureRows, resolveFigures(doc.figureRows)).withIndex()
-            .mapNotNull { (i, r) -> r.second?.let { i to it.listNumber } }
+    /** [figures] を書く時の行の番号。[figures] の読み方と同じ数え方。 */
+    private fun rowNumbers(figures: List<Figure>): Map<Figure, Int> =
+        (if (hasRectangle(figures)) figures else figures.filter { it.counted }).withIndex().associate { (i, f) -> f to i + 1 }
+
+    /** 行の番号と親番号を [numbers] に合わせる。ほかの列には触らない。 */
+    private fun renumbered(f: Figure, numbers: Map<Figure, Int>): CsvRow {
+        val number = numbers[f] ?: return f.row
+        val chunks = f.row.chunks.toMutableList()
+        fun put(column: Int, value: Int) {
+            while (chunks.size <= column) chunks.add("")
+            chunks[column] = "$value"
+        }
+        if (f.number != number && (f.number == null || chunks.getOrNull(f.numberColumn)?.toIntOrNull() != null)) put(f.numberColumn, number)
+        val parent = f.parent
+        val parentNumber = numbers[parent]
+        val written = chunks.getOrNull(f.parentColumn)?.toIntOrNull() ?: -1
+        when {
+            // 親の図形が無い、または消えた台形は独立にする (後から来た別の図形へつながらないように)
+            parentNumber == null && (parent != null || f.isRectangle) ->
+                if (written >= 1) { put(f.parentColumn, -1); put(f.parentColumn + 1, 0) }
+            // 親の無い三角形は、どの行も指さない番号 (自分より前に無い番号) のままにする
+            parentNumber == null -> if (written in 1 until number && (chunks.getOrNull(f.parentColumn + 1)?.toIntOrNull() ?: -1) >= 1) put(f.parentColumn, number)
+            // 親が後ろにある旧形式は一覧の中の番号なので、そのまま
+            parentNumber < number -> put(f.parentColumn, parentNumber)
+        }
+        return CsvRow(chunks)
+    }
+
+    /** [doc] の図形の行を [figures] にする。番号と親番号は新しい並びに合わせる。 */
+    internal fun withFigures(doc: CsvDoc, figures: List<Figure>): CsvDoc {
+        val numbers = rowNumbers(figures)
+        return doc.copy(figureRows = figures.map { renumbered(it, numbers) })
+    }
+
+    /** 図になる行の番号 (figureRows の 1 からの位置)。[buildMixed] の並びと 1 対 1。 */
+    fun drawnRows(doc: CsvDoc): List<Int> = figures(doc).withIndex().filter { it.value.drawn }.map { it.index + 1 }
 
     /**
      * CsvDoc → TriangleList。figureRows を走査して三角形のみを構築する。
@@ -240,36 +313,17 @@ object CsvCodec {
 
         // phase 1: 幾何構築 (CsvLoader.buildTriangle と同じ分岐)
         // 一覧に入る行だけを組む (台形と、台形から先の三角形は buildMixed() が扱う)
-        for (figure in resolveFigures(doc.figureRows)) {
+        for (figure in figures(doc)) {
             if (figure.listNumber == null) continue
-            val row = figure.row
-            val c = row.chunks
-            val lengthA = c.getOrNull(1)?.toFloatOrNull() ?: continue
-            val lengthB = c.getOrNull(2)?.toFloatOrNull() ?: continue
-            val lengthC = c.getOrNull(3)?.toFloatOrNull() ?: continue
-            val parent = c.getOrNull(4)?.toIntOrNull() ?: -1
+            val c = figure.row.chunks
+            val (lengthA, lengthB, lengthC) = (1..3).map { c[it].toFloat() }
             val conn = c.getOrNull(5)?.toIntOrNull() ?: -1
-
-            if (conn < 1 || parent < 1) {
-                trilist.add(Triangle(lengthA, lengthB, lengthC, PointXY(0f, 0f), 180f), true)
-            } else {
-                val parentInList = figure.parent?.listNumber ?: continue
-                if (parentInList > trilist.size()) continue
-                val ptri = trilist.getBy(parentInList)
-                // 完全形式 (列17-19 = cp.side/type/lcr) があれば優先 (CsvLoader.readCParamSafe と同形)
-                val cpSide = c.getOrNull(17)?.toIntOrNull()
-                val cpType = c.getOrNull(18)?.toIntOrNull()
-                val cpLcr = c.getOrNull(19)?.toIntOrNull()
-                val cp = if (cpSide != null && cpType != null && cpLcr != null) {
-                    ConnParam(cpSide, cpType, cpLcr, lengthA)
-                } else {
-                    ConnCode.toConnParam(conn, lengthA) ?: continue
-                }
-                trilist.add(Triangle(ptri, cp, lengthB, lengthC), true)
-            }
-            val tri = trilist.getBy(trilist.size())
-            tri.connectionSide = if (parent < 1 && conn >= 1) 0 else conn
-            built.add(row to tri)
+            val parent = figure.parent
+            val tri = if (parent == null) Triangle(lengthA, lengthB, lengthC, PointXY(0f, 0f), 180f)
+            else Triangle(trilist.getBy(parent.listNumber!!), connParam(c, conn, lengthA)!!, lengthB, lengthC)
+            trilist.add(tri, true)
+            tri.connectionSide = if (parent == null && conn >= 1) 0 else conn
+            built.add(figure.row to tri)
         }
 
         // phase 2: 手動配置・メタの復元 (CsvLoader.finalizeBuildTriangle と同項目)
@@ -300,7 +354,8 @@ object CsvCodec {
         val sf = if (scale > 0f) scale else 1f
         val built = mutableMapOf<Figure, CycleShape>()
 
-        for (figure in resolveFigures(doc.figureRows)) {
+        for (figure in figures(doc)) {
+            if (!figure.drawn) continue
             val c = figure.row.chunks
             fun append(obj: CycleShape) {
                 mixed.add(obj)
@@ -311,11 +366,7 @@ object CsvCodec {
             when (c.firstOrNull()) {
                 "Rectangle" -> {
                     val num = c.getOrNull(1)?.toIntOrNull() ?: -1
-                    // 0 以下の寸法は図形にならない (負の延長が正の面積として足されていた)
-                    fun size(i: Int) = c.getOrNull(i)?.toFloatOrNull()?.takeIf { it > 0f }
-                    val height = size(2) ?: continue
-                    val widthA = size(3) ?: continue
-                    val widthB = size(4) ?: continue
+                    val (height, widthA, widthB) = (2..4).map { c[it].toFloat() }
                     val parent = c.getOrNull(5)?.toIntOrNull() ?: -1
                     val side = c.getOrNull(6)?.toIntOrNull() ?: 0
                     val align = c.getOrNull(7)?.toIntOrNull() ?: 0
@@ -334,9 +385,7 @@ object CsvCodec {
                     append(rect)
                 }
                 else -> {
-                    val lengthA = c.getOrNull(1)?.toFloatOrNull() ?: continue
-                    val lengthB = c.getOrNull(2)?.toFloatOrNull() ?: continue
-                    val lengthC = c.getOrNull(3)?.toFloatOrNull() ?: continue
+                    val (lengthA, lengthB, lengthC) = (1..3).map { c[it].toFloat() }
                     val parent = c.getOrNull(4)?.toIntOrNull() ?: -1
                     val conn = c.getOrNull(5)?.toIntOrNull() ?: -1
 
@@ -605,46 +654,19 @@ object CsvCodec {
         // 完全に再構築する。original.figureRows を件数の基準にしない — 2026-08-13 発見のバグ
         // (original を map しているだけだと trilist が育っても新規行が append されず消える) の修正。
         // 台形と、台形から先の三角形は一覧の管轄外なので、元の並びのまま引き継ぐ。
-        val figures = resolveFigures(original.figureRows)
         // 一覧が縮んで対応を失った行は引き継がない。一覧に増えた分は末尾に足す。
-        val kept = figures.filter { it.listNumber == null || it.listNumber <= trilist.size() }
-        val added = figures.count { it.listNumber != null } + 1..trilist.size()
-
-        // 一覧の三角形は一覧の中の番号で親を持つ。行の通し番号に直して書く。
-        // 台形の無い文書の番号は一覧の中の番号のまま (resolveFigures と同じ数え方)。
-        val hasRectangle = hasRectangle(original.figureRows)
-        val numbered = if (hasRectangle) kept else kept.filter { it.listNumber != null }
-        val rowNumber = numbered.withIndex().associate { (i, f) -> f to i + 1 }
-        val listToRow = numbered.filter { it.listNumber != null }.associate { it.listNumber!! to rowNumber.getValue(it) } +
-            added.withIndex().associate { (i, n) -> n to numbered.size + i + 1 }
-        val oldNumber = (if (hasRectangle) figures else emptyList()).withIndex().associate { (i, f) -> f to i + 1 }
-        fun listedRow(n: Int): CsvRow {
+        val before = figures(original)
+        val figures = before.filter { it.listNumber == null || it.listNumber <= trilist.size() } +
+            (before.count { it.listNumber != null } + 1..trilist.size()).map { Figure(CsvRow(emptyList()), null, it) }
+        // 一覧の三角形は一覧の中の番号で親を持つ。行の番号に直して書く。
+        val numbers = rowNumbers(figures)
+        val listToRow = figures.filter { it.listNumber != null }.associate { it.listNumber!! to numbers.getValue(it) }
+        val newFigureRows = figures.map { f ->
+            val n = f.listNumber ?: return@map renumbered(f, numbers)
             val t = trilist.getBy(n)
-            val number = listToRow.getValue(n)
-            return rowForTriangle(t, if (number == n) t.mynumber else number, listToRow[t.parentnumber] ?: t.parentnumber)
+            val number = numbers.getValue(f)
+            rowForTriangle(t, if (number == n) t.mynumber else number, listToRow[t.parentnumber] ?: t.parentnumber)
         }
-        fun keptRow(f: Figure): CsvRow {
-            val number = rowNumber[f] ?: return f.row
-            val chunks = f.row.chunks.toMutableList()
-            if (oldNumber[f] != number && chunks[f.numberColumn].toIntOrNull() != null) chunks[f.numberColumn] = "$number"
-            val parent = f.parent ?: return CsvRow(chunks)
-            val parentNumber = rowNumber[parent]
-            when {
-                // 親の三角形が消えた台形は独立にする (別の図形へつなぎ替えない)
-                parentNumber == null -> { chunks[f.parentColumn] = "-1"; chunks[f.parentColumn + 1] = "0" }
-                // 親が後ろにある旧形式は一覧の中の番号なので、そのまま
-                parentNumber < number -> chunks[f.parentColumn] = "$parentNumber"
-            }
-            return CsvRow(chunks)
-        }
-        val newFigureRows = rowsWithFigures(original.figureRows, figures).mapNotNull { (row, f, _) ->
-            when {
-                f == null -> row // 長さの読めない行も消さない
-                f.listNumber == null -> keptRow(f)
-                f.listNumber <= trilist.size() -> listedRow(f.listNumber)
-                else -> null
-            }
-        } + added.map(::listedRow)
         // dedRows は素通し。B04a: listScale を trilist.scale から取得して named field に書き込む。
         return CsvDoc(
             original.preLines, trilist.angle, original.postLines, original.dedRows, original.textSize,
@@ -660,12 +682,16 @@ object CsvCodec {
      * Web UI の override を CSV 行へ戻す経路ではこちらを使う。
      */
     fun bakeMixed(list: EditList<CycleShape>, original: CsvDoc, listAngle: Float?, listScale: Float?): CsvDoc {
-        val figures = resolveFigures(original.figureRows)
-        val hasRectangle = hasRectangle(original.figureRows)
-        val newFigureRows = rowsWithFigures(original.figureRows, figures).map { (row, figure, position) ->
-            if (figure == null) return@map row
+        val figures = figures(original)
+        val numbers = rowNumbers(figures)
+        var position = 0
+        val newFigureRows = figures.map { figure ->
+            // 使えない行は図形が無いので、番号だけ合わせて残す
+            if (!figure.drawn) return@map renumbered(figure, numbers)
+            val row = figure.row
+            position++
             val obj = if (position <= list.size()) list.get(position) else null
-            if (row.chunks.firstOrNull() == "Rectangle") {
+            if (figure.isRectangle) {
                 if (obj is Rectangle) {
                     val number = row.chunks.getOrNull(1)?.toIntOrNull() ?: obj.mynumber
                     rowForRectangle(obj, number)
@@ -673,9 +699,10 @@ object CsvCodec {
                     row
                 }
             } else {
-                val number = row.chunks.firstOrNull()?.toIntOrNull()
-                // 一覧の三角形が持つ親は一覧の中の番号なので、台形のある文書では元の行の番号を使う
-                val parent = if (hasRectangle && figure.parent != null) row.chunks[4].toInt() else null
+                val newNumber = numbers[figure]
+                val number = if (newNumber != null && newNumber != figure.number) newNumber else row.chunks.firstOrNull()?.toIntOrNull()
+                // 一覧の三角形が持つ親は一覧の中の番号なので、行の番号に直す
+                val parent = numbers[figure.parent]
                 if (obj is Triangle) rowForTriangle(obj, number ?: obj.mynumber, parent ?: obj.parentnumber, figure.parent?.isRectangle == true) else row
             }
         }

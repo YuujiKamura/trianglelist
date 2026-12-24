@@ -38,7 +38,7 @@ class MixedShapes(val rectangles: List<Rectangle>, val triangles: List<Triangle>
 
     /** [parent] に直接つながっている図形があるか。 */
     fun isAttachedTo(parent: CycleShape): Boolean =
-        rectangles.any { it.nodeA === parent } || triangles.any { it.nodeA === parent }
+        all.any { it.node.a === parent }
 
     companion object {
         val EMPTY = MixedShapes(emptyList(), emptyList())

@@ -344,7 +344,7 @@ object SketchText {
         val list = CsvCodec.build(doc)
         var turned = false
         for ((row, way) in roadway) {
-            val listed = CsvCodec.figurePositions(doc).take(row).count { it.second == null }
+            val listed = CsvCodec.figures(doc).take(row).count { it.drawn && it.listNumber == null }
             val number = list.size() + listed
             val shape = MixedShapes.of(doc, list).numbered(number) ?: continue
             if (way == "縦" || (way != "横" && !MixedEdit.looksTurned(shape))) continue
