@@ -18,7 +18,7 @@ val rules_triangle = listOf(
     ValidationRule({ it.a + it.b <= it.c }, "Invalid!! : C > A + B"),
     ValidationRule({ it.b + it.c <= it.a }, "Invalid!! : A > B + C"),
     ValidationRule({ it.c + it.a <= it.b }, "Invalid!! : B > C + A"),
-    ValidationRule({ it.pn < 1 && it.number != 1 }, "Invalid!! : number of parent"),
+    ValidationRule({ (it.pn < 1 && it.number != 1) || it.pn >= it.number }, "Invalid!! : number of parent"),
     ValidationRule({ it.pl < 1 && it.number != 1 }, "Invalid!! : connection in parent")
 )
 

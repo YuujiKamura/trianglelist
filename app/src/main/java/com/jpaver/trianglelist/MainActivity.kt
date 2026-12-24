@@ -2655,14 +2655,14 @@ class MainActivity : AppCompatActivity(),
                     showToast("Cannot edit: The list is empty. Add a triangle first.")
                     return // Exit early
                 }
-                resetTrianglesBy( inputLineEdit )
+                if (!resetTrianglesBy( inputLineEdit )) return
                 if (currentDoc.hasRectangles) currentDoc = MixedEdit.followParents(figureDoc(), trianglelist)
                 showToast("Rewrite Triangle")
             }
             strAddLineC.isEmpty() -> return
             else -> {
                 val wasInitial = trianglelist.size() == 1
-                addTriangleBy( inputLineAdd )
+                if (!addTriangleBy( inputLineAdd )) return
                 if (wasInitial) {
                     myview.stopEdgePulse()
                     showToast(getString(R.string.triangle_added))
@@ -2860,10 +2860,11 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun addTriangleBy(params: InputParameter) : Boolean {
-        if ( isParamsValid( params ) ) {
+        val addParams = params.copy(number = trianglelist.size() + 1)
+        if ( isParamsValid( addParams ) ) {
 
             trilistSaving( trianglelist )
-            trilistAdd( params, trianglelist )
+            trilistAdd( addParams, trianglelist )
             setUI()
 
             return true

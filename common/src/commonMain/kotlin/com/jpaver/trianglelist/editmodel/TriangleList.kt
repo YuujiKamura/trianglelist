@@ -748,11 +748,17 @@ open class TriangleList : EditList<Triangle> {
 
     fun resetFromParam(prms: InputParameter): Boolean {
         val ci = prms.number - 1
+        if (ci !in trilist.indices) return false
         val tri = trilist[ci]
 
-        // 親番号が書き換わっている時は入れ替える。ただし現在のリストの範囲外の番号は除く。
+        // 1 番は親を持たず (pn <= 0)、2 番以降は自分より前の番号 (1 until number) のみ親にできる。
+        // 既に独立している 2 番以降の三角形を独立のまま編集する場合 (pn <= 0) は許可する。
         val pn = prms.pn
-        if (pn != tri.parentnumber && pn < trilist.size && pn > 0) tri.setNode(
+        val validParent = if (prms.number == 1) pn <= 0
+            else pn in 1 until prms.number || (pn <= 0 && tri.parentnumber <= 0)
+        if (!validParent) return false
+
+        if (pn != tri.parentnumber && pn > 0) tri.setNode(
             trilist[pn - 1],
             0
         )
@@ -844,6 +850,7 @@ open class TriangleList : EditList<Triangle> {
     }
 
     fun replace(number: Int, pnum: Int): Boolean {
+        if (number !in 2..trilist.size || pnum !in 1 until number) return false
         val me = trilist[number - 1]
         val pr = trilist[pnum - 1]
         me.setOn(pr, me.connectionSide, me.length[0], me.length[1], me.length[2])
