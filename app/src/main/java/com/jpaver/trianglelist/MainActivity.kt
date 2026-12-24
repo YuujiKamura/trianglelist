@@ -3277,7 +3277,7 @@ class MainActivity : AppCompatActivity(),
             } catch (e: IllegalStateException) {
                 Log.e("FileSave", "savePDF failed", e)
                 androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setMessage(getString(R.string.drawing_export_failed, "PDF", e.message ?: e.javaClass.simpleName))
+                    .setMessage(getString(R.string.drawing_export_failed, "PDF", exportFailureReason(e)))
                     .setPositiveButton(android.R.string.ok, null)
                     .show()
             }
@@ -3672,13 +3672,20 @@ class MainActivity : AppCompatActivity(),
         return checkDrawingExport(result, formatName)
     }
 
+    /** 画面に出す失敗の理由。例外の文は英語の内部情報なのでログにだけ残す。 */
+    private fun exportFailureReason(e: Exception): String = getString(when (e) {
+        is com.jpaver.trianglelist.datamanager.DxfLayoutException -> R.string.drawing_layout_failed
+        is IOException -> R.string.drawing_write_failed
+        else -> R.string.drawing_unexpected_failure
+    })
+
     private fun checkDrawingExport(result: ExportResult, format: String): Boolean {
         val error = when (result) {
             ExportResult.Success -> return true
             ExportResult.OutOfMemory -> getString(R.string.drawing_export_out_of_memory)
             is ExportResult.Failed -> {
                 Log.e("DrawingExport", "Export failed", result.cause)
-                result.cause.message ?: result.cause.javaClass.simpleName
+                exportFailureReason(result.cause)
             }
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
@@ -3754,7 +3761,7 @@ class MainActivity : AppCompatActivity(),
         } catch (e: IllegalStateException) {
             Log.e("FileSave", "savePdfToPrivate failed", e)
             androidx.appcompat.app.AlertDialog.Builder(this)
-                .setMessage(getString(R.string.drawing_export_failed, "PDF", e.message ?: e.javaClass.simpleName))
+                .setMessage(getString(R.string.drawing_export_failed, "PDF", exportFailureReason(e)))
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
         }

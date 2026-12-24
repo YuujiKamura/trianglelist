@@ -64,6 +64,16 @@ object PaperLayoutPlanner {
         STANDARD_SCALES.filter { it >= minDen && it <= maxDen }
 
     /**
+     * [den] で用紙に入らない時に、次に試す縮尺の分母 (小さい順)。1/2000 より先は 2500・3000・4000・5000・6000・10000・20000 と続ける。
+     * [geometryDen] は図形だけなら入る分母。文字は紙の上で同じ大きさのままなので、図形を十分小さくしても入らなければ打ち切る。
+     */
+    internal fun coarserScales(den: Double, geometryDen: Double): Sequence<Double> =
+        (STANDARD_SCALES.asSequence() + generateSequence(1000.0) { it * 10 }
+            .flatMap { unit -> sequenceOf(2.5, 3.0, 4.0, 5.0, 6.0, 10.0, 20.0).map { it * unit } })
+            .filter { it > den && it >= geometryDen }
+            .takeWhile { it <= max(STANDARD_SCALES.last(), geometryDen * 10) }
+
+    /**
      * @param modelPointsMm モデル空間の全頂点（mm 単位）。空の場合は用紙中央1枚を返す。
      * @param paper 出力用紙（mm 単位）。
      * @param requestedScaleDen 明示指定の縮尺分母（null の場合は自動選定）。
@@ -217,7 +227,7 @@ object PaperLayoutPlanner {
         if (!useAlignedAxis) {
             // 紙面有効領域内で、表題欄を避けて実フットプリント（図形＋全注記）が収まる最大の標準縮尺（最小分母）を選ぶ
             val candidates = (listOf(scaleDen) + singleSheetScales(scaleDen)).distinct()
-            for (den in candidates) {
+            for (den in candidates.asSequence() + coarserScales(candidates.last(), geomDen)) {
                 val placed = placeLabels(den)
                 val footprints = (modelPointsMm.map(::listOf) + placed.geometryOutlinesMm + placed.labelOutlinesMm)
                     .map { outline -> bounds(outline.map(::project)) }

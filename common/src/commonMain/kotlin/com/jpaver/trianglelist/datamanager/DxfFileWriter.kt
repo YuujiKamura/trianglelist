@@ -257,13 +257,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         val routed = work.mark()
         val route = if (isRoute) try {
-            planRoute(RouteFigures.of(routeTriangles), children, traps_, myDXFDedList, shift, upperTitle.bottom, requestedDen, arrangeSeams)
+            planRoute(RouteFigures.of(routeTriangles), children, traps_, myDXFDedList, shift, upperTitle.bottom, requestedDen, !hasMixed, arrangeSeams)
         } catch (e: DxfLayoutException) {
             // 帯は三角形で切るので、付いた台形の分だけ用紙を越えることがある。その時は 1 枚に収める。
             if (hasMixed) null else throw e
         } else if (hasMixed) try {
             mixedRouteFigures(trilistNumbered, children, upperTitle.bottom)
-                ?.let { planRoute(it, emptyList(), emptyList(), myDXFDedList, shift, upperTitle.bottom, requestedDen, arrangeSeams) }
+                ?.let { planRoute(it, emptyList(), emptyList(), myDXFDedList, shift, upperTitle.bottom, requestedDen, false, arrangeSeams) }
         } catch (_: DxfLayoutException) {
             null // 1 つで用紙を越える区間がある。1 枚に縮めれば収まる
         } else null
@@ -1268,6 +1268,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         triangleShift: PointXY,
         upperTitleBottom: Double,
         requestedDen: Double?,
+        /** 1 つで用紙を越える図形の帯だけ縮尺を下げる。false なら [DxfLayoutException] を投げる。 */
+        shrinkLongFigures: Boolean,
         arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>, Set<Int>?, Boolean) -> Unit,
     ): RouteOutput {
         val triangles = figures.shapes
@@ -1882,6 +1884,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val bands = groups.map { it.first }
                 val measured = done.toMutableMap()
                 val over = mutableSetOf<RouteSimpleLayout.Band>()
+                val coarser = mutableMapOf<RouteSimpleLayout.Band, Double>()
                 for ((scale, subset) in groups.filter { it.first !in done }.groupBy { it.second }) {
                     prepareScale(scale)
                     arrangeFor(bands)
@@ -1890,19 +1893,23 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         measured[band] = m
                         if (m.fits()) continue
                         if (band.indices.first == band.indices.last) {
-                            throw DxfLayoutException("Figure ${band.indices.first + 1} exceeds the sheet at 1/$scale")
-                        }
-                        over += band
+                            // 読みやすさの上限で用紙を越える長い図形は、その帯だけ小さく描く。台形入りの図は呼び出し側が 1 枚に収める。
+                            val outline = RouteSimpleLayout.rotateBounds(vertices[band.indices.first], band.angle)
+                            val geometryDen = PaperLayoutPlanner.minimumDen(outline.width * 1000, outline.height * 1000,
+                                area.right - area.left, area.top - area.bottom)
+                            coarser[band] = PaperLayoutPlanner.coarserScales(scale, geometryDen).firstOrNull()?.takeIf { shrinkLongFigures }
+                                ?: throw DxfLayoutException("Figure ${band.indices.first + 1} exceeds the sheet at 1/$scale")
+                        } else over += band
                     }
                 }
-                if (over.isEmpty()) return bands.map(measured::getValue)
+                if (over.isEmpty() && coarser.isEmpty()) return bands.map(measured::getValue)
                 routeResplits += over.size
                 exportWork.resplits += over.size
                 exportWork.resplitRounds++
                 return settle(groups.flatMap { pair ->
-                    if (pair.first !in over) listOf(pair)
+                    if (pair.first !in over) listOf(pair.first to (coarser[pair.first] ?: pair.second))
                     else RouteSimpleLayout.split(vertices, pair.first).map { it to pair.second }
-                }, measured - over)
+                }, measured - over - coarser.keys)
             }
             val cuts = RouteSimpleLayout.routeCuts(vertices, den, area, margin)
             if (requestedDen == null) {
@@ -1925,6 +1932,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val groups = if (mixed) RouteSimpleLayout.groupedCuts(vertices, limits, area, margin, conventions)
                 else cuts.map { it to den }
             val settled = settle(groups, emptyMap())
+            // 帯ごとに縮尺を下げた時は、いちばん大きく描いた帯の縮尺を図面の縮尺にする。下げなければ groups の最小と同じ。
+            val base = settled.minOf { it.scaleDen ?: den }
             val packingScales = RouteSimpleLayout.packingScales(wholeLimit, den, conventions)
             fun tryFitLastSpilledBand(items: List<RouteSimpleLayout.Measured>): List<RouteSimpleLayout.Measured>? {
                 if (conventions.singleBandPerSheet || items.size < 2) return null
@@ -1998,7 +2007,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             }
             val merged = if (requestedDen == null) tryFitLastSpilledBand(settled) else null
             if (mixed) {
-                val base = groups.minOf { it.second }
                 prepareScale(base)
                 return planWithDetailText(base, merged ?: settled)
             }
@@ -2010,21 +2018,21 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             // 縮尺が変わった帯だけ配置・サインをその帯の縮尺で作り直す (継ぎ目判定のため全帯を渡す)
             val allBands = fitted.map { it.band }
             val changedDens = if (merged != null) emptyList() else {
-                fitted.mapNotNull { it.scaleDen?.takeIf { d -> d != den } }.distinct()
+                fitted.indices.filter { fitted[it].scaleDen != settled[it].scaleDen }.mapNotNull { fitted[it].scaleDen }.distinct()
             }
             val remeasured = mutableMapOf<RouteSimpleLayout.Band, RouteSimpleLayout.Measured>()
             for (bandDen in changedDens) {
                 prepareScale(bandDen)
                 arrangeFor(allBands)
-                for (m in fitted) {
-                    if (m.scaleDen == bandDen) {
+                for ((i, m) in fitted.withIndex()) {
+                    if (m.scaleDen == bandDen && settled[i].scaleDen != bandDen) {
                         remeasured[m.band] = measure(m.band).copy(scaleDen = bandDen)
                     }
                 }
             }
-            if (changedDens.isNotEmpty()) prepareScale(den)
+            if (changedDens.isNotEmpty() || settled.any { it.scaleDen != den }) prepareScale(base)
             val adjusted = fitted.map { remeasured[it.band] ?: it }
-            return planWithDetailText(den, adjusted)
+            return planWithDetailText(base, adjusted)
         }
         val route = if (conventions.routePacking == RoutePacking.PACKED) {
             packedRoute().also { result ->
