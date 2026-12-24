@@ -26,11 +26,13 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowToast
 import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -43,7 +45,7 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = RobolectricDeviceQualifiers.Pixel5)
+@Config(qualifiers = "w384dp-h832dp-notround-night-450dpi")
 class MainActivityDesktopJourneyTest {
     @get:Rule
     val compose = createEmptyComposeRule()
@@ -66,12 +68,26 @@ class MainActivityDesktopJourneyTest {
 
     private data class QueuedAction(
         val action: WindowAction,
+        val receivedAtNs: Long = System.nanoTime(),
         val done: CountDownLatch = CountDownLatch(1),
     )
 
     @Test
     fun interactiveAndroidWindow() {
         assumeTrue(System.getenv("TRIANGLELIST_LIVE_ACTIVITY") == "1")
+        RuntimeEnvironment.setFontScale(0.85f)
+        runCatching {
+            android.animation.ValueAnimator::class.java
+                .getMethod("setDurationScale", Float::class.javaPrimitiveType)
+                .invoke(null, 1.0f)
+        }
+        val probeBmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        probeBmp.eraseColor(android.graphics.Color.argb(0xFF, 0x11, 0x22, 0x33))
+        val probeBuf = java.nio.ByteBuffer.allocate(4)
+        probeBmp.copyPixelsToBuffer(probeBuf)
+        probeBmp.recycle()
+        // frame.rgba pixel format is fixed to BGRA (B, G, R, A) for DXGI_FORMAT_B8G8R8A8_UNORM.
+        val isBitmapBgra = (probeBuf.get(0).toInt() and 0xFF) == 0x33
         val actions = LinkedBlockingQueue<QueuedAction>()
         val frame = AtomicReference<ByteArray?>(null)
         val latestSnapshot = AtomicReference<PngSnapshot?>(null)
@@ -216,15 +232,40 @@ class MainActivityDesktopJourneyTest {
         var rawCapacity = 0
         var cachedBitmap: Bitmap? = null
         var prevPixels: ByteArray? = null
+        var rawBgraScratch: ByteArray? = null
+        var lastToastCount = ShadowToast.shownToastCount()
+        var lastToastObj: android.widget.Toast? = ShadowToast.getLatestToast()
+        var activeToastText: String? = null
+        var toastUntilNs = 0L
+        val toastBgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(230, 50, 50, 50)
+        }
+        val toastTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        val animHandlerClass = runCatching { Class.forName("android.animation.AnimationHandler") }.getOrNull()
+        val animGetInstance = runCatching { animHandlerClass?.getDeclaredMethod("getInstance")?.apply { isAccessible = true } }.getOrNull()
+        val animDoFrame = runCatching {
+            animHandlerClass?.getDeclaredMethod("doAnimationFrame", Long::class.javaPrimitiveType)?.apply { isAccessible = true }
+        }.getOrNull()
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val looper = shadowOf(Looper.getMainLooper())
+                lateinit var liveActivity: MainActivity
+                scenario.onActivity { liveActivity = it }
+                org.robolectric.shadows.ShadowChoreographer.setPaused(true)
                 fun render(): Boolean {
                     var rendered = false
-                    scenario.onActivity { activity ->
+                    run {
+                        val activity = liveActivity
+                        runCatching {
+                            val h = animGetInstance?.invoke(null)
+                            if (h != null) animDoFrame?.invoke(h, SystemClock.uptimeMillis())
+                        }
                         val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
                         val view = (dialog?.window ?: activity.window).decorView
-                        if (view.width < 2 || view.height < 2) return@onActivity
+                        if (view.width < 2 || view.height < 2) return@run
                         val width = view.width / 2
                         val height = view.height / 2
                         val bitmap = cachedBitmap?.takeIf { it.width == width && it.height == height } ?: run {
@@ -245,6 +286,33 @@ class MainActivityDesktopJourneyTest {
                             popup.draw(canvas)
                             canvas.restore()
                         }
+                        val curToastCount = ShadowToast.shownToastCount()
+                        val curToastObj = ShadowToast.getLatestToast()
+                        if (curToastCount != lastToastCount || curToastObj !== lastToastObj) {
+                            lastToastCount = curToastCount
+                            lastToastObj = curToastObj
+                            activeToastText = ShadowToast.getTextOfLatestToast()?.takeIf { it.isNotBlank() }
+                            toastUntilNs = if (activeToastText != null) System.nanoTime() + 2_000_000_000L else 0L
+                        }
+                        if (activeToastText != null && System.nanoTime() >= toastUntilNs) {
+                            activeToastText = null
+                        }
+                        activeToastText?.let { msg ->
+                            val density = activity.resources.displayMetrics.density
+                            toastTextPaint.textSize = 14f * density
+                            val textW = toastTextPaint.measureText(msg)
+                            val padX = 20f * density
+                            val padY = 12f * density
+                            val fm = toastTextPaint.fontMetrics
+                            val boxW = (textW + padX * 2f).coerceAtMost(view.width * 0.88f)
+                            val boxH = (fm.descent - fm.ascent) + padY * 2f
+                            val cx = view.width / 2f
+                            val bottom = view.height - 96f * density
+                            val rect = android.graphics.RectF(cx - boxW / 2f, bottom - boxH, cx + boxW / 2f, bottom)
+                            canvas.drawRoundRect(rect, boxH / 2f, boxH / 2f, toastBgPaint)
+                            val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+                            canvas.drawText(msg, cx, baseline, toastTextPaint)
+                        }
                         val byteCount = width * height * 4
                         val curPixels = prevPixels?.takeIf { it.size == byteCount } ?: ByteArray(byteCount)
                         val changed = prevPixels?.size != byteCount || run {
@@ -259,7 +327,7 @@ class MainActivityDesktopJourneyTest {
                             bitmap.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(curPixels))
                             prevPixels = curPixels
                         }
-                        if (!changed && frameVersion.get() > 0) return@onActivity
+                        if (!changed && frameVersion.get() > 0) return@run
 
                         val ver = frameVersion.incrementAndGet()
                         val totalBytes = 16 + byteCount
@@ -274,12 +342,26 @@ class MainActivityDesktopJourneyTest {
                             rawCapacity = totalBytes
                         }
                         rawMap?.let { buf ->
+                            val outBytes = if (isBitmapBgra) {
+                                curPixels
+                            } else {
+                                val scratch = rawBgraScratch?.takeIf { it.size == byteCount } ?: ByteArray(byteCount).also { rawBgraScratch = it }
+                                var i = 0
+                                while (i < byteCount) {
+                                    scratch[i] = curPixels[i + 2]
+                                    scratch[i + 1] = curPixels[i + 1]
+                                    scratch[i + 2] = curPixels[i]
+                                    scratch[i + 3] = curPixels[i + 3]
+                                    i += 4
+                                }
+                                scratch
+                            }
                             buf.position(0)
                             buf.putInt(0x544C4458) // "TLDX"
                             buf.putInt(width)
                             buf.putInt(height)
                             buf.putInt(0) // commit guard: 0 while writing
-                            buf.put(curPixels)
+                            buf.put(outBytes)
                             buf.putInt(12, ver.toInt()) // publish version last
                         }
                         latestSnapshot.set(PngSnapshot(ver, width, height, curPixels.copyOf()))
@@ -315,13 +397,20 @@ class MainActivityDesktopJourneyTest {
                         actions.drainTo(batch)
                     }
                     for (item in batch) {
+                        val stepMs = ((item.receivedAtNs - lastTickNs) / 1_000_000L).coerceIn(0L, 250L)
+                        if (stepMs > 0L) {
+                            looper.idleFor(stepMs, TimeUnit.MILLISECONDS)
+                            compose.mainClock.advanceTimeBy(stepMs)
+                            lastTickNs += stepMs * 1_000_000L
+                        }
                         val action = item.action
                         if (action == WindowAction.Close) {
                             shouldClose = true
                             item.done.countDown()
                             continue
                         }
-                        scenario.onActivity { activity ->
+                        val activity = liveActivity
+                        run {
                             val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
                             when (action) {
                                 WindowAction.Compare -> if (dialog == null) {
@@ -422,10 +511,12 @@ class MainActivityDesktopJourneyTest {
                         }
                     }
                     val nowNs = System.nanoTime()
-                    val elapsedMs = ((nowNs - lastTickNs) / 1_000_000L).coerceIn(1L, 250L)
+                    val elapsedMs = ((nowNs - lastTickNs) / 1_000_000L).coerceIn(if (batch.isEmpty()) 1L else 0L, 250L)
                     lastTickNs = nowNs
-                    looper.idleFor(elapsedMs, TimeUnit.MILLISECONDS)
-                    compose.mainClock.advanceTimeBy(elapsedMs)
+                    if (elapsedMs > 0L) {
+                        looper.idleFor(elapsedMs, TimeUnit.MILLISECONDS)
+                        compose.mainClock.advanceTimeBy(elapsedMs)
+                    }
                     val changed = render()
                     if (batch.isNotEmpty()) {
                         activeUntilNs = nowNs + 500_000_000L
@@ -439,6 +530,7 @@ class MainActivityDesktopJourneyTest {
                 }
             }
         } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
             rawRaf?.close()
             server.stop(0)
         }
@@ -516,6 +608,45 @@ class MainActivityDesktopJourneyTest {
         setInterval(refresh, 250);
         </script></html>
     """.trimIndent()
+
+    @Test
+    fun blinkFabAnimatesAlphaOverOneSecond() {
+        RuntimeEnvironment.setFontScale(0.85f)
+        runCatching {
+            android.animation.ValueAnimator::class.java
+                .getMethod("setDurationScale", Float::class.javaPrimitiveType)
+                .invoke(null, 1.0f)
+        }
+        val animHandlerClass = Class.forName("android.animation.AnimationHandler")
+        val animGetInstance = animHandlerClass.getDeclaredMethod("getInstance").apply { isAccessible = true }
+        val animDoFrame = animHandlerClass.getDeclaredMethod("doAnimationFrame", Long::class.javaPrimitiveType).apply { isAccessible = true }
+        val animCount = animHandlerClass.getDeclaredMethod("getAnimationCount").apply { isAccessible = true }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val looper = shadowOf(Looper.getMainLooper())
+                lateinit var act: MainActivity
+                scenario.onActivity { act = it }
+                org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+                looper.idleFor(100, TimeUnit.MILLISECONDS)
+                val alphas = mutableListOf<Float>()
+                val fab = act.findViewById<com.google.android.material.floatingactionbutton.FloatingActionButton>(R.id.fab_down)
+                act.blinkFAB(fab, 1)
+                alphas.add(fab.alpha)
+                val handler = animGetInstance.invoke(null)
+                animDoFrame.invoke(handler, SystemClock.uptimeMillis())
+                repeat(10) { idx ->
+                    looper.idleFor(50, TimeUnit.MILLISECONDS)
+                    animDoFrame.invoke(handler, SystemClock.uptimeMillis())
+                    alphas.add(fab.alpha)
+                    println("STEP_$idx cnt=${animCount.invoke(handler)} alpha=${fab.alpha} uptime=${SystemClock.uptimeMillis()}")
+                }
+                println("BLINK_ALPHAS=$alphas durationScale=${android.animation.ValueAnimator.getDurationScale()}")
+                assertTrue("blinkFAB should change alpha during 1s: $alphas", alphas.distinct().size >= 3)
+            }
+        } finally {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(false)
+        }
+    }
 
     @Test
     fun opensDrawingAndSavesFromAndroidExportPreview() {

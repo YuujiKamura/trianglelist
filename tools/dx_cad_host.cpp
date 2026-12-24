@@ -361,13 +361,14 @@ int main(int argc, char** argv) {
                     bgra.resize((size_t)w * (size_t)h * 4);
                 }
 
+                // frame.rgba pixel format is fixed to BGRA (B, G, R, A), matching DXGI_FORMAT_B8G8R8A8_UNORM.
                 const uint8_t* src = mapped + 16;
                 uint8_t* dst = bgra.data();
                 size_t pxCount = (size_t)w * (size_t)h;
                 for (size_t i = 0; i < pxCount; i++) {
-                    dst[0] = src[2]; // B
+                    dst[0] = src[0]; // B
                     dst[1] = src[1]; // G
-                    dst[2] = src[0]; // R
+                    dst[2] = src[2]; // R
                     dst[3] = 0xFF;   // opaque A so DirectComposition never bleeds through
                     src += 4;
                     dst += 4;
