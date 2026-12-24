@@ -117,8 +117,9 @@ class TextSizeBackendParityTest {
         // DXF ペーパー空間 (paper mm, 小数2桁) と web (model m × 1000 / scaleDen = paper mm) を比較。
         val quantum = 0.05 + 1e-6
         val mismatches = shared.mapNotNull { t ->
-            val d = dxfByText.getValue(t).sorted()
-            val w = webByText.getValue(t).map { it * dxfPerWeb / scaleDen }.sorted()
+            // 枠と表題欄は紙面の枚数だけある (最後は面積計算表のページ)。大きさはどのページでも同じ
+            val d = dxfByText.getValue(t).distinct().sorted()
+            val w = webByText.getValue(t).map { it * dxfPerWeb / scaleDen }.distinct().sorted()
             val same = d.size == w.size && d.indices.all { i -> kotlin.math.abs(d[i] - w[i]) <= quantum }
             if (same) null else "  \"$t\": DXF(paper mm)=$d web(paper mm)=$w"
         }

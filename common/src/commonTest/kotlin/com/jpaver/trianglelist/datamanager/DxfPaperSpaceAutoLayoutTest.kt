@@ -17,6 +17,7 @@ class DxfPaperSpaceAutoLayoutTest {
         val route = buildLeaningRouteList(16, 180f, firstWidth = 1f)
         val dxf = DxfFileWriter(trilist_ = route).apply {
             writer = StringBuilder()
+            areaTablePages = false // 図の割り付けだけを見る
             routeLayoutMode = RouteLayoutMode.FILLET
         }
         dxf.save()
@@ -66,7 +67,7 @@ class DxfPaperSpaceAutoLayoutTest {
         for (angle in listOf(0f, 35f)) {
             val route = buildRouteList(4, segLen = 8.6f)
             route.rotate(PointXY(0f, 0f), angle, 1)
-            val dxf = DxfFileWriter(trilist_ = route).apply { writer = StringBuilder() }
+            val dxf = DxfFileWriter(trilist_ = route).apply { writer = StringBuilder(); areaTablePages = false }
             dxf.save()
             val plan = dxf.lastLayoutPlan!!
             assertEquals(50.0, plan.scaleDen)
@@ -81,6 +82,7 @@ class DxfPaperSpaceAutoLayoutTest {
         val output = StringBuilder()
         val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 8)).apply {
             writer = output
+            areaTablePages = false
             customPrintScale = PrintScale(1f, 250f)
             routeLayoutMode = RouteLayoutMode.FILLET
         }
@@ -117,7 +119,7 @@ class DxfPaperSpaceAutoLayoutTest {
     @Test
     fun aSplitRouteSignsOnlyTheFirstAndLastBandsAsRouteEndpoints() {
         val output = StringBuilder()
-        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 96)).apply { writer = output }
+        val dxf = DxfFileWriter(trilist_ = buildRouteList(segmentCount = 96)).apply { writer = output; areaTablePages = false }
         dxf.save()
         val bands = dxf.lastLayoutPlan!!.sheets.sumOf { it.bands.size }
         assertTrue(bands > 1)
@@ -208,7 +210,7 @@ class DxfPaperSpaceAutoLayoutTest {
     }
 
     @Test
-    fun theLastTriangleNumberAndTheQuantityRowHaveSeparateViewportVisibility() {
+    fun theLastTriangleNumberIsInItsViewportAndTheQuantityRowIsOnTheTablePage() {
         val output = StringBuilder()
         DxfFileWriter(trilist_ = buildRouteList(segmentCount = 64)).apply { writer = output }.save()
         val records = records(output)
@@ -221,7 +223,7 @@ class DxfPaperSpaceAutoLayoutTest {
         assertEquals(label[8], circle[8])
         assertTrue(label.getValue(8).startsWith("C-ROUTE-ANNOT-"))
         val handles = entities.filter { it[0] == "LAYER" }.associate { it[2] to it[5] }
-        val rowHandle = handles[row[8]]
+        assertEquals("1", row[67])
         val labelHandle = handles[label[8]]
         val viewports = records.filter { vp ->
             val paperH = vp.firstOrNull { it.first == 41 }?.second?.toDoubleOrNull() ?: 0.0
@@ -231,7 +233,6 @@ class DxfPaperSpaceAutoLayoutTest {
                 paperH > 0.0 && (viewH / paperH) > 1.5
         }
         assertTrue(viewports.size > 1)
-        assertTrue(viewports.all { it.contains(331 to rowHandle) })
         assertEquals(1, viewports.count { !it.contains(331 to labelHandle) })
     }
 
@@ -619,6 +620,7 @@ class DxfPaperSpaceAutoLayoutTest {
         val dxf = DxfFileWriter(trilist_ = list).apply {
             writer = sb
             paper = Paper.A3_LAND
+            areaTablePages = false
         }
         dxf.save()
         val out = sb.toString()

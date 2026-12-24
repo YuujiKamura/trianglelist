@@ -106,7 +106,7 @@ class ExportBudgetTest {
         val ms = (System.nanoTime() - start) / 1_000_000
         val allocated = threads.getThreadAllocatedBytes(thread) - before
         val bands = writer.lastLayoutPlan!!.sheets.sumOf { it.bands.size }
-        return Measure(trilist.size(), bands, writer.exportWork.copy(), allocated, ms, writer.lastLayoutPlan!!.sheets.size)
+        return Measure(trilist.size(), bands, writer.exportWork.copy(), allocated, ms, writer.lastLayoutPlan!!.sheets.count { it.bands.isNotEmpty() })
     }
 
     /** 書いた文字を捨てる。StringBuilder だと、ためる側の配列の倍々の拡張まで書き出しの割り当てに数えてしまう。 */

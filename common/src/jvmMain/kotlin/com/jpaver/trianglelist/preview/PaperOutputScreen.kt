@@ -113,6 +113,7 @@ data class PaperOutputStrings(
     val textSizeAuto: String = "自動",
     val scaleRange: String = "縮尺範囲",
     val startNumberError: String = "1 以上の数を入れてください",
+    val areaTable: String = "面積計算表のページを付ける",
     val formatsLabel: String = "形式",
     val view: String = "閲覧",
     val share: String = "共有",
@@ -225,7 +226,15 @@ fun PaperOutputScreen(
                     if (state.summary.isNotEmpty()) {
                         Text(state.summary, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.body2)
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(form.areaTable, role = Role.Checkbox) {
+                            update(form.copy(areaTable = it))
+                        }.testTag("paper_output_area_table"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(form.areaTable, onCheckedChange = null)
+                        Text(strings.areaTable, Modifier.padding(start = 8.dp))
+                    }
                     Text(strings.formatsLabel, style = MaterialTheme.typography.subtitle2)
                     for (rowFormats in PaperOutput.formats.chunked(3)) {
                         Row(Modifier.fillMaxWidth()) {

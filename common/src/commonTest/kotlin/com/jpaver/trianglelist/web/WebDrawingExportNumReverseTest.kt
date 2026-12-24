@@ -23,7 +23,7 @@ class WebDrawingExportNumReverseTest {
         val csv = "1,72,54,54,-1,-1\nTextSize, 99\n"
         fun measure(requested: Float?): Pair<Double, Double> {
             val groups = WebDrawingExport.buildDxfText(csv, "", false, requested)
-                .lines().chunked(2).filter { it.size == 2 }
+                .replace("\r\n", "\n").substringAfter("\nENTITIES\n").lines().chunked(2).filter { it.size == 2 }
             val entities = groups.indices.filter { groups[it][0].trim() == "0" }.map { start ->
                 groups[start][1].trim() to groups.subList(start + 1, groups.size)
                     .takeWhile { it[0].trim() != "0" }.associate { it[0].trim() to it[1].trim() }
@@ -60,7 +60,8 @@ class WebDrawingExportNumReverseTest {
      * (writeEntities:342-345 が図枠・計算書より先)。
      */
     private fun firstNumberTextPositions(dxf: String): Map<String, Pair<Double, Double>> {
-        val lines = dxf.lines()
+        // 面積計算表のページは ENTITIES より前のブロックにある
+        val lines = dxf.replace("\r\n", "\n").substringAfter("\nENTITIES\n").lines()
         val found = mutableMapOf<String, Pair<Double, Double>>()
         var x = 0.0
         var y = 0.0

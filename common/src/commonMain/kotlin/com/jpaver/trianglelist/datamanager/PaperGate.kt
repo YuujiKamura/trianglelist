@@ -10,6 +10,7 @@ data class PaperGateParams(
     val autoDetailText: Boolean = textSizeMm == null,
     val scaleMinDen: Double? = null,
     val scaleMaxDen: Double? = null,
+    val areaTable: Boolean = true,
 ) {
     /** 開始番号のほかは同じ = 同じ紙面 (開始番号は番号丸の数字だけを変える)。 */
     fun sameLayout(other: PaperGateParams): Boolean = copy(startNumber = other.startNumber) == other

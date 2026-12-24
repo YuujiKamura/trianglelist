@@ -389,12 +389,14 @@ open class DrawingFileWriter {
     /** Box 控除の矩形 4 辺。setBox はモデル単位 1.0 で箱を作る (DXF を正) */
     private fun writeDedRect(ded: Deduction){
         val color = RED
-        ded.shapeAngle = -ded.shapeAngle // 逆回転
-        ded.setBox(1.0)
-        writeLine(ded.pLTop, ded.pLBtm, color)
-        writeLine(ded.pLTop, ded.pRTop, color)
-        writeLine(ded.pRTop, ded.pRBtm, color)
-        writeLine(ded.pLBtm, ded.pRBtm, color)
+        // 何回描いても同じ向きになるように、元の角度は変えない
+        val box = ded.clone()
+        box.shapeAngle = -ded.shapeAngle // 逆回転
+        box.setBox(1.0)
+        writeLine(box.pLTop, box.pLBtm, color)
+        writeLine(box.pLTop, box.pRTop, color)
+        writeLine(box.pRTop, box.pRBtm, color)
+        writeLine(box.pLBtm, box.pRBtm, color)
     }
 
     open fun writeTextAndLine(st: String, p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY, textsize: Float, scale: Float) {}

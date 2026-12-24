@@ -47,7 +47,7 @@ class RoutePaperRecordTest {
             if (paperH > 0) Math.round(modelH / paperH).toInt() else null
         }.distinct().sorted()
         val textH = entities.filter { it["0"] == "TEXT" && it["67"] == null && it["8"]?.startsWith("C-TTL") != true }
-            .mapNotNull { it["40"]?.toDoubleOrNull() }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+            .mapNotNull { it["40"]?.toDoubleOrNull() }.minOrNull() // いちばん細かい縮尺の寸法文字
         val paperMm = if (textH != null && dens.isNotEmpty()) "%.1f".format(textH / dens.first()) else "-"
         return "${layouts.size}枚 帯${views.size} 1/${dens.joinToString("・").ifEmpty { "-" }} 文字${paperMm}mm"
     }

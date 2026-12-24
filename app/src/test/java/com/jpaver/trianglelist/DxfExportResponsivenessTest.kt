@@ -188,7 +188,7 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
             assertTrue("Missing shared $title in Model Space", title in modelLabels || byOwner.values.any { title in it })
         }
         for ((owner, labels) in byOwner) {
-            assertTrue("Missing scale on $owner", labels.any { (it.startsWith("1/") && "(" in it) || it == "図示" })
+            assertTrue("Missing scale on $owner", labels.any { (it.startsWith("1/") && "(" in it) || it == "図示" } || "面積計算表" in labels && "－" in labels)
         }
     }
 

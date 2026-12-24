@@ -70,6 +70,7 @@ internal class DrawingFormat<W : DrawingFileWriter>(
                 drawingLength = drawing.triangles.measureMostLongLine()
                 dedlist_ = drawing.deductions
                 isDebug = drawing.debug
+                areaTablePages = drawing.areaTable
             }
         }, { writer, out ->
             val buffer = out.bufferedWriter(charset("windows-31j"))
@@ -119,6 +120,7 @@ internal class DrawingSnapshot(
     val autoDetailText: Boolean = textSizeMm == null,
     val scaleMinDen: Double? = null,
     val scaleMaxDen: Double? = null,
+    val areaTable: Boolean = true,
 ) {
     val triangles = triangles.clone()
     val deductions = deductions.clone()
@@ -161,7 +163,7 @@ internal class DrawingSnapshot(
         val params = listOf(
             // filename は DXF の中身に出ないので含めない (形式ごとに名前が変わっても同じ紙面)
             reverse, paperTextMm, autoDetailText, scaleMinDen, scaleMaxDen,
-            debug, singleBandPerSheet, info, triangleTitle.describe(), deductionTitle.describe(),
+            debug, singleBandPerSheet, areaTable, info, triangleTitle.describe(), deductionTitle.describe(),
         ).joinToString("\u001f")
         com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)
     }

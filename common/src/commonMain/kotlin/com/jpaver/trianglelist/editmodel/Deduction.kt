@@ -111,8 +111,9 @@ class Deduction(var num: Int = 0,
             b.overlap_to = overlap_to
             b.type = type
             b.angle = angle
-            b.point = point
-            b.pointFlag = pointFlag
+            // move は座標を書き換えるので、点は共有しない
+            b.point = com.example.trilib.PointXY(point.x, point.y)
+            b.pointFlag = com.example.trilib.PointXY(pointFlag.x, pointFlag.y)
             b.myscale = myscale
             b.pLTop = pLTop
             b.pLBtm = pLBtm

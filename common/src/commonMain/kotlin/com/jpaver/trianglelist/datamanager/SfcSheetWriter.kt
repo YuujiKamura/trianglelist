@@ -31,8 +31,7 @@ class SfcSheetWriter(
     /** [model] は紙面に切り分けない全体図 (複数枚の時だけ)。 */
     fun write(sheets: List<PaperSheet>, model: PaperPart? = null): String {
         val whole = model?.takeIf { it.prims.isNotEmpty() }?.let { wholeGroup(it, sheets.first().paper.height + SHEET_GAP) }
-        val framed = groupsOf(sheets) + listOfNotNull(whole)
-        val groups = if (sheets.size == 1) framed else framed.map { if (it.name == CALCULATION_PART) besideAll(it, framed) else it }
+        val groups = groupsOf(sheets) + listOfNotNull(whole)
         val prims = groups.flatMap { it.parts }.flatMap { p -> p.prims.map { p.kind to it } }
         val layers = LAYERS.filter { name -> prims.any { (kind, prim) -> layerOf(kind, prim) == name } }
         val fillColours = prims.mapNotNull { (it.second as? DrawPrim.Hatch)?.color }.distinct()
@@ -96,11 +95,12 @@ class SfcSheetWriter(
             feature("sfig_locate_feature('0',${quoted(group.name)},'${number(group.x)}','${number(group.y)}','0.00000000000000','$scale','$scale')")
         }
         val paper = if (sheets.size == 1 && whole == null) sheets.single().paper else {
-            val ends = groups.map { ends(it) }
-            val width = maxOf(ends.maxOf { it.x }, sheets.sumOf { it.paper.width + SHEET_GAP } - SHEET_GAP)
+            // 図面枠の中身はそれぞれの紙面に収まっているので、はみ出すのは全体図だけ
+            val end = whole?.let(::ends) ?: PointXY(0.0, 0.0)
+            val width = maxOf(end.x, sheets.sumOf { it.paper.width + SHEET_GAP } - SHEET_GAP)
             Paper(
                 ceil(width + MARGIN).toFloat(),
-                ceil(maxOf(ends.maxOf { it.y }, sheets.maxOf { it.paper.height.toDouble() }) + MARGIN).toFloat(),
+                ceil(maxOf(end.y, sheets.maxOf { it.paper.height.toDouble() }) + MARGIN).toFloat(),
                 "",
             )
         }
@@ -123,9 +123,7 @@ class SfcSheetWriter(
             val name = if (sheets.size > 1) "$PAPER_PART(${sheet.number})" else PAPER_PART
             used.filter { it.kind == PaperPart.Kind.BAND }
                 .map { Group("1/${denominator(it)}(${++band})", it.mmPerUnit / 1000, listOf(it), left) } +
-                listOf(Group(name, 1.0, used.filterNot { it.isRealSize }, left)).filter { it.parts.isNotEmpty() } +
-                used.filter { it.kind == PaperPart.Kind.CALCULATION }
-                    .map { Group(CALCULATION_PART, it.mmPerUnit / 1000, listOf(it), left) }
+                listOf(Group(name, 1.0, used.filterNot { it.isRealSize }, left)).filter { it.parts.isNotEmpty() }
         }
     }
 
@@ -138,14 +136,6 @@ class SfcSheetWriter(
             7, (CAPTION_MM / mm).toFloat(), 0, 0, 0.0)
         return Group(MODEL_PART, mm / 1000, listOf(model.copy(prims = model.prims + caption)),
             MARGIN - left * mm, bottom - points.minOf { it.y } * mm)
-    }
-
-    /** 計算表は行が多いと図面枠より高くなるので、全体図とも重ならない右端に、下の端を用紙に収めて置く。 */
-    private fun besideAll(table: Group, all: List<Group>): Group {
-        val points = table.parts.flatMap { part -> part.prims.flatMap(::corners).map { PointXY(it.x * part.mmPerUnit, it.y * part.mmPerUnit) } }
-        val left = all.filter { it !== table }.maxOf { ends(it).x } + SHEET_GAP
-        return Group(table.name, table.scale, table.parts,
-            maxOf(table.x, left - points.minOf { it.x }), maxOf(table.y, MARGIN - points.minOf { it.y }))
     }
 
     /** 用紙の上での右上の端 (mm)。 */
@@ -225,8 +215,6 @@ class SfcSheetWriter(
         private const val MARGIN = 10.0
         private const val CAPTION_MM = 5.0
 
-        /** 面積計算表の部分図の名前。 */
-        const val CALCULATION_PART = "面積計算表"
 
         // 提出図面と同じレイヤ名: 輪郭・タイトル、表題欄、赤い図形、それ以外
         private val LAYERS = listOf("C-TTL", "C-TTL-FRAM", "C-BGD", "C-STR")

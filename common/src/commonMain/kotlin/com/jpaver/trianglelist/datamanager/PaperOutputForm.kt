@@ -21,6 +21,8 @@ data class PaperOutputForm(
     val scaleMinDen: Double? = null,
     /** 縮尺の最大分母 (最小縮尺、例 250.0 = 1:250)。null は自動。 */
     val scaleMaxDen: Double? = null,
+    /** 面積計算表のページを図面に付ける。 */
+    val areaTable: Boolean = true,
 ) {
     /** 1 以上の整数なら開始番号、それ以外 (空・0・負・小数・文字) は null。 */
     fun startNumberOrNull(): Int? = startNumber.trim().toIntOrNull()?.takeIf { it >= 1 }
@@ -35,6 +37,7 @@ data class PaperOutputForm(
                 singleBandPerSheet = singleBandPerSheet,
                 scaleMinDen = scaleMinDen,
                 scaleMaxDen = scaleMaxDen,
+                areaTable = areaTable,
             )
         }
 

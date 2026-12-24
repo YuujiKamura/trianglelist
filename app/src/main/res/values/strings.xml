@@ -170,6 +170,7 @@
     <string name="paper_output_text_size">寸法文字</string>
     <string name="paper_output_text_auto">自動</string>
     <string name="paper_output_scale_range">縮尺範囲</string>
+    <string name="paper_output_area_table">面積計算表のページを付ける</string>
     <string name="paper_output_formats">形式</string>
     <string name="paper_output_view">閲覧</string>
     <string name="paper_output_share">共有</string>

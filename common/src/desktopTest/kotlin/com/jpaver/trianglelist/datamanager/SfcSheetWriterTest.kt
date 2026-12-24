@@ -25,7 +25,7 @@ class SfcSheetWriterTest {
     private val withDeduction = single + "Deduction,1,枡,0.5,0.5,0,Box,0,1.0,-1.0,1.5,-1.5,0\n"
     private val trapezoid = "1,3.0,4.0,3.0,-1,-1\nRectangle,1,3,4,2,-1,0\n"
 
-    private fun layout(csv: String, reverse: Boolean = false, textMm: Float = 2.5f): PaperLayout {
+    private fun layout(csv: String, reverse: Boolean = false, textMm: Float = 2.5f, table: Boolean = true): PaperLayout {
         val doc = CsvCodec.parse(csv)
         val list = CsvCodec.build(doc)
         val mixed = CsvCodec.buildMixed(doc, list, 1f)
@@ -38,6 +38,7 @@ class SfcSheetWriterTest {
             titleDed_ = TitleParamStr()
             setNames("舗装工事", "市道1号線", "施工会社", "1/1")
             isReverse_ = reverse
+            areaTablePages = table
             dimensionTextPaperMm = textMm
         }
         return PaperLayout.compute("k", writer)
@@ -155,7 +156,7 @@ class SfcSheetWriterTest {
                 val layout = layout(csv, reverse)
                 assertEquals(layout.sheets.keys.toList(), layout.paperSheets.map { it.number }, name)
                 for (sheet in layout.paperSheets) {
-                    val ink = paperInkOfSfc(sfc(sheet)).filter { it.second != SfcSheetWriter.CALCULATION_PART }.map { it.first }
+                    val ink = paperInkOfSfc(sfc(sheet)).map { it.first }
                     assertSameInk("$name-${sheet.number}", paperInkOfDxf(layout.sheets.getValue(sheet.number)), ink)
                 }
             }
@@ -166,7 +167,7 @@ class SfcSheetWriterTest {
     @Test
     fun bandsKeepRealLengthsInTheirOwnScale() {
         val layout = layout(single)
-        val all = features(sfc(layout.paperSheets.single()))
+        val all = features(sfc(layout.paperSheets.first()))
         val den = layout.scaleDen!!
         val part = all.single { it.name == "sfig_locate_feature" && it.args[1].startsWith("1/${den.toInt()}") }
         assertEquals(1 / den, part.args[5].toDouble(), 1e-12)
@@ -191,7 +192,7 @@ class SfcSheetWriterTest {
             assertEquals(names.distinct(), names, "部分図の名前が重なる")
             val ink = paperInkOfSfc(layout.sfc("図面.sfc", "2026-12-24T10:00:00"))
 
-            val framed = ink.filter { it.second != SfcSheetWriter.CALCULATION_PART && it.second != SfcSheetWriter.MODEL_PART }.map { it.first }
+            val framed = ink.filter { it.second != SfcSheetWriter.MODEL_PART }.map { it.first }
             val pages = layout.paperSheets.flatMapIndexed { i, sheet ->
                 paperInkOfDxf(layout.sheets.getValue(sheet.number)).map { moved(it, i * 440.0, 0.0) }
             }
@@ -212,10 +213,7 @@ class SfcSheetWriterTest {
             fun xs(i: Ink) = if (i.kind == "line") listOf(i.numbers[0], i.numbers[2]) else listOf(i.numbers[0])
             assertTrue(model.flatMap(::ys).min() > 297, "全体図が図面枠にかかっている")
 
-            val table = ink.filter { it.second == SfcSheetWriter.CALCULATION_PART }.map { it.first }
-            assertTrue(table.flatMap(::xs).min() > (framed + model).flatMap(::xs).max(), "計算表がほかの図にかかっている")
-
-            // 計算表も含めて全部が用紙の中
+            // 全部が用紙の中
             val sheet = all.single { it.name == "drawing_sheet_feature" }.args
             assertEquals("9", sheet[1])
             val everything = ink.map { it.first }
@@ -228,7 +226,7 @@ class SfcSheetWriterTest {
     @Test
     fun aSingleSheetStaysAPlainA3Drawing() {
         for (csv in listOf(single, withDeduction, trapezoid)) {
-            val layout = layout(csv)
+            val layout = layout(csv, table = false)
             assertEquals(null, layout.paperModel)
             val text = layout.sfc("図面.sfc", "2026-12-24T10:00:00")
             assertEquals(sfc(layout.paperSheets.single()), text)
@@ -279,7 +277,7 @@ class SfcSheetWriterTest {
 
     @Test
     fun usesDeliveryLayersAndDeclaresWhatItUses() {
-        val text = sfc(layout(withDeduction).paperSheets.single())
+        val text = sfc(layout(withDeduction).paperSheets.first())
         val all = features(text)
         val layers = all.filter { it.name == "layer_feature" }.map { it.args[0] }
         assertEquals(listOf("C-TTL", "C-TTL-FRAM", "C-BGD", "C-STR"), layers)
@@ -303,18 +301,19 @@ class SfcSheetWriterTest {
         assertFalse("SXF*/\r\nSXF" in text)
     }
 
-    /** 面積計算表は最後の紙面の枠の右外にだけ置く (以前の SFC と DXF のモデル空間と同じ場所)。 */
+    /** 1 枚で済む図面に面積計算表のページが付くと、図面枠が 2 つ並ぶだけで全体図は足さない。 */
     @Test
-    fun calculationTableSitsBesideTheLastSheetOnly() {
-        val sheets = layout(dir.resolve("case1.csv").readText(java.nio.charset.Charset.forName("windows-31j"))).paperSheets
-        assertTrue(sheets.size > 1)
-        for (sheet in sheets) {
-            val calc = paperInkOfSfc(sfc(sheet)).filter { it.second == SfcSheetWriter.CALCULATION_PART }.map { it.first }
-            if (sheet.number < sheets.last().number) assertTrue(calc.isEmpty())
-            else {
-                assertTrue(calc.isNotEmpty())
-                assertTrue(calc.all { it.numbers[0] > 420 }, "計算表が紙面にかかっている")
+    fun aSingleDrawingAndItsTableStandSideBySide() {
+        for (csv in listOf(single, withDeduction, trapezoid)) {
+            val layout = layout(csv)
+            assertEquals(null, layout.paperModel)
+            assertEquals(2, layout.paperSheets.size)
+            val text = layout.sfc("図面.sfc", "2026-12-24T10:00:00")
+            assertEquals(listOf("9", "1", "870", "307"), features(text).single { it.name == "drawing_sheet_feature" }.args.drop(1))
+            val pages = layout.paperSheets.flatMapIndexed { i, sheet ->
+                paperInkOfDxf(layout.sheets.getValue(sheet.number)).map { moved(it, i * 440.0, 0.0) }
             }
+            assertSameInk("single", pages, paperInkOfSfc(text).map { it.first })
         }
     }
 
@@ -341,7 +340,7 @@ class SfcSheetWriterTest {
     fun parserPutsPartsBackOnThePaper() {
         for (case in 1..5) for (sheet in layout(dir.resolve("case$case.csv").readText(java.nio.charset.Charset.forName("windows-31j"))).paperSheets) {
             // 書く順は区間が先
-            val drawn = sheet.copy(parts = sheet.parts.filter { it.kind != PaperPart.Kind.CALCULATION }.sortedByDescending { it.isRealSize })
+            val drawn = sheet.copy(parts = sheet.parts.sortedByDescending { it.isRealSize })
             val parsed = com.jpaver.trianglelist.dxf.SfcParser().parse(sfc(drawn))
             val k = minOf(1.0, drawn.parts.filter { it.kind == PaperPart.Kind.BAND }.minOfOrNull { it.mmPerUnit / 1000 } ?: 1.0)
             val expected = drawn.parts.flatMap { p -> p.prims.filterIsInstance<DrawPrim.Line>().map { listOf(it.p1.x, it.p1.y, it.p2.x, it.p2.y).map { v -> v * p.mmPerUnit } } }
@@ -369,10 +368,9 @@ class SfcSheetWriterTest {
     fun retitlingRewritesTheSheetsWithoutPlacingAgain() {
         val layout = layout(single)
         val next = layout.withTitles(layout.titles.copy(route = "市道2号線", startNumber = 5))
-        val text = sfc(next.paperSheets.single())
+        val text = sfc(next.paperSheets.first())
         assertTrue("市道2号線" in text)
         assertEquals(0, next.lastWork.sceneBuilds)
-        assertSameInk("retitled", paperInkOfDxf(next.sheets.getValue(1)), paperInkOfSfc(text)
-            .filter { it.second != SfcSheetWriter.CALCULATION_PART }.map { it.first })
+        assertSameInk("retitled", paperInkOfDxf(next.sheets.getValue(1)), paperInkOfSfc(text).map { it.first })
     }
 }

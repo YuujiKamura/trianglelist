@@ -21,12 +21,12 @@ class DxfDimensionSizeTest {
                 TitleParamStr(), "", "", "", "1", 1, false, "case", 0.56f, overrideMm, false)
             val writer = snapshot.writer(DrawingFormat.DXF)
             var preview = ""
-            writer.previewSheet = { _, content -> preview = content }
+            writer.previewSheet = { page, content -> if (page == 1) preview = content }
             val out = ByteArrayOutputStream()
             DrawingFormat.DXF.write(writer, out)
             val scale = writer.lastLayoutPlan!!.scaleDen
             for ((file, divisor) in listOf(preview to 1.0, out.toString("windows-31j") to scale)) {
-                // 実寸ファイルには右側の計算表にも同じ値がある。三角形の範囲だけを検査。
+                // 三角形の範囲だけを検査 (面積計算表のページにも同じ値がある)。
                 val dimensions = DxfParser().parse(file).texts.filter {
                     it.text.trim() == "5.0" && it.x / divisor in 100.0..320.0
                 }

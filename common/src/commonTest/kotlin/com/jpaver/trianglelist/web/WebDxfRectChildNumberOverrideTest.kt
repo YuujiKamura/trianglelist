@@ -33,7 +33,8 @@ class WebDxfRectChildNumberOverrideTest {
      * (WebDrawingExportNumReverseTest の parser と同型・同前提)。
      */
     private fun numberTextPositions(dxf: String): Map<String, TextPos> {
-        val lines = dxf.lines()
+        // 面積計算表のページは ENTITIES より前のブロックにある
+        val lines = dxf.replace("\r\n", "\n").substringAfter("\nENTITIES\n").lines()
         val found = mutableMapOf<String, TextPos>()
         var x = 0.0
         var y = 0.0

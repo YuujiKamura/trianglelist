@@ -23,7 +23,7 @@ data class PaperPart(val kind: Kind, val mmPerUnit: Double, val prims: List<Draw
         /** 縮尺を持つ区間 (図形・寸法・番号・控除)。単位は現場の m。 */
         BAND,
 
-        /** 紙面に直接書く位置図・割付図・記号・縮尺の表示。 */
+        /** 紙面に直接書く位置図・割付図・面積計算表・記号・縮尺の表示。 */
         SIGN,
 
         /** 外枠と上のタイトル。 */
@@ -32,15 +32,12 @@ data class PaperPart(val kind: Kind, val mmPerUnit: Double, val prims: List<Draw
         /** 表題欄。 */
         TITLE,
 
-        /** 枠の右外に置く面積計算表。単位は現場の m。DXF ではモデル空間にあり、プレビューと PDF には出さない。 */
-        CALCULATION,
-
         /** 紙面に切り分けない路線全体 (DXF のモデル空間の図形)。単位は現場の m。[PaperSheet] には入れない。 */
         MODEL,
     }
 
     /** 紙面でなく現場の長さで持つ部分か。 */
-    val isRealSize get() = kind == Kind.BAND || kind == Kind.CALCULATION || kind == Kind.MODEL
+    val isRealSize get() = kind == Kind.BAND || kind == Kind.MODEL
 }
 
 /** 区間を紙面へ置く時の平行移動 (m)。回した図形に足して [mmPerUnit] を掛けると紙面の位置になる。 */

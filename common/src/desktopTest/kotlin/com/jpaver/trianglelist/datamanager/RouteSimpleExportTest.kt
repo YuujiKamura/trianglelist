@@ -36,10 +36,12 @@ class RouteSimpleExportTest {
         writer.save()
 
         val parser = DxfParser()
+        val tables = pages.filterValues { "\n面積計算表\n" in it }.keys
+        assertTrue(tables.isNotEmpty())
         val usable = checkNotNull(writer.lastRouteUsable)
         assertTrue(pages.size > 2)
         assertTrue(parser.parse(pages.getValue(1)).texts.none { it.text == "位置図" })
-        val selectedPerPage = pages.filterKeys { it > 1 }.map { (_, drawing) ->
+        val selectedPerPage = pages.filterKeys { it > 1 && it !in tables }.map { (_, drawing) ->
             val sheet = parser.parse(drawing)
             assertEquals(1, sheet.texts.count { it.text == "位置図" })
             val inset = sheet.lines.filter { maxOf(it.x1, it.x2) < 130 && maxOf(it.y1, it.y2) < usable.bottom }
@@ -53,12 +55,12 @@ class RouteSimpleExportTest {
         assertEquals(3 * writer.lastRouteVertices.size, selectedPerPage.sumOf { it.size })
         assertEquals(selectedPerPage.size, selectedPerPage.toSet().size)
         // フルDXFの紙面エンティティはレイアウトのブロックにも入るため、生のTEXT値を確認する。
-        assertEquals(pages.size - 1, result.lineSequence().count { it == "位置図" })
+        assertEquals(pages.size - 1 - tables.size, result.lineSequence().count { it == "位置図" })
         result.clear()
         writer.previewSheet = null
         writer.modelSpaceSheets = true
         writer.rewrite()
-        assertEquals(pages.size - 1, parser.parse(result.toString()).texts.count { it.text == "位置図" })
+        assertEquals(pages.size - 1 - tables.size, parser.parse(result.toString()).texts.count { it.text == "位置図" })
     }
 
     @Test
@@ -153,10 +155,13 @@ class RouteSimpleExportTest {
             val name = "case$i"
             if (keep) File(outDir, "$name-simple.dxf").writeText(simple.dxf, ms932)
 
-            val details = if (plan.sheets.size > 1) {
-                assertTrue(plan.sheets.first().bands.isEmpty(), name)
-                plan.sheets.drop(1)
-            } else plan.sheets
+            // 最初が割付図、最後が面積計算表のページ
+            val drawn = plan.sheets.dropLastWhile { it.bands.isEmpty() }
+            assertTrue(drawn.size < plan.sheets.size, name)
+            val details = if (drawn.size > 1) {
+                assertTrue(drawn.first().bands.isEmpty(), name)
+                drawn.drop(1)
+            } else drawn
             for (sheet in details) {
                 assertTrue(sheet.bands.isNotEmpty(), name)
                 for ((a, b) in sheet.bands.zipWithNext()) {

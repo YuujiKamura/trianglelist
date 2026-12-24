@@ -15,6 +15,7 @@ import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.viewmodel.TitleParamStr
+import com.jpaver.trianglelist.viewmodel.formattedString
 
 
 class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
@@ -44,7 +45,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     
     // Entity writer
     private lateinit var dxfEntity: DxfEntity
-    private var calculationOffset: PointXY? = null
 
     private var modelTextSize: Float? = null
     override var textscale_: Float
@@ -75,6 +75,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
      * に分割する。false の場合は従来のモデル空間枠出力を維持する。
      */
     var paperSpaceAutoLayout: Boolean = true
+
+    /** 面積計算表を図面の最後のページとして付ける ([paperSpaceAutoLayout] の時)。false なら表はどこにも出さない。 */
+    var areaTablePages: Boolean = true
+
+    /** 面積計算表のページ数と置き場所。行数で決まるので、図面名や開始番号を変えても変わらない。 */
+    private var areaTablePageCount = 0
+    private var areaTableGrid: AreaTable.Grid? = null
 
     /**
      * true の場合、各シートの図枠・表題欄・回転済み帯図形をペーパー空間の VIEWPORT ではなく
@@ -228,6 +235,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 triangles.forEach { it.applyDimTextSize(textscale_) }
             }
         }
+        val margin = outerMarginCm * 10.0
+        val tableGrid = AreaTable.grid(
+            PaperLayoutPlanner.PaperRect(margin, paper.width - margin, margin + CREDIT_LINE_MM, upperTitle.bottom),
+            PaperLayoutPlanner.PaperRect(paper.width * 0.75, paper.width - margin, margin, margin + TITLE_BLOCK_MM),
+        )
+        areaTableGrid = tableGrid
+        areaTablePageCount = if (areaTablePages) areaTables(trilistNumbered, myDXFDedList).size else 0
         // Keep route order when reverse numbering changes only the displayed labels.
         val routeTriangles = trilistNumbered.trilist
         val isRoute = work.time(ExportWork.IS_ROUTE) {
@@ -240,7 +254,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         } else null
         work.add(ExportWork.ROUTE, routed)
         lastRoute = route
-        val plan = route?.plan ?: PaperLayoutPlanner.plan(
+        val drawn = route?.plan ?: PaperLayoutPlanner.plan(
             modelPointsMm = modelPointsMm,
             paper = paper,
             requestedScaleDen = requestedDen,
@@ -268,6 +282,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     .map { PointXY((it.pointAB.x + it.point[0].x) / 2, (it.pointAB.y + it.point[0].y) / 2).scale(1000.0, 1000.0) },
             )
         }
+        val total = drawn.sheets.size + areaTablePageCount
+        val plan = drawn.copy(sheets = drawn.sheets.map { it.copy(totalSheets = total) } +
+            (drawn.sheets.size + 1..total).map { PaperLayoutPlanner.SheetPlan("Layout$it", it, total, emptyList()) })
         lastLayoutPlan = plan
 
         val printScale = PrintScale(1f, plan.scaleDen.toFloat())
@@ -349,7 +366,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val printScale = p.printScale
         val route = p.route
         val triangles = p.triangles
-        var trilistNumbered = p.trilistNumbered
+        val trilistNumbered = p.trilistNumbered
         val myDXFDedList = p.myDXFDedList
 
         // 3. 各レイアウトシートのペーパー空間エンティティを事前生成
@@ -370,6 +387,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val tyMin = (outerMarginCm * 10f).toDouble()
         val tyMax = ((outerMarginCm + 6f) * 10f).toDouble()
         val creditTextSize = TextSizePolicy.resolve(TextRole.BottomCredit)
+        val tables = if (areaTablePageCount == 0) emptyList()
+            else areaTables(trilistNumbered, myDXFDedList)
+        fun tableOf(sheetIndex: Int): List<DrawPrim> = tables.getOrNull(sheetIndex - (plan.sheets.size - tables.size)).orEmpty()
 
         if (modelSpaceSheets) {
             writeModelSpaceSheets(
@@ -384,6 +404,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 savedZumennum = savedZumennum,
                 savedPrintScale = savedPrintScale,
                 creditTextSize = creditTextSize.value,
+                tableOf = ::tableOf,
             )
             return
         }
@@ -478,10 +499,20 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 repeat(sheet.bands.size) { drawScene(paperSigns.next().paperSigns) }
             }
 
+            val table = tableOf(sheetIndex)
+            if (table.isNotEmpty()) {
+                unitscale_ = 1f
+                dxfEntity.setUnitScale(1f)
+                dxfEntity.setActiveLayer("0")
+                dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = allSheetHandles)
+                drawScene(table)
+            }
+
             val bandDens = sheet.bands.mapNotNull { b ->
                 if (b.paperHeight > 0.0) kotlin.math.round(b.viewHeight / b.paperHeight).toInt() else null
             }
             val mixedScales = bandDens.distinct().size > 1
+            val scaleLabel = if (table.isNotEmpty()) NO_SCALE else if (mixedScales) "図示" else null
             if (mixedScales && paperSigns != null) {
                 unitscale_ = 1f
                 dxfEntity.setUnitScale(1f)
@@ -519,7 +550,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 scale = 1f,
                 includeCredit = false,
                 scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
-                scaleLabel = if (mixedScales) "図示" else null,
+                scaleLabel = scaleLabel,
                 includeShared = false,
                 includeSheetSpecific = true,
             )
@@ -530,7 +561,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     sheet, plan.sheets.size, overview?.ink.orEmpty(), route, previewRuns, triangles, trilistNumbered, myDXFDedList,
                     scaleDen = if (sheetIndex == 0) overview?.denominator else bandDens.distinct().singleOrNull(),
                     mixedScales = mixedScales,
-                    modelScaleDen = plan.scaleDen,
+                    scaleLabel = scaleLabel,
+                    table = table,
                 )
                 paperSheet?.invoke(composed)
                 previewSheet?.invoke(sheet.sheetNumber, previewDxf(composed))
@@ -577,7 +609,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             }
         }
 
-        if (route != null && plan.sheets.size > 1) paperModel?.invoke(
+        if (route?.overview != null) paperModel?.invoke(
             PaperPart(PaperPart.Kind.MODEL, 1000.0 / plan.scaleDen, recorded {
                 for (run in route.runs) drawScene(run.geometry + run.annotations)
             }),
@@ -603,7 +635,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         writer.append("0\nSECTION\n2\nENTITIES\n")
 
-        // モデル空間: 図形本体 (HATCH -> 線・寸法・番号) + 数量計算表
+        // モデル空間: 図形本体 (HATCH -> 線・寸法・番号)
         activeLayer = "C-COL-HATCH"
         dxfEntity.setActiveLayer(activeLayer)
         if (route == null) drawAllHatches(trilistNumbered, traps_, trapTris_)
@@ -623,24 +655,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 dxfEntity.setActiveLayer(routeLayer(index).takeIf { it in route.layerHandles } ?: "0")
                 drawScene(run.annotations)
             }
-            dxfEntity.setActiveLayer("0")
-        }
-
-        if (isReverse_) {
-            trilistNumbered = trilistNumbered.reverse()
-        }
-        if (route != null) {
-            val last = plan.sheets.last().bands.last()
-            val right = if (route.clips.isEmpty()) {
-                (last.viewCenterX + last.paperWidth * plan.scaleDen / 2) / 1000
-            } else route.runs.flatMap { it.geometry + it.annotations }.flatMap(::routeOutline).maxOf { it.x }
-            calculationOffset = PointXY(right + 10, 0.0)
-            if (route.clips.isNotEmpty()) dxfEntity.setActiveLayer(calculationLayer)
-        }
-        try {
-            writeCalcSheet(1f, textscale_, trilistNumbered, myDXFDedList)
-        } finally {
-            calculationOffset = null
             dxfEntity.setActiveLayer("0")
         }
 
@@ -687,13 +701,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         deductions: DeductionList,
         scaleDen: Int?,
         mixedScales: Boolean,
-        modelScaleDen: Double,
+        scaleLabel: String?,
+        table: List<DrawPrim>,
     ): PaperSheet {
         fun part(kind: PaperPart.Kind, mmPerUnit: Double, draw: () -> Unit) = PaperPart(kind, mmPerUnit, recorded(draw))
         val parts = buildList {
             add(part(PaperPart.Kind.SIGN, 1.0) {
                 drawScene(overview)
                 drawScene(route?.pageLocators?.get(sheet.sheetNumber).orEmpty())
+                drawScene(table)
             })
             for (band in sheet.bands) {
                 val run = if (route != null) runs.next() else null
@@ -723,11 +739,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     scale = 1f,
                     includeCredit = true,
                     scaleDen = scaleDen,
-                    scaleLabel = if (mixedScales) "図示" else null,
+                    scaleLabel = scaleLabel,
                 )
-            })
-            if (sheet.sheetNumber == sheetCount && paperSheet != null) add(part(PaperPart.Kind.CALCULATION, 1000.0 / modelScaleDen) {
-                writeCalcSheet(1f, textscale_, if (isReverse_) trilistNumbered.reverse() else trilistNumbered, deductions)
             })
         }
         return PaperSheet(sheet.sheetNumber, sheetCount, paper, parts)
@@ -747,7 +760,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         dxfEntity = DxfEntity(handles, 1f, preciseModelTextHeight = true)
         try {
             for (part in sheet.parts) {
-                if (part.kind == PaperPart.Kind.CALCULATION) continue
                 val onFrame = part.kind == PaperPart.Kind.FRAME || part.kind == PaperPart.Kind.TITLE
                 dxfEntity.setActiveLayer(if (onFrame) "C-TTL-FRAM" else "0")
                 dxfEntity.setUnitScale(part.mmPerUnit.toFloat())
@@ -760,6 +772,49 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             dxfEntity = sheetEntity
         }
         return preview.toString()
+    }
+
+    /**
+     * 面積計算表の各ページ (紙面 mm)。番号の順に、図にある番号と辺のまま書く
+     * (逆順で TriangleList.reverse() を使うと親子をつなぎ替えて辺の長さまで変わる)。
+     */
+    private fun areaTables(triangles: TriangleList, deductions: DeductionList): List<List<DrawPrim>> {
+        val grid = areaTableGrid ?: return emptyList()
+        fun number(value: Float) = value.formattedString(2)
+        fun shape(shape: CycleShape): List<String> {
+            val p = shape.getParams()
+            return listOf(p.number.toString(), number(p.a), number(p.b), number(p.c), number(shape.getArea()))
+        }
+        fun title(t: TitleParamStr, last: String) =
+            listOf(t.n.ifBlank { "番号" }, t.a.ifBlank { "辺A" } + "(m)", t.b.ifBlank { "辺B" } + "(m)", last + "(m)", t.type.ifBlank { "面積" } + "(m2)")
+        class Part(val header: List<String>, val rows: List<List<String>>, val area: Float, val color: Int)
+        val parts = listOf(
+            Part(title(titleTri_, titleTri_.c.ifBlank { "辺C" }), triangles.trilist.sortedBy { it.mynumber }.map(::shape), triangles.getArea(), WHITE),
+            Part(listOf("番号", "下底(m)", "上底(m)", "高さ(m)", "面積(m2)"), traps_.map(::shape),
+                traps_.sumOf { it.getArea().toDouble() }.toFloat(), WHITE),
+            Part(title(titleTri_, titleTri_.c.ifBlank { "辺C" }), trapTris_.map(::shape),
+                trapTris_.sumOf { it.getArea().toDouble() }.toFloat(), WHITE),
+            Part(
+                listOf(titleDed_.name.ifBlank { "名称" }, titleDed_.a.ifBlank { "辺A" } + "(m)", titleDed_.b.ifBlank { "辺B" } + "(m)",
+                    titleDed_.pl.ifBlank { "形" }, titleDed_.type.ifBlank { "面積" } + "(m2)"),
+                (1..deductions.size()).map { i ->
+                    val d = deductions.get(i)
+                    val p = d.getParams()
+                    listOf(p.name, number(p.a), if (p.type == "Box") number(p.b) else "", p.type, number(d.getArea()))
+                },
+                deductions.getArea(), RED,
+            ),
+        ).filter { it.rows.isNotEmpty() }
+        if (parts.isEmpty()) return emptyList()
+        val total = trilist_.getArea() + traps_.sumOf { it.getArea().toDouble() } +
+            trapTris_.sumOf { it.getArea().toDouble() } - dedlist_.getArea()
+        fun sum(label: String, area: Float) = listOf(label, "", "", "", number(area))
+        val sections = parts.mapIndexed { i, part ->
+            val subtotal = sum("${zumeninfo.mSyoukei_.trim().ifEmpty { "小計" }}(${i + 1})", part.area)
+            val grand = sum(zumeninfo.mGoukei_.trim().ifEmpty { "合計" }, maxOf(0.0, total).toFloat())
+            AreaTable.Section(part.header, part.rows, subtotal, part.color, grand.takeIf { i == parts.lastIndex })
+        }
+        return AreaTable.paginate(sections, grid.columns.map { it.capacity }).map { AreaTable.prims(it, grid) }
     }
 
     private var recording: MutableList<DrawPrim>? = null
@@ -788,6 +843,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         savedZumennum: String,
         savedPrintScale: Float,
         creditTextSize: Float,
+        tableOf: (Int) -> List<DrawPrim>,
     ) {
         val scaleDen = plan.scaleDen
         val sheetStepMm = (paper.width + 20.0) * scaleDen
@@ -809,7 +865,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             printscale_ = (scaleDen / 100.0).toFloat()
 
             val location = route?.pageLocators?.get(sheet.sheetNumber)
-            val sheetOverview = if (sheetIndex == 0) overview?.ink else location
+            val table = tableOf(sheetIndex)
+            val sheetOverview = if (sheetIndex == 0) overview?.ink else location ?: table.ifEmpty { null }
             if (sheetOverview != null) {
                 unitscale_ = scaleDen.toFloat()
                 dxfEntity.setUnitScale(scaleDen.toFloat())
@@ -889,7 +946,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 scale = 1f,
                 includeCredit = false,
                 scaleDen = if (sheetIndex == 0 && overview != null) overview.denominator else bandDens.distinct().singleOrNull(),
-                scaleLabel = if (mixedScales) "図示" else null,
+                scaleLabel = if (table.isNotEmpty()) NO_SCALE else if (mixedScales) "図示" else null,
             )
         }
 
@@ -901,16 +958,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         activeLayer = "0"
         dxfEntity.setActiveLayer(activeLayer)
 
-        var numberedForCalc = trilistNumbered
-        if (isReverse_) numberedForCalc = numberedForCalc.reverse()
-        calculationOffset = PointXY(((plan.sheets.size - 1).coerceAtLeast(0) * sheetStepMm) / 1000.0, 0.0)
-        try {
-            writeCalcSheet(1f, textscale_, numberedForCalc, myDXFDedList)
-        } finally {
-            calculationOffset = null
-            printscale_ = savedPrintScale
-            dxfEntity.setActiveLayer("0")
-        }
+        printscale_ = savedPrintScale
 
         writer.append("0\nENDSEC\n")
         objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32", useLegacyLayoutHandles = true)
@@ -949,7 +997,6 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     private fun routeGeometryLayer(run: Int) = "C-ROUTE-GEOM-${run + 1}"
     private fun routeHatchLayer(run: Int) = "C-ROUTE-HATCH-${run + 1}"
     private fun routeLayers(run: Int) = listOf(routeLayer(run), routeGeometryLayer(run), routeHatchLayer(run))
-    private val calculationLayer = "C-ROUTE-CALC"
 
     private fun isRouteAnnotation(primitive: DrawPrim): Boolean =
         primitive is DrawPrim.Text || primitive is DrawPrim.Circle ||
@@ -1741,7 +1788,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 }
                 val seamPrimitives = signs(placement.indices, placement.angle, drawing.ink, { seam ->
                     val target = if (runOf[seam.child] == run) runOf[seam.parent] else runOf[seam.child]
-                    seamSigns.text(target > run, sheet.sheetNumber, runSheets[target], runSheets.last())
+                    seamSigns.text(target > run, sheet.sheetNumber, runSheets[target], runSheets.last() + areaTablePageCount)
                 })
                 // Signs are already aligned with the band, including for twisted viewports.
                 val centered = PointXY(band.viewCenterX / 1000, band.viewCenterY / 1000)
@@ -1773,7 +1820,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         })
         editorPaperPrimitives = editorInk
         if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview, overviewFor, locators)
-        val handles = (runs.indices.flatMap(::routeLayers) + calculationLayer).associateWith { handleGen.new() }
+        val handles = runs.indices.flatMap(::routeLayers).associateWith { handleGen.new() }
         val frozenLayers = runs.indices.map { own ->
             val visible = routeLayers(own).toSet()
             handles.filterKeys { it !in visible }.values.toList()
@@ -2062,13 +2109,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         scale: Float
     ){
         recording?.let { it += DrawPrim.Text(text, point, color, textsize, alignH, alignV, angle); return }
-        dxfEntity.writeTextHV(writer, text, calculationOffset?.let { point.plus(it) } ?: point, color, textsize, alignH, alignV, angle)
+        dxfEntity.writeTextHV(writer, text, point, color, textsize, alignH, alignV, angle)
     }
 
     override fun writeLine(p1: com.example.trilib.PointXY, p2: com.example.trilib.PointXY, color: Int, scale: Float ) {
         recording?.let { it += DrawPrim.Line(p1, p2, color); return }
-        val offset = calculationOffset
-        dxfEntity.writeLine(writer, offset?.let { p1.plus(it) } ?: p1, offset?.let { p2.plus(it) } ?: p2, color)
+        dxfEntity.writeLine(writer, p1, p2, color)
     }
 
     override fun writeCircle(point: com.example.trilib.PointXY, size: Float, color: Int, scale: Float){
@@ -2364,4 +2410,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         return "IAMOVERRIDED."
     }
 
+    private companion object {
+        /** 表題欄の高さと、その下端のクレジットの行 (紙面 mm)。 */
+        const val TITLE_BLOCK_MM = 60.0
+        const val CREDIT_LINE_MM = 9.0
+
+        /** 縮尺の無いページ (面積計算表) の縮尺欄。 */
+        const val NO_SCALE = "－"
+    }
 }

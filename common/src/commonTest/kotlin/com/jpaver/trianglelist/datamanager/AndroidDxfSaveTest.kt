@@ -46,8 +46,9 @@ class AndroidDxfSaveTest {
                 pages.add(page)
             }
             assertTrue(original == exported, "Preview changed the model DXF")
-            assertTrue(pages.size == 1)
-            for (page in pages) {
+            assertTrue(pages.size == 2)
+            assertTrue("\n面積計算表\n" in pages.last())
+            for (page in pages.dropLast(1)) {
                 val drawing = com.jpaver.trianglelist.dxf.DxfParser().parse(page)
                 assertTrue(drawing.lines.size > 16)
                 assertTrue(drawing.lines.all { it.x1 in 0.0..420.0 && it.y1 in 0.0..297.0 })

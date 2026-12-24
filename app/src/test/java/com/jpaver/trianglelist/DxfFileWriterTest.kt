@@ -198,10 +198,14 @@ class DxfFileWriterTest {
         val toks = text.split("\n").map { it.trim() }
         val start = toks.indexOfFirst { it == "0" }
         val handles = mutableListOf<String>()
+        var record = ""; var sorted = false
         var started = false; var i = start
         while (i + 1 < toks.size) {
             if (toks[i] == "2" && toks[i + 1] == "TABLES") started = true
-            if (started && toks[i] == "5") handles.add(toks[i + 1])
+            if (toks[i] == "0") { record = toks[i + 1]; sorted = false }
+            // 描く順の表 (SORTENTSTABLE) の 331 のあとの 5 は並べ替え用の値で、実体の番号ではない
+            if (toks[i] == "331" && record == "SORTENTSTABLE") sorted = true
+            if (started && !sorted && toks[i] == "5") handles.add(toks[i + 1])
             i += 2
         }
         assertTrue("A2 でもハンドル重複なし", handles.groupingBy { it }.eachCount().none { it.value > 1 })
@@ -226,11 +230,15 @@ class DxfFileWriterTest {
         val start = tokens.indexOfFirst { it == "0" }  // 最初の code でパリティを合わせる
         val handles = mutableListOf<String>()
         var started = false
+        var record = ""; var sorted = false
         var i = start
         while (i + 1 < tokens.size) {
             val code = tokens[i]; val value = tokens[i + 1]
             if (code == "2" && value == "TABLES") started = true  // HEADER を抜けた
-            if (started && code == "5") handles.add(value)
+            if (code == "0") { record = value; sorted = false }
+            // 描く順の表 (SORTENTSTABLE) の 331 のあとの 5 は並べ替え用の値で、実体の番号ではない
+            if (code == "331" && record == "SORTENTSTABLE") sorted = true
+            if (started && !sorted && code == "5") handles.add(value)
             i += 2
         }
         val dups = handles.groupingBy { it }.eachCount().filter { it.value > 1 }

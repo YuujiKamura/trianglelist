@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity(),
     private val PREF_AUTO_ARRANGE = "auto_arrange_labels"
     private val PREF_DXF_TEXT_SIZE_MM = "dxf_dimension_text_size_mm"
     private val PREF_DXF_SCALE_MIN_DEN = "dxf_scale_min_den"
+    private val PREF_AREA_TABLE_PAGES = "area_table_pages"
     private val PREF_DXF_SCALE_MAX_DEN = "dxf_scale_max_den"
     private val PREF_DXF_LAYOUT_SEEN = "dxf_multi_sheet_seen"
 
@@ -947,7 +948,7 @@ class MainActivity : AppCompatActivity(),
         trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
         koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
         filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet, p.autoDetailText,
-        p.scaleMinDen, p.scaleMaxDen,
+        p.scaleMinDen, p.scaleMaxDen, p.areaTable,
     )
 
     /** 今の図面で関門を通っていればその設定。 */
@@ -965,8 +966,12 @@ class MainActivity : AppCompatActivity(),
             textSizeMm = currentDoc.textSizeMm ?: appDxfTextSizeMm(),
             scaleMinDen = gate?.scaleMinDen ?: appDxfScaleMinDen(),
             scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
+            areaTable = gate?.areaTable ?: appAreaTablePages(),
         )
     }
+
+    /** 図面出力の「面積計算表のページ」。最後に選んだ方を覚える。 */
+    private fun appAreaTablePages() = prefSetting.getBoolean(PREF_AREA_TABLE_PAGES, true)
 
     private fun appDxfScaleMinDen(): Double? =
         if (!prefSetting.contains(PREF_DXF_SCALE_MIN_DEN)) 100.0 else appDxfScaleDen(PREF_DXF_SCALE_MIN_DEN)
@@ -989,6 +994,7 @@ class MainActivity : AppCompatActivity(),
                 currentDoc = currentDoc.copy(textSizeMm = mm)
                 if (mm == null) remove(PREF_DXF_TEXT_SIZE_MM) else putFloat(PREF_DXF_TEXT_SIZE_MM, mm)
             }
+            putBoolean(PREF_AREA_TABLE_PAGES, f.areaTable)
             putFloat(PREF_DXF_SCALE_MIN_DEN, f.scaleMinDen?.toFloat() ?: 0f)
             f.scaleMaxDen?.let { putFloat(PREF_DXF_SCALE_MAX_DEN, it.toFloat()) } ?: remove(PREF_DXF_SCALE_MAX_DEN)
         }
@@ -1209,6 +1215,7 @@ class MainActivity : AppCompatActivity(),
             textSizeAuto = getString(R.string.paper_output_text_auto),
             scaleRange = getString(R.string.paper_output_scale_range),
             startNumberError = getString(R.string.paper_output_start_error),
+            areaTable = getString(R.string.paper_output_area_table),
             formatsLabel = getString(R.string.paper_output_formats),
             view = getString(R.string.paper_output_view),
             share = getString(R.string.paper_output_share),
@@ -3324,6 +3331,7 @@ class MainActivity : AppCompatActivity(),
                         ?.autoDetailText ?: (textSizeMm == null),
                     scaleMinDen = gate?.scaleMinDen ?: appDxfScaleMinDen(),
                     scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
+                    areaTable = gate?.areaTable ?: appAreaTablePages(),
                 )
             },
             createWriter = createWriter,
@@ -3369,6 +3377,7 @@ class MainActivity : AppCompatActivity(),
             singleBandPerSheet = false,
             scaleMinDen = appDxfScaleMinDen(),
             scaleMaxDen = appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
+            areaTable = appAreaTablePages(),
         )
         val sheets = heldPaperLayout(drawingSnapshot(params)).sheets.values.toList()
         check(sheets.isNotEmpty()) { "PDF用レイアウトが空のため出力できません" }
