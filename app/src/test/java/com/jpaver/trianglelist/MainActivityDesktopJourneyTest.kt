@@ -73,8 +73,10 @@ class MainActivityDesktopJourneyTest {
     )
 
     @Test
+    @Config(qualifiers = "ja-rJP-w384dp-h832dp-notround-night-450dpi")
     fun interactiveAndroidWindow() {
         assumeTrue(System.getenv("TRIANGLELIST_LIVE_ACTIVITY") == "1")
+        java.util.Locale.setDefault(java.util.Locale.JAPAN)
         RuntimeEnvironment.setFontScale(0.85f)
         runCatching {
             android.animation.ValueAnimator::class.java
@@ -246,14 +248,30 @@ class MainActivityDesktopJourneyTest {
         var lastToastCount = ShadowToast.shownToastCount()
         var lastToastObj: android.widget.Toast? = ShadowToast.getLatestToast()
         var activeToastText: String? = null
+        var toastStartNs = 0L
         var toastUntilNs = 0L
         val toastBgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(230, 50, 50, 50)
+            color = android.graphics.Color.argb(235, 48, 48, 48)
         }
         val toastTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
-            textAlign = android.graphics.Paint.Align.CENTER
+            textAlign = android.graphics.Paint.Align.LEFT
         }
+        val statusBarBgPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(245, 245, 245)
+        }
+        val statusBarTextPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(32, 32, 32)
+            textSize = 36f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val navBarBgPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(245, 245, 245)
+        }
+        val navPillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.rgb(95, 99, 104)
+        }
+        val dimPaint = android.graphics.Paint()
         val animHandlerClass = runCatching { Class.forName("android.animation.AnimationHandler") }.getOrNull()
         val animGetInstance = runCatching { animHandlerClass?.getDeclaredMethod("getInstance")?.apply { isAccessible = true } }.getOrNull()
         val animDoFrame = runCatching {
@@ -266,7 +284,20 @@ class MainActivityDesktopJourneyTest {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 val looper = shadowOf(Looper.getMainLooper())
                 lateinit var liveActivity: MainActivity
-                scenario.onActivity { liveActivity = it }
+                scenario.onActivity { act ->
+                    liveActivity = act
+                    val sysInsets = android.view.WindowInsets.Builder()
+                        .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, 79, 0, 0))
+                        .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, 68))
+                        .build()
+                    act.window.decorView.setOnApplyWindowInsetsListener { v, _ ->
+                        v.onApplyWindowInsets(sysInsets)
+                    }
+                    act.window.decorView.dispatchApplyWindowInsets(sysInsets)
+                    act.window.decorView.requestLayout()
+                }
+                looper.idleFor(50, TimeUnit.MILLISECONDS)
+                val appIconDrawable = runCatching { liveActivity.applicationInfo.loadIcon(liveActivity.packageManager) }.getOrNull()
                 org.robolectric.shadows.ShadowChoreographer.setPaused(true)
                 val animHandler = runCatching { animGetInstance?.invoke(null) }.getOrNull()
                 var lastDrawNs = 0L
@@ -285,10 +316,10 @@ class MainActivityDesktopJourneyTest {
                         }
                         val tDraw0 = System.nanoTime()
                         val dialog = ShadowAlertDialog.getLatestDialog()?.takeIf { it.isShowing }
-                        val view = (dialog?.window ?: activity.window).decorView
-                        if (view.width < 2 || view.height < 2) return@run
-                        val width = view.width / 2
-                        val height = view.height / 2
+                        val actDecor = activity.window.decorView
+                        if (actDecor.width < 2 || actDecor.height < 2) return@run
+                        val width = actDecor.width / 2
+                        val height = actDecor.height / 2
                         val bitmap = cachedBitmap?.takeIf { it.width == width && it.height == height } ?: run {
                             cachedBitmap?.recycle()
                             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { cachedBitmap = it }
@@ -296,43 +327,89 @@ class MainActivityDesktopJourneyTest {
                         val canvas = Canvas(bitmap)
                         canvas.drawColor(android.graphics.Color.WHITE)
                         canvas.scale(0.5f, 0.5f)
-                        view.draw(canvas)
-                        val baseLoc = IntArray(2)
-                        view.getLocationOnScreen(baseLoc)
-                        for (popup in activePopupViews(view, activity.window.decorView)) {
+                        actDecor.draw(canvas)
+                        val actLoc = IntArray(2)
+                        actDecor.getLocationOnScreen(actLoc)
+                        // Status bar (top 79px) & navigation bar (bottom 68px)
+                        canvas.drawRect(0f, 0f, actDecor.width.toFloat(), 79f, statusBarBgPaint)
+                        canvas.drawText("2:30", 42f, 52f, statusBarTextPaint)
+                        canvas.drawRect(0f, (actDecor.height - 68).toFloat(), actDecor.width.toFloat(), actDecor.height.toFloat(), navBarBgPaint)
+                        val pillW = 220f
+                        val pillH = 8f
+                        val pillX = (actDecor.width - pillW) / 2f
+                        val pillY = actDecor.height - 34f - pillH / 2f
+                        canvas.drawRoundRect(android.graphics.RectF(pillX, pillY, pillX + pillW, pillY + pillH), 4f, 4f, navPillPaint)
+
+                        if (dialog != null) {
+                            val dlgDecor = dialog.window?.decorView
+                            val dimAmt = (dialog.window?.attributes?.dimAmount ?: 0.6f).coerceIn(0f, 1f)
+                            dimPaint.color = android.graphics.Color.argb((dimAmt * 255).toInt(), 0, 0, 0)
+                            canvas.drawRect(0f, 0f, actDecor.width.toFloat(), actDecor.height.toFloat(), dimPaint)
+                            if (dlgDecor != null && dlgDecor.width > 0 && dlgDecor.height > 0) {
+                                val dlgLoc = IntArray(2)
+                                dlgDecor.getLocationOnScreen(dlgLoc)
+                                canvas.save()
+                                canvas.translate((dlgLoc[0] - actLoc[0]).toFloat(), (dlgLoc[1] - actLoc[1]).toFloat())
+                                dlgDecor.draw(canvas)
+                                canvas.restore()
+                            }
+                        }
+                        for (popup in activePopupViews(actDecor, dialog?.window?.decorView ?: actDecor)) {
                             val popLoc = IntArray(2)
                             popup.getLocationOnScreen(popLoc)
                             canvas.save()
-                            canvas.translate((popLoc[0] - baseLoc[0]).toFloat(), (popLoc[1] - baseLoc[1]).toFloat())
+                            canvas.translate((popLoc[0] - actLoc[0]).toFloat(), (popLoc[1] - actLoc[1]).toFloat())
                             popup.draw(canvas)
                             canvas.restore()
                         }
                         val curToastCount = ShadowToast.shownToastCount()
                         val curToastObj = ShadowToast.getLatestToast()
+                        val nowToastNs = System.nanoTime()
                         if (curToastCount != lastToastCount || curToastObj !== lastToastObj) {
                             lastToastCount = curToastCount
                             lastToastObj = curToastObj
                             activeToastText = ShadowToast.getTextOfLatestToast()?.takeIf { it.isNotBlank() }
-                            toastUntilNs = if (activeToastText != null) System.nanoTime() + 2_000_000_000L else 0L
+                            if (activeToastText != null) {
+                                toastStartNs = nowToastNs
+                                toastUntilNs = nowToastNs + 2_000_000_000L
+                            } else {
+                                toastUntilNs = 0L
+                            }
                         }
-                        if (activeToastText != null && System.nanoTime() >= toastUntilNs) {
+                        if (activeToastText != null && nowToastNs >= toastUntilNs) {
                             activeToastText = null
                         }
                         activeToastText?.let { msg ->
+                            val fadeIn = ((nowToastNs - toastStartNs) / 150_000_000f).coerceIn(0f, 1f)
+                            val fadeOut = ((toastUntilNs - nowToastNs) / 300_000_000f).coerceIn(0f, 1f)
+                            val alphaFactor = minOf(fadeIn, fadeOut)
                             val density = activity.resources.displayMetrics.density
                             toastTextPaint.textSize = 14f * density
+                            val iconSize = (22f * density).toInt()
+                            val iconGap = if (appIconDrawable != null) 10f * density else 0f
                             val textW = toastTextPaint.measureText(msg)
-                            val padX = 20f * density
+                            val padX = 18f * density
                             val padY = 12f * density
                             val fm = toastTextPaint.fontMetrics
-                            val boxW = (textW + padX * 2f).coerceAtMost(view.width * 0.88f)
-                            val boxH = (fm.descent - fm.ascent) + padY * 2f
-                            val cx = view.width / 2f
-                            val bottom = view.height - 96f * density
-                            val rect = android.graphics.RectF(cx - boxW / 2f, bottom - boxH, cx + boxW / 2f, bottom)
+                            val contentW = (if (appIconDrawable != null) iconSize + iconGap else 0f) + textW
+                            val boxW = (contentW + padX * 2f).coerceAtMost(actDecor.width * 0.88f)
+                            val boxH = maxOf((fm.descent - fm.ascent), iconSize.toFloat()) + padY * 2f
+                            val cx = actDecor.width / 2f
+                            val cy = actDecor.height * 0.887f
+                            val rect = android.graphics.RectF(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f)
+                            toastBgPaint.alpha = (235 * alphaFactor).toInt()
+                            toastTextPaint.alpha = (255 * alphaFactor).toInt()
                             canvas.drawRoundRect(rect, boxH / 2f, boxH / 2f, toastBgPaint)
+                            var curX = rect.left + padX
+                            if (appIconDrawable != null) {
+                                val iy = (cy - iconSize / 2f).toInt()
+                                appIconDrawable.setBounds(curX.toInt(), iy, curX.toInt() + iconSize, iy + iconSize)
+                                appIconDrawable.alpha = (255 * alphaFactor).toInt()
+                                appIconDrawable.draw(canvas)
+                                curX += iconSize + iconGap
+                            }
                             val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-                            canvas.drawText(msg, cx, baseline, toastTextPaint)
+                            canvas.drawText(msg, curX, baseline, toastTextPaint)
                         }
                         val tDiff0 = System.nanoTime()
                         lastDrawNs = tDiff0 - tDraw0
@@ -462,7 +539,18 @@ class MainActivityDesktopJourneyTest {
                                 WindowAction.Compare -> if (dialog == null) {
                                     activity.onOptionsItemSelected(RoboMenuItem(R.id.action_paper_output))
                                 }
-                                WindowAction.Back -> dialog?.onBackPressed()
+                                WindowAction.Back -> {
+                                    val popups = activePopupViews(activity.window.decorView, dialog?.window?.decorView ?: activity.window.decorView)
+                                    if (popups.isNotEmpty()) {
+                                        val popup = popups.last()
+                                        popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+                                        popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+                                    } else if (dialog != null) {
+                                        dialog.onBackPressed()
+                                    } else {
+                                        activity.onBackPressedDispatcher.onBackPressed()
+                                    }
+                                }
                                 WindowAction.Reset -> activity.onDialogNegativeClick(null)
                                 WindowAction.Enter -> {
                                     val focused = (dialog?.currentFocus ?: activity.currentFocus)
@@ -482,10 +570,8 @@ class MainActivityDesktopJourneyTest {
                                 is WindowAction.Pointer -> {
                                     val window = dialog?.window ?: activity.window
                                     val baseView = window.decorView
-                                    val baseLoc = IntArray(2)
-                                    baseView.getLocationOnScreen(baseLoc)
-                                    val sx = action.x + baseLoc[0]
-                                    val sy = action.y + baseLoc[1]
+                                    val sx = action.x
+                                    val sy = action.y
                                     val targetView = if (action.kind == MotionEvent.ACTION_DOWN || pointerDownTime == 0L) {
                                         val popups = activePopupViews(baseView, activity.window.decorView)
                                         val hitPopup = popups.lastOrNull { p ->
@@ -519,10 +605,8 @@ class MainActivityDesktopJourneyTest {
                                 is WindowAction.Tap -> {
                                     val window = dialog?.window ?: activity.window
                                     val baseView = window.decorView
-                                    val baseLoc = IntArray(2)
-                                    baseView.getLocationOnScreen(baseLoc)
-                                    val sx = action.x + baseLoc[0]
-                                    val sy = action.y + baseLoc[1]
+                                    val sx = action.x
+                                    val sy = action.y
                                     val popups = activePopupViews(baseView, activity.window.decorView)
                                     val hitPopup = popups.lastOrNull { p ->
                                         val pl = IntArray(2)
