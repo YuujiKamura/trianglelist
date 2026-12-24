@@ -103,6 +103,9 @@ class Rectangle(
     var side: Int = side; set(value) { field = value; geoCache = null }
     var alignment: Int = alignment; set(value) { field = value; geoCache = null }
 
+    /** 図全体を回した分の角度 ([angle] に含まれている)。左右の割り当ては回す前の向きで決める。 */
+    var turn: Double = 0.0; set(value) { field = value; geoCache = null }
+
     data class RectangleGeometry(
         val pointDA: PointXY, val pointAB: PointXY, val pointBC: PointXY, val pointCD: PointXY,
         val midA: PointXY, val midC: PointXY, val angle: Double,
@@ -127,7 +130,7 @@ class Rectangle(
             ptAB = ptDA.moveX(effectiveWidthA, curAngle + 180.0)
         } else {
             // 独立時のみ、 angle の向きによって起点と終点の左右割当を切り替える
-            val rad = angle / 180.0 * PI
+            val rad = (angle - turn) / 180.0 * PI
             if (cos(rad) >= 0.0) {
                 // 右向き (angle = 0 など) : 起点 = 左下 (ptAB), 終点 = 右下 (ptDA)
                 ptAB = basepoint
@@ -235,6 +238,9 @@ class Rectangle(
     /** 底辺の寸法の頭を向ける点。横腹でつながる時は進む向きが決まらないので、上辺と同じ読みやすい向きにする。 */
     fun widthAForward(): PointXY? = if (isTurned) null else centroid()
 
+    /** 終わりの幅の寸法の頭を向ける点。始まりの幅・測点名と同じ進む向き = 上辺の外側。 */
+    fun widthCForward(): PointXY? = if (isTurned) null else geo().let { it.midC + (it.midC - it.midA) }
+
     /** 中心線をよける量。番号丸が線に掛からない分は離す。 */
     private fun besideCenterline(): Double =
         if (alignment != 1) 0.0 else maxOf(minOf(widthA, widthB) * 0.25, dimHeight * 1.05)
@@ -290,10 +296,10 @@ class Rectangle(
         // 文字の向きは DimensionLayout の 1 か所で決まる (ADR 0011)。幅員の辺はどれもほぼ平行なので、
         // 旧来の「上辺の向きに固定」(2026-06-19) と同じく全部同じ向きに揃う。
 
-        // A 辺 (親と共有する辺) は三角形と同じく進む向き (自分の図形の内側) を見る (ADR 0011)
+        // 幅は始まりも終わりも、三角形の A 辺と同じく進む向きを見る (ADR 0011)
         fun spec(side: Int, line: Line, v: Int, h: Int): DimensionSpec {
             val place = com.jpaver.trianglelist.label.DimensionLayout.layout(line.right, line.left, v, h, ds, dh, 0.0,
-                forward = if (side == 0) widthAForward() else null,
+                forward = when (side) { 0 -> widthAForward(); 2 -> widthCForward(); else -> null },
                 slide = if (side == 3) 0.0 else widthSlide(line.right, line.left))
             val len = (line.left.lengthTo(line.right) / scale).toFloat()
             return DimensionSpec(side, len.formattedString(2), place, place.angle, h, v, h > 2)
@@ -367,6 +373,7 @@ class Rectangle(
         if (nodeA != null) return
         basepoint = basepoint.rotate(center, degrees.toDouble())
         angle += degrees.toDouble()
+        turn += degrees.toDouble()
         geoCache = null
     }
 }

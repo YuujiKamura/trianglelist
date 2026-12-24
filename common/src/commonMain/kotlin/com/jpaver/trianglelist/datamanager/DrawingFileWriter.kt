@@ -204,9 +204,9 @@ open class DrawingFileWriter {
             else -> rect.calcPoint().b.let { com.jpaver.trianglelist.editmodel.Line(it.right, it.left) }
         }
         val length = if (side == 1) rect.height else line.left.lengthTo(line.right)
-        // A 辺 (底辺、親と共有) は三角形と同じく自分の図形の内側を見る (ADR 0011)
+        // 幅は始まりも終わりも、三角形の A 辺と同じく進む向きを見る (ADR 0011)
         val place = DimensionLayout.layout(line.right, line.left, dim.vertical, dim.horizontal, rect.dimScale.toDouble(),
-            rect.dimHeight.toDouble(), 0.0, forward = if (side == 0) rect.widthAForward() else null, viewRight = viewRight, slide = dim.slide)
+            rect.dimHeight.toDouble(), 0.0, forward = when (side) { 0 -> rect.widthAForward(); 1 -> null; else -> rect.widthCForward() }, viewRight = viewRight, slide = dim.slide)
         val text = DrawPrim.Text(length.toFloat().formattedString(2), place.dimpoint, WHITE, textscale_, 1, place.verticalDxf, place.angle, 1f)
         return if (dim.horizontal > 2) listOf(text, DrawPrim.Line(place.pointA, place.pointB, WHITE, annotation = true)) else listOf(text)
     }

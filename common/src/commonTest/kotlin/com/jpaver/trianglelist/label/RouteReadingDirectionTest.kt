@@ -126,9 +126,9 @@ class RouteReadingDirectionTest {
         assertTrue(failures.isEmpty(), "${failures.size} 件 ${failures.take(8)}")
     }
 
-    /** 台形の A 辺も三角形と同じ: ビューの上で縦に近いときは頭を自分の図形の内側へ向ける。軸: 台形の角度 0..355 (5 度刻み) */
+    /** 台形の幅は始まり (A 辺) も終わり (C 辺) も、ビューの上で縦に近いときは頭を進む向きへ向ける。軸: 台形の角度 0..355 (5 度刻み) */
     @Test
-    fun `台形のA辺も縦に近いときは頭を図形の内側へ向ける`() {
+    fun `台形の幅は縦に近いとき始まりも終わりも頭を進む向きへ向ける`() {
         val failures = mutableListOf<String>()
         for (deg in 0 until 360 step 5) {
             val r = com.jpaver.trianglelist.editmodel.Rectangle(height = 3.0, widthA = 10.0, widthB = 7.0, angle = deg.toDouble(), basepoint = PointXY(0f, 0f))
@@ -139,8 +139,9 @@ class RouteReadingDirectionTest {
                 val p = spec.place
                 val edgeDeg = atan2(p.pointB.y - p.pointA.y, p.pointB.x - p.pointA.x) * 180 / PI
                 val steep = abs(abs(norm(edgeDeg)) - 90.0) < 45.0
-                if (spec.side == 0 && steep) {
-                    if (!headToward(spec.angle, p.pointA, inside)) failures += "deg=$deg 縦の A 辺の頭が内側を向かない"
+                if ((spec.side == 0 || spec.side == 2) && steep) {
+                    // 始まりの幅から見て図形の内側 = 終わりの幅から見て外側
+                    if (headToward(spec.angle, p.pointA, inside) != (spec.side == 0)) failures += "deg=$deg side=${spec.side} 縦の幅の頭が進む向きを向かない"
                 } else violates(spec.angle, 0.0, edgeDeg)?.let { failures += "deg=$deg side=${spec.side} $it" }
             }
         }

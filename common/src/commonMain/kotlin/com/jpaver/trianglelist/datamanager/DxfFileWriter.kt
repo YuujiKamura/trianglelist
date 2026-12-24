@@ -475,9 +475,11 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
         /** [text] を置いた時の重なり。隣の文字とくっついて別の数字に読めないよう、すき間の分だけ広げて調べる。 */
         fun crowding(text: DrawPrim.Text): Double {
-            val box = boxOf(text)?.let { LabelBox(it.center, it.widthMm + textscale_ * 0.8, it.heightMm + textscale_ * 0.2, it.rotationDeg) }
-            // 文字どうしと番号丸の重なりを線より重く見る
-            return field.query(box ?: return 0.0).sumOf { it.depthMm * if (it.kind == ObstacleKind.EDGE) 1 else 4 } / textscale_
+            val box = boxOf(text) ?: return 0.0
+            val roomy = LabelBox(box.center, box.widthMm + textscale_ * 0.8, box.heightMm + textscale_ * 0.2, box.rotationDeg)
+            // すき間が要るのは文字と番号丸に対して。線にまで求めると、半幅ぴったりに入る幅の数字が中心線をまたぐ所へ逃げる
+            return (field.query(box).filter { it.kind == ObstacleKind.EDGE }.sumOf { it.depthMm } +
+                field.query(roomy).filter { it.kind != ObstacleKind.EDGE }.sumOf { it.depthMm * 4 }) / textscale_
         }
         fun block(prims: List<DrawPrim>) {
             for (p in prims) when (p) {

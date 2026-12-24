@@ -323,7 +323,7 @@ object CsvCodec {
                     // 列7 は上底の寄せ。親の辺のどちらに寄せるかが違う時だけ列19 にある (三角形の cp.lcr と同じ列)
                     val lcr = c.getOrNull(19)?.toIntOrNull() ?: align
                     val h = height * s; val wa = widthA * s; val wb = widthB * s
-                    fun indep() = Rectangle(h, wa, wb, angle = INDEP_TRAP_ANGLE + (doc.listAngle ?: 0f), basepoint = PointXY(0f, 0f), alignment = align)
+                    fun indep() = Rectangle(h, wa, wb, angle = INDEP_TRAP_ANGLE + (doc.listAngle ?: 0f), basepoint = PointXY(0f, 0f), alignment = align).also { it.turn = (doc.listAngle ?: 0f).toDouble() }
                     val rect = if (pObj == null) indep()
                     else Rectangle(h, wa, wb, nodeA = pObj, side = side, alignment = align)
                     rect.cParam_ = ConnParam(side, type, lcr, widthA)

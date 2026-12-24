@@ -46,4 +46,39 @@ class MixedShapesTest {
         for (n in 1..3) assertEquals(n, mixed.at(mixed.numbered(n)!!.centroid())?.mynumber)
         assertEquals(null, mixed.at(com.example.trilib.PointXY(-100f, -100f)))
     }
+
+    /** 台形から始まる道を ListAngle で回しても、形はそのまま。90 度を越えた所で反対側へ飛ばない。 */
+    @Test
+    fun turningTheDrawingOnlyTurnsIt() {
+        for (align in 0..2) for ((a, b) in listOf(5.0 to 5.0, 5.0 to 3.0, 3.0 to 5.0)) for (next in listOf("Rectangle,2,8,$b,4,1,2,$align,1,0", "2,$b,4,4,1,2")) {
+            fun corners(turn: Int): List<com.example.trilib.PointXY> {
+                val doc = CsvCodec.parse("Rectangle,1,10,$a,$b,-1,0,$align,0,0,No.0\n$next\nListAngle, ${turn.toFloat()}\n")
+                return MixedShapes.of(doc, CsvCodec.build(doc)).all.flatMap { it.vertices() }
+            }
+            val straight = corners(0)
+            for (turn in -180..360 step 15) corners(turn).zip(straight).forEach { (got, p) ->
+                val want = p.rotate(com.example.trilib.PointXY(0f, 0f), turn.toDouble())
+                assertTrue(got.lengthTo(want) < 0.01, "揃え$align 幅$a→$b 次=$next 回転$turn: $got ではなく $want")
+            }
+        }
+    }
+
+    /** 縦に近い幅の数字は、図をどちらへ回しても始まりと終わりで頭が進む向きにそろう。揃え方 × 幅の増減 × 回転の全組。 */
+    @Test
+    fun bothWidthsHeadTheWayTheRoadRuns() {
+        for (align in 0..2) for ((a, b) in listOf(5.0 to 5.0, 5.0 to 3.0, 3.0 to 5.0)) for (turn in 0 until 360 step 15) {
+            val doc = CsvCodec.parse("Rectangle,1,10,$a,$b,-1,0,$align,0,0,No.0\nListAngle, ${turn.toFloat()}\n")
+            val rect = MixedShapes.of(doc, CsvCodec.build(doc)).rectangles.single()
+            val (from, to) = rect.calcPoint().let { it.a.left.calcMidPoint(it.a.right) to it.b.left.calcMidPoint(it.b.right) }
+            val specs = rect.emitDimensionSpecs(1f).filter { it.side == 0 || it.side == 2 }
+            assertEquals(2, specs.size)
+            for (s in specs) {
+                val r = s.angle * kotlin.math.PI / 180
+                val head = -kotlin.math.sin(r) * (to.x - from.x) + kotlin.math.cos(r) * (to.y - from.y)
+                // 横に近い幅は逆立ちしない方を優先する (ADR 0011)
+                if (kotlin.math.abs(kotlin.math.sin(r)) > 0.71) assertTrue(head > 0, "揃え$align 幅$a→$b 回転$turn 辺${s.side}: ${s.angle}")
+                else assertTrue(kotlin.math.cos(r) > 0, "逆立ち 回転$turn 辺${s.side}: ${s.angle}")
+            }
+        }
+    }
 }

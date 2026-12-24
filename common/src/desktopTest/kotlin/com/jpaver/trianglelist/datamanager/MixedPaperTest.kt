@@ -131,6 +131,23 @@ class MixedPaperTest {
     }
 
     /** 長い道は 1 枚に縮めず、三角形の路線と同じ縮尺で複数の用紙に切る。継ぎ目の幅は両方の用紙で読める。 */
+    /** 幅の数字の頭は、測点名と同じく道の進む向き。画面と同じで、紙の中でも混ざらない。 */
+    @Test
+    fun widthsHeadTheSameWayAsTheStationNames() {
+        for (name in listOf("road", "road-deduction", "long-road", "long-mixed")) for (reverse in listOf(false, true)) {
+            // 横腹でつながる四角 (交差する道) は進む向きが決まらないので除く
+            val widths = mixedOf(cases.getValue(name)).second.rectangles.filterNot { it.widthCForward() == null }.flatMap { listOf(it.widthA, it.widthB) }
+            PaperLayout.compute("k", writer(cases.getValue(name), reverse)).paperSheets.forEachIndexed { i, sheet ->
+                val all = texts(band(sheet))
+                val stations = all.filter { it.text.startsWith("No.") }
+                for (t in all.filter { t -> t.text.trim().toDoubleOrNull()?.let { v -> "." in t.text && widths.any { kotlin.math.abs(it - v) < 0.006 } } == true }) {
+                    val opposite = stations.any { s -> kotlin.math.cos((s.angle - t.angle) * kotlin.math.PI / 180) < -0.95 }
+                    assertTrue(!opposite, "$name-${i + 1} 逆順=$reverse: ${t.text.trim()} が測点名と逆向き (${t.angle})")
+                }
+            }
+        }
+    }
+
     @Test
     fun aLongRoadIsCutIntoSheetsAtAReadableScale() {
         for (case in listOf("long-road", "long-mixed", "long-from-triangle")) {
