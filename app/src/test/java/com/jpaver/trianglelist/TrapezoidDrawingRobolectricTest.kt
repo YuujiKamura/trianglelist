@@ -373,4 +373,17 @@ class TrapezoidDrawingRobolectricTest {
         assertEquals(1, act().trianglelist.size())
         assertTrue(act().mixedShapes().isEmpty)
     }
+
+    /** 一覧の三角形に台形を二重断面でつなぐと、画面の写しでも三角形の寸法は内側 (3) に寄る。ただの接続なら外のまま。 */
+    @Test
+    fun theTriangleUnderAStepKeepsItsLengthInside() {
+        for (side in 1..2) for ((type, width) in listOf(1 to "4", 0 to if (side == 1) "6" else "6.5"))
+            androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    org.junit.Assert.assertTrue(activity.replaceDrawingFromSketch("1,7,6,6.5,-1,-1\nRectangle,2,5,$width,4,1,$side,0,0,$type\n"))
+                    val shown = activity.findViewById<MyView>(R.id.my_view).trianglelist.getBy(1).dim.vertical
+                    org.junit.Assert.assertEquals("辺$side type=$type", if (type == 1) 3 else 1, if (side == 1) shown.b else shown.c)
+                }
+            }
+    }
 }

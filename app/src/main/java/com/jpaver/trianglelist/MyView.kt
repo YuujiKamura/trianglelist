@@ -723,6 +723,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
                 0f,
                 0f
             ), setscale, paintTexS.textSize, isArrangeDims = true, isArrangePointNumbers = isArrange )
+        mixedShapes.keepParentLengthsInside(trianglelist) // attachToTheView が寸法の内外を決め直した後で
 
         if( moveCenter ) setCenterInModelToLastTappedTriNumber() //画面を動かしてしまうので注意
         transOnce = true

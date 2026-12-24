@@ -118,4 +118,86 @@ class MixedShapeInkTest {
             }
         }
     }
+
+    /** 付け根の数字は自分の三角形の側に出し、親の幅の数字と 1 つに見えないようにする。描いても図形は変えない。 */
+    @Test
+    fun theBaseLengthStandsOnItsOwnSideOfTheEdge() {
+        for (turn in 0..345 step 15) for (lcr in 0..2) for ((b, c) in listOf("6.4" to "3.0", "5.0" to "5.0", "3.0" to "6.4")) for (size in listOf(0.2f, 0.45f)) {
+            val doc = CsvCodec.parse("Rectangle,1,9.1,3.3,3.2,-1,0,1,0,0,No.3\n2,3.65,$b,$c,1,2,,0,0,0,4,,,,,,,2,1,$lcr\nListAngle, ${turn.toFloat()}\n")
+            val shapes = MixedShapes.of(doc, CsvCodec.build(doc))
+            val child = shapes.triangles.single()
+            val before = child.dimVertical to child.dimSlide
+            val texts = MixedShapeInk.of(shapes, size).filterIsInstance<DrawPrim.Text>().map { it.copy(text = it.text.trim()) }
+            val (p, q, r) = child.vertices()
+            fun side(t: DrawPrim.Text): Double {
+                val rad = t.angle * kotlin.math.PI / 180
+                val up = when (t.alignV) { 1 -> 0.5; 3 -> -0.5; else -> 0.0 } * size
+                val m = t.pos.plus(-up * kotlin.math.sin(rad), up * kotlin.math.cos(rad))
+                return q.minus(p).outerProduct(m.minus(p)) * q.minus(p).outerProduct(r.minus(p))
+            }
+            val label = "回転$turn 寄せ$lcr B=$b 文字$size"
+            assertTrue(side(texts.single { it.text == "3.65" }) > 0, label)
+            assertTrue(side(texts.single { it.text == "3.2" }) < 0, "$label 親")
+            assertEquals(before, child.dimVertical to child.dimSlide, label)
+        }
+    }
+
+    /** 親の辺と長さが違う付け根は、その長さを画面にも書く。同じ長さなら親の側にあるので書かない。 */
+    @Test
+    fun aBaseThatDiffersFromTheParentEdgeShowsItsLength() {
+        for (type in 0..2) for (lcr in 0..2) for (width in listOf("3.2", "3.65")) {
+            val doc = CsvCodec.parse("Rectangle,1,9.1,3.3,3.2,-1,0,1,0,0,No.3\n2,$width,6.4,3.0,1,2,,0,0,0,4,,,,,,,2,$type,$lcr\n")
+            val shapes = MixedShapes.of(doc, CsvCodec.build(doc))
+            val child = shapes.triangles.single()
+            val shown = MixedShapeInk.of(shapes, 0.1f).filterIsInstance<DrawPrim.Text>().count { it.text.trim().toDoubleOrNull() == 3.65 }
+            val differs = child.cParam_.type != 0 && width == "3.65"
+            assertEquals(if (differs) 1 else 0, shown, "type=$type lcr=$lcr 幅=$width 実際の接続=${child.cParam_}")
+        }
+    }
+
+    /**
+     * 二重断面 (長さの違う辺につなぐ) では、親の寸法は親の内側、子の寸法は子の内側に出す。
+     * 親の種類 × 子の種類 × つなぐ辺 × 寄せ × 回転の全組。
+     */
+    @Test
+    fun atAStepEachLengthStandsInsideItsOwnShape() {
+        val bad = mutableListOf<String>()
+        val parents = mapOf(
+            "台形" to ("Rectangle,1,9,7,6,-1,0,1,0,0" to listOf(2)),
+            "一覧の三角形" to ("1,7,6,6.5,-1,-1" to listOf(1, 2)),
+            "台形の先の三角形" to ("Rectangle,1,9,7,7,-1,0,1,0,0\n2,7,6,6.5,1,2" to listOf(1, 2)),
+        )
+        for ((name, p) in parents) for (side in p.second) for (child in listOf("三角形", "台形")) for (lcr in 0..2) for (turn in 0..345 step 15) {
+            val n = p.first.lines().size
+            val row = if (child == "台形") "Rectangle,${n + 1},5,4,4,$n,$side,$lcr,0,1" else "${n + 1},4,4.5,4.2,$n,$side,,0,0,0,4,,,,,,,$side,1,$lcr"
+            val doc = CsvCodec.parse(p.first + "\n" + row + "\nListAngle, ${turn.toFloat()}\n")
+            val list = CsvCodec.build(doc)
+            val shapes = MixedShapes.of(doc, list)
+            val label = "$name 辺$side 子=$child 寄せ$lcr 回転$turn"
+            if (name == "一覧の三角形" && child == "三角形") continue // 一覧どうしは TriangleList の決まり (別のテスト)
+            val parent: com.jpaver.trianglelist.editmodel.CycleShape = if (name == "一覧の三角形") list.getBy(1) else shapes.all.single { it.mynumber == n }
+            val own = shapes.all.single { it.mynumber == n + 1 }
+            val edge = parent.getLine(side)
+            fun sideOf(q: com.example.trilib.PointXY) = edge.right.minus(edge.left).outerProduct(q.minus(edge.left))
+            fun centre(vs: List<com.example.trilib.PointXY>) = com.example.trilib.PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size)
+            val size = 0.3f
+            val texts = MixedShapeInk.of(shapes, size).filterIsInstance<DrawPrim.Text>().toMutableList()
+            if (parent is com.jpaver.trianglelist.editmodel.Triangle && name == "一覧の三角形") parent.dimensionPlacement(side, null).let {
+                texts += DrawPrim.Text(if (side == 1) parent.strLengthB else parent.strLengthC, it.dimpoint, 8, size, 1, it.verticalDxf, it.angle, 1f)
+            }
+            fun middle(t: DrawPrim.Text): com.example.trilib.PointXY {
+                val rad = t.angle * kotlin.math.PI / 180
+                val up = when (t.alignV) { 1 -> 0.5; 3 -> -0.5; else -> 0.0 } * size
+                return t.pos.plus(-up * kotlin.math.sin(rad), up * kotlin.math.cos(rad))
+            }
+            // 境目の辺に一番近い、その長さの数字
+            fun near(value: Double) = texts.filter { it.triangle == 0 && it.text.trim().toDoubleOrNull() == value }.map(::middle)
+                .minByOrNull { kotlin.math.abs(sideOf(it)) }
+            val length = if (name == "台形") 6.0 else if (side == 1) 6.0 else 6.5
+            val mine = near(4.0); val theirs = near(length)
+            if (mine == null || sideOf(mine) * sideOf(centre(own.vertices())) <= 0) bad += "$label 子の 4.0 が${if (mine == null) "無い" else "外"}"
+            if (theirs == null || sideOf(theirs) * sideOf(centre(parent.vertices())) <= 0) bad += "$label 親の $length が${if (theirs == null) "無い" else "外"}"
+        }
+        assertEquals(emptyList(), bad.groupBy { it.substringBefore(" 寄せ") + it.substringAfterLast("回転").dropWhile(Char::isDigit) }.map { "${it.key} ×${it.value.size}" })
+    }
 }

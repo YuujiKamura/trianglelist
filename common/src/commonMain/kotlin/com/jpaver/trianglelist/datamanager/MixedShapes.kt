@@ -56,20 +56,27 @@ class MixedShapes(val rectangles: List<Rectangle>, val triangles: List<Triangle>
             val triangles = shapes.filterIsInstance<Triangle>().filter { it !in listed }
             shapes.filter { it !in listed }.forEachIndexed { i, s -> s.mynumber = trilist.size() + i + 1 }
             triangles.forEach { if (!it.pointNumber.flag.isMovedByUser) it.pointnumber = it.pointcenter }
-            // 長さの違う辺に付く図形は自分の A 辺の寸法も書く。親の寸法と重ならないよう、親の側は内へ寄せる
-            for (shape in rectangles + triangles) {
-                val (parent, side) = when (shape) {
-                    is Rectangle -> shape.nodeA to shape.side
-                    is Triangle -> shape.nodeA to shape.cParam_.side
-                    else -> continue
-                }
-                val type = if (shape is Rectangle) shape.cParam_.type else (shape as Triangle).cParam_.type
-                val turned = shape is Rectangle && shape.ownSide != 0 // 親の辺のそばに延長の寸法がある
-                if ((type == 0 && !turned) || parent !is Triangle || parent in listed || side !in 1..2) continue
-                if (parent.dim.flag[side].isMovedByUser) continue
-                if (side == 1) parent.dim.vertical.b = parent.dim.INNER else parent.dim.vertical.c = parent.dim.INNER
+            return MixedShapes(rectangles, triangles).also { it.keepParentLengthsInside() }
+        }
+    }
+
+    /**
+     * 長さの違う辺に付く図形は自分の A 辺の寸法も書く。親の寸法と重ならないよう、親の側は内へ寄せる。
+     * [shown] を渡すと、一覧の三角形はその写し (画面用に置き直した一覧) の側を寄せる。
+     */
+    fun keepParentLengthsInside(shown: TriangleList? = null) {
+        for (shape in all) {
+            val (parent, side) = when (shape) {
+                is Rectangle -> shape.nodeA to shape.side
+                is Triangle -> shape.nodeA to shape.cParam_.side
+                else -> continue
             }
-            return MixedShapes(rectangles, triangles)
+            val type = if (shape is Rectangle) shape.cParam_.type else (shape as Triangle).cParam_.type
+            val turned = shape is Rectangle && shape.ownSide != 0 // 親の辺のそばに延長の寸法がある
+            if ((type == 0 && !turned) || parent !is Triangle || side !in 1..2) continue
+            val dim = (if (triangles.any { it === parent }) parent else shown?.getBy(parent.mynumber) ?: parent).dim
+            if (dim.flag[side].isMovedByUser) continue
+            if (side == 1) dim.vertical.b = dim.INNER else dim.vertical.c = dim.INNER
         }
     }
 }
