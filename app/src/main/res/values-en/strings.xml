@@ -1,6 +1,7 @@
 <resources>
     <string name="restore_recovered">Could not restore the drawing. The original was backed up and a new drawing opened.</string>
     <string name="restore_protected">Autosave paused to protect the original drawing. Use Save CSV.</string>
+    <string name="csv_no_shapes">Could not open file because it contains no shapes.</string>
     <string name="app_name">Triangle List</string>
     <string name="action_settings">Settings</string>
     <string name="action_new">Create New</string>

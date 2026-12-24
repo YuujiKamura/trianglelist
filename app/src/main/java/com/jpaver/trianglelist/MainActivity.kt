@@ -2157,11 +2157,7 @@ class MainActivity : AppCompatActivity(),
                 Log.d("CSVWrite", "flushAutosave: unchanged, skip")
                 return true
             }
-            BufferedWriter(OutputStreamWriter(openFileOutput(PrivateCSVFileName, MODE_PRIVATE), "windows-31j"))
-                .use { it.write(com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(text)) }
-            session.lastSavedCsv = text
-            isCSVsavedToPrivate = true
-            lastSavedCsvName = PrivateCSVFileName
+            writePrivateCsvFile(PrivateCSVFileName, text)
             Log.d("CSVWrite", "flushAutosave: written (${text.length} chars)")
             true
         } catch (e: Exception) {
@@ -3849,6 +3845,18 @@ class MainActivity : AppCompatActivity(),
     val PrivateCSVFileName = "privateTrilist.csv"
     private var lastSavedCsvName: String = ""
 
+    private fun writePrivateCsvFile(filename: String, text: String) {
+        val bytes = com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(text).toByteArray(charset("windows-31j"))
+        val store = CsvBackupStore(filesDir)
+        store.writeAtomic(File(filesDir, filename), bytes)
+        if (filename == PrivateCSVFileName) {
+            runCatching { store.recordGeneration(bytes) }
+            session.lastSavedCsv = text
+        }
+        isCSVsavedToPrivate = true
+        lastSavedCsvName = filename
+    }
+
     private fun saveCSVtoPrivate(filename: String = PrivateCSVFileName): Boolean {
         if (filename == PrivateCSVFileName && session.protectOriginalCsv) return false
         Log.d("CSVWrite", "saveCSVtoPrivate: filename=$filename")
@@ -3863,20 +3871,9 @@ class MainActivity : AppCompatActivity(),
         try {
             if (trianglelist.size() > 0 || !currentDoc.hasRectangles) CrashDiagnostics.checkInvariants(trianglelist)
             setTitles()
-            val sw = java.io.StringWriter()
-            val isSaved = BufferedWriter(sw).use { writer -> writeCSV(writer) }
-            if (isSaved) {
-                val bytes = sw.toString().toByteArray(charset("windows-31j"))
-                val target = File(filesDir, filename)
-                val store = CsvBackupStore(filesDir)
-                store.writeAtomic(target, bytes)
-                if (filename == PrivateCSVFileName) {
-                    store.recordGeneration(bytes)
-                }
-                isCSVsavedToPrivate = true
-                lastSavedCsvName = filename
-            }
-            return isSaved
+            val text = bakeCsvText()
+            writePrivateCsvFile(filename, text)
+            return true
         } catch (e: IOException) {
             e.printStackTrace()
             showToast("saveCSVToPrivate: IOException")
@@ -3930,12 +3927,17 @@ class MainActivity : AppCompatActivity(),
         val doc = CsvCodec.parse(text)
         // applyRecoverState=false: setEditLists 内で recoverState を呼ぶため二重にしない
         val trilist = CsvCodec.build(doc, applyRecoverState = false)
-        if (restoring) {
-            // 台形だけの図面は一覧が空になる。空と判断するのは、台形も無い時だけ
-            if (trilist.size() == 0 && (!doc.hasRectangles || MixedShapes.of(doc, trilist).isEmpty)) return false
-            if (!doc.hasRectangles && trilist.size() != doc.figureRows.size) return false
+        // 台形だけの図面は一覧が空になる。空と判断するのは、台形も無い時だけ
+        if (trilist.size() == 0 && (!doc.hasRectangles || MixedShapes.of(doc, trilist).isEmpty)) {
+            if (!restoring) showToast(getString(R.string.csv_no_shapes))
+            return false
         }
+        if (restoring && !doc.hasRectangles && trilist.size() != doc.figureRows.size) return false
         val dedlist = CsvCodec.buildDeductions(doc, viewscale)
+
+        if (!restoring) {
+            CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
+        }
 
         this.currentDoc = doc
 
