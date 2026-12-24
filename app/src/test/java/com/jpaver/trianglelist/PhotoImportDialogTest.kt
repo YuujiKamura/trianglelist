@@ -138,6 +138,31 @@ class PhotoImportDialogTest {
         }
     }
 
+    /** 写真を用意している間に閉じたら、AI アプリの一覧も「写真から作る」も出さない。 */
+    @Test
+    fun closingWhileThePhotoIsPreparedStops() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            shadowOf(Looper.getMainLooper()).idle()
+            val source = File(act.filesDir, "source.jpg")
+            Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888).run { FileOutputStream(source).use { compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+            while (shadowOf(act).nextStartedActivity != null) Unit
+            scenario.onActivity {
+                act.shareableUri = { f -> Uri.fromFile(f) }
+                val dialog = act.openPhotoImport()
+                act.sharePhotoWithPrompt(Uri.fromFile(source))
+                dialog.dismiss()
+            }
+            Thread.getAllStackTraces().keys.filter { it.name == "photo-import" }.forEach { it.join(20_000) }
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+            assertTrue(File(act.filesDir, "photo_import_share.jpg").exists())
+            assertNull(shadowOf(act).nextStartedActivity)
+            assertTrue(act.photoImport!!.first.isShowing.not())
+        }
+    }
+
     private fun save(dialog: android.app.AlertDialog, name: String) {
         val decor = dialog.window!!.decorView
         decor.measure(

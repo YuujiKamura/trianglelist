@@ -104,7 +104,8 @@ internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri) {
             .onFailure { android.util.Log.w("PhotoImport", "could not prepare the photo", it) }
             .getOrNull()
         runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
+            // 用意している間に画面を閉じたら、やめたということ
+            if (isFinishing || isDestroyed || photoImport?.first?.isShowing == false) return@runOnUiThread
             if (shared == null) {
                 Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
             } else {

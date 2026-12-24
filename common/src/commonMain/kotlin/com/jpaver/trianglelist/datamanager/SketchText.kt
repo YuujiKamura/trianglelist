@@ -119,7 +119,9 @@ object SketchText {
     /** 読める行が 1 つでもあるか。無ければ AI の答えではない文 (指示文そのものなど) を貼っている。 */
     fun looksLikeAnswer(input: String): Boolean = input.lines().any { line ->
         val parts = fields(normalizeLine(line))
-        parts.first() in setOf("幅", "三角", "四角") && parts.drop(2).any { it.toDoubleOrNull() != null }
+        parts.first() in setOf("幅", "三角", "四角") && parts.drop(2).any { it.toDoubleOrNull() != null } ||
+            // 読めなかった理由だけの答え。指示文の見本 (不明,<…>) は除く
+            parts.first() == "不明" && parts.drop(1).any { it.isNotEmpty() && !it.startsWith("<") }
     }
 
     fun parseToCsv(
@@ -130,11 +132,14 @@ object SketchText {
         drawingNumber: String = "1/1",
     ): SketchParseResult {
         val issues = mutableListOf<SketchIssue>()
-        val activeLines = extractActiveLines(input)
+        // 幅の行は図形の後に書いてあっても先に読む (図形は幅の区間の先につながる)
+        val activeLines = extractActiveLines(input, issues).partition { (_, s) -> fields(normalizeLine(s)).first() == "幅" }
+            .let { (widthLines, others) -> widthLines + others }
 
         val widths = mutableListOf<WidthRow>()
         val rows = Rows()
         val shapeMap = mutableMapOf<String, Map<String, ShapeEdge>>()
+        val seenIds = mutableSetOf<String>()
         val roadway = mutableMapOf<Int, String>() // 四角の行 → 道の向き
 
         var lastWidthFwd = Double.NaN
@@ -157,6 +162,18 @@ object SketchText {
             val norm = normalizeLine(raw)
             if (norm.isEmpty()) continue
             val parts = fields(norm)
+            // 桁区切りのカンマなどで欄がずれた行は、別の数字に読めてしまうので使わない
+            val columns = mapOf("幅" to 4, "三角" to 8, "四角" to 9)[parts.first()]
+            if (columns != null && parts.drop(columns).any { it.isNotEmpty() }) {
+                issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "欄が多すぎます (数字の桁区切りのカンマ?): $raw", raw))
+                continue
+            }
+            if (parts.first() == "三角" || parts.first() == "四角") {
+                if (!seenIds.add(parts.getOrElse(1) { "" })) {
+                    issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "番号が重なっています: $raw", raw))
+                    continue
+                }
+            }
             when (parts.firstOrNull()) {
                 "幅" -> {
                     if (parts.size < 4) {
@@ -294,6 +311,9 @@ object SketchText {
         }
 
         flushWidthsIfNeeded()
+        if (widths.size == 1) {
+            issues.add(SketchIssue(widths[0].lineNo, SketchIssueSeverity.WARNING, "幅が 1 行だけなので、延長が分からず使っていません (${widths[0].stationName})"))
+        }
 
         val header = listOf(
             "koujiname, $projectName",
@@ -419,15 +439,18 @@ object SketchText {
         }
     }
 
-    private fun extractActiveLines(input: String): List<Pair<Int, String>> {
-        val all = input.lines()
-        val fenceIndices = all.mapIndexedNotNull { idx, s -> if (s.trim().startsWith("```")) idx else null }
-        if (fenceIndices.size >= 2) {
-            val start = fenceIndices[0] + 1
-            val end = fenceIndices[1]
-            return (start until end).map { idx -> (idx + 1) to all[idx] }
+    /** 囲み (```) があれば中の行だけを、いくつあっても全部読む。閉じ忘れは最後まで中とみなす。 */
+    private fun extractActiveLines(input: String, issues: MutableList<SketchIssue>): List<Pair<Int, String>> {
+        val all = input.lines().mapIndexed { idx, s -> (idx + 1) to s }
+        if (all.none { (_, s) -> s.trim().startsWith("```") }) return all
+        var inside = false
+        val active = mutableListOf<Pair<Int, String>>()
+        for ((no, s) in all) when {
+            s.trim().startsWith("```") -> inside = !inside
+            inside -> active += no to s
+            looksLikeAnswer(s) -> issues.add(SketchIssue(no, SketchIssueSeverity.WARNING, "囲みの外にあるので使っていない行: ${s.trim()}", s))
         }
-        return all.mapIndexed { idx, s -> (idx + 1) to s }.filterNot { (_, s) -> s.trim().startsWith("```") }
+        return active
     }
 
     private val LIST_MARK = Regex("^(?:[-*・•]|\\d+[.)])\\s*(?=(?:幅|三角|四角|不明)\\s*,)")

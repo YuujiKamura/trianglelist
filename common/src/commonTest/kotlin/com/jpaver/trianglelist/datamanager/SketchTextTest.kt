@@ -424,4 +424,57 @@ class SketchTextTest {
         val alone = SketchText.parseToCsv("三角,1,6,5,4,,,")
         assertTrue(alone.canReplace, "最初の図形は親が無くてよい: ${alone.issues}")
     }
+
+    /** 黙って違う図にしない: 欄が多い行 (桁区切りのカンマなど) と番号の重複は止める。 */
+    @Test
+    fun rowsThatCannotBeTakenAsWrittenStopTheImport() {
+        val width = "幅,No.0,3,3\n幅,No.1,3,3\n"
+        for ((text, word) in listOf(
+            "幅,No.0,1,234.5,1,234.5\n幅,No.0+10,1,234.5,1,234.5" to "欄が多すぎます",
+            width + "三角,1,3,1,234.5,1,235.5,幅,-,-" to "欄が多すぎます",
+            width + "四角,1,3,1,234.5,3,幅,-,-,縦" to "欄が多すぎます",
+            width + "三角,1,3,4,5,幅,-,-\n三角,1,4,5,6,1,B,-" to "番号が重なっています",
+            width + "三角,1,3,4,5,幅,-,-\n四角,1,4,5,4,1,B,-" to "番号が重なっています",
+        )) {
+            val res = SketchText.parseToCsv(text)
+            assertTrue(res.errors.any { word in it.message }, "$text → ${res.issues}")
+            assertFalse(res.canReplace)
+        }
+    }
+
+    /** 幅の行が図形より後に来ても、コードブロックが分かれていても、落とさず同じ図になる。 */
+    @Test
+    fun theOrderAndTheNumberOfBlocksDoNotLoseRows() {
+        val widths = "幅,No.0,3,3\n幅,No.1,3,3"
+        val shapes = "三角,1,3,4,5,幅,-,-\n四角,2,4,6,4,1,B,-,縦"
+        val want = SketchText.parseToCsv("$widths\n$shapes")
+        assertTrue(want.canReplace, "${want.issues}")
+        for (text in listOf(
+            "$shapes\n$widths",
+            "```\n$widths\n```\n補足です\n```\n$shapes\n```",
+            "```\n$widths\n```\n```\n$shapes",
+        )) {
+            val got = SketchText.parseToCsv(text)
+            assertEquals(want.csvText, got.csvText, text)
+            assertEquals(emptyList(), got.issues, text)
+        }
+        // 同じ答えを 2 回書いてきたら、重ねずに止める
+        assertFalse(SketchText.parseToCsv("```\n$widths\n```\n```\n$widths\n```").canReplace)
+        // 使わなかった行があれば知らせる
+        val outside = SketchText.parseToCsv("$shapes\n```\n$widths\n```")
+        assertTrue(outside.warnings.any { "囲みの外" in it.message }, "${outside.issues}")
+        val single = SketchText.parseToCsv("幅,No.0,3,3\n三角,1,3,4,5,-,-,-")
+        assertTrue(single.warnings.any { "幅が 1 行" in it.message }, "${single.issues}")
+    }
+
+    /** 読めなかった理由だけの答えも、AI の答えとして見せる。指示文を貼っただけの時は違う。 */
+    @Test
+    fun anAnswerOfOnlyUnknownsShowsTheReasons() {
+        assertTrue(SketchText.looksLikeAnswer("不明,手書きがかすれて読めません"))
+        assertFalse(SketchText.looksLikeAnswer("不明,"))
+        assertFalse(SketchText.looksLikeAnswer(SketchText.PROMPT_JA))
+        val res = SketchText.parseToCsv("不明,手書きがかすれて読めません")
+        assertFalse(res.canReplace)
+        assertEquals("手書きがかすれて読めません", res.warnings.single().message)
+    }
 }
