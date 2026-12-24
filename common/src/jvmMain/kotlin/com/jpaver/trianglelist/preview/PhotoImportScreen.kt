@@ -1,0 +1,252 @@
+package com.jpaver.trianglelist.preview
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jpaver.trianglelist.datamanager.CsvCodec
+import com.jpaver.trianglelist.datamanager.MixedShapes
+import com.jpaver.trianglelist.datamanager.SketchIssueSeverity
+import com.jpaver.trianglelist.datamanager.SketchParseResult
+import com.jpaver.trianglelist.datamanager.SketchText
+import kotlin.math.round
+
+data class PhotoPreviewTri(val pts: List<Pair<Float, Float>>)
+
+data class PhotoImportStrings(
+    val title: String = "写真から作る",
+    val sendToAi: String = "写真を AI に渡す",
+    val pasteAnswer: String = "答えを貼り付け",
+    val previewPlaceholder: String = "「答えを貼り付け」を押すと下見を表示します",
+    val clipboardEmpty: String = "クリップボードが空です",
+    val notAnAnswer: String = "AI の答えが見つかりません。答えをコピーしてから、もう一度押してください",
+    val trapezoidCountLabel: String = "台形",
+    val triangleCountLabel: String = "三角形",
+    val areaLabel: String = "面積",
+    val replace: String = "置き換える",
+    val close: String = "閉じる",
+)
+
+class PhotoImportState {
+    var result by mutableStateOf<SketchParseResult?>(null)
+    var previewTris by mutableStateOf<List<PhotoPreviewTri>>(emptyList())
+    var pastedEmpty by mutableStateOf(false)
+    var pastedOther by mutableStateOf(false)
+
+    fun applyPastedText(
+        raw: String,
+        projectName: String,
+        routeName: String,
+        contractor: String,
+        drawingNumber: String,
+    ) {
+        pastedEmpty = raw.isBlank()
+        pastedOther = !pastedEmpty && !SketchText.looksLikeAnswer(raw)
+        if (pastedEmpty || pastedOther) {
+            result = null
+            previewTris = emptyList()
+            return
+        }
+        val parsed = SketchText.parseToCsv(raw, projectName, routeName, contractor, drawingNumber)
+        result = parsed
+        previewTris = if (parsed.triangleCount + parsed.rectangleCount > 0) {
+            runCatching {
+                val doc = CsvCodec.parse(parsed.csvText)
+                val list = CsvCodec.build(doc)
+                val shapes = (1..list.size()).map { list.getBy(it) } + MixedShapes.of(doc, list).all
+                shapes.map { s -> PhotoPreviewTri(s.vertices().map { it.x.toFloat() to it.y.toFloat() }) }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
+}
+
+@Composable
+fun PhotoImportScreen(
+    state: PhotoImportState,
+    strings: PhotoImportStrings,
+    onSendPhotoToAi: () -> Unit,
+    onPasteAnswer: () -> Unit,
+    onReplace: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val res = state.result
+    val canReplace = res?.canReplace == true
+
+    MaterialTheme {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = strings.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onSendPhotoToAi,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Text(strings.sendToAi, fontSize = 13.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onPasteAnswer,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Text(strings.pasteAnswer, fontSize = 13.sp, maxLines = 1)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp)
+                        .background(Color(0xFFF7F7F7), RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.previewTris.isEmpty()) {
+                        Text(
+                            text = when {
+                                state.pastedEmpty -> strings.clipboardEmpty
+                                state.pastedOther -> strings.notAnAnswer
+                                else -> strings.previewPlaceholder
+                            },
+                            modifier = Modifier.padding(12.dp),
+                            color = Color(0xFF666666),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        PhotoSketchPreviewCanvas(
+                            tris = state.previewTris,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(12.dp),
+                        )
+                    }
+                }
+
+                if (res != null) {
+                    val areaRounded = round(res.totalArea * 100.0) / 100.0
+                    Text(
+                        text = "${strings.trapezoidCountLabel}: ${res.rectangleCount} / ${strings.triangleCountLabel}: ${res.triangleCount} / ${strings.areaLabel}: $areaRounded m^2",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+
+                    if (res.issues.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            res.issues.forEach { issue ->
+                                val isError = issue.severity == SketchIssueSeverity.ERROR
+                                val color = if (isError) Color(0xFFD32F2F) else Color(0xFFE65100)
+                                val prefix = if (isError) "問題" else "不明/注意"
+                                Text(
+                                    text = "[$prefix] ${issue.message}",
+                                    color = color,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onClose) {
+                        Text(strings.close)
+                    }
+                    Button(
+                        onClick = onReplace,
+                        enabled = canReplace,
+                    ) {
+                        Text(strings.replace)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoSketchPreviewCanvas(
+    tris: List<PhotoPreviewTri>,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val allPts = tris.flatMap { it.pts }
+        if (allPts.isEmpty()) return@Canvas
+        val minX = allPts.minOf { it.first }
+        val maxX = allPts.maxOf { it.first }
+        val minY = allPts.minOf { it.second }
+        val maxY = allPts.maxOf { it.second }
+        val spanX = (maxX - minX).coerceAtLeast(0.01f)
+        val spanY = (maxY - minY).coerceAtLeast(0.01f)
+        val scale = minOf(size.width / spanX, size.height / spanY) * 0.92f
+        val offsetX = (size.width - spanX * scale) / 2f - minX * scale
+        val offsetY = (size.height - spanY * scale) / 2f - minY * scale
+
+        for (tri in tris) {
+            if (tri.pts.size < 3) continue
+            val path = Path().apply {
+                tri.pts.forEachIndexed { idx, (x, y) ->
+                    val sx = x * scale + offsetX
+                    val sy = size.height - (y * scale + offsetY)
+                    if (idx == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                }
+                close()
+            }
+            drawPath(path, Color(0x221976D2))
+            drawPath(path, Color(0xFF1976D2), style = Stroke(width = 2f))
+        }
+    }
+}

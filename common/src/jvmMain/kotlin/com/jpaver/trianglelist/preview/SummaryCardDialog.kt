@@ -252,13 +252,8 @@ private fun SummarySilhouetteCanvas(tris: List<SummaryCardTri>, modifier: Modifi
 
         for (tri in tris) {
             if (tri.pts.size < 3) continue
-            val p0 = mapPt(tri.pts[0])
-            val p1 = mapPt(tri.pts[1])
-            val p2 = mapPt(tri.pts[2])
             val path = Path().apply {
-                moveTo(p0.x, p0.y)
-                lineTo(p1.x, p1.y)
-                lineTo(p2.x, p2.y)
+                tri.pts.map(::mapPt).forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
                 close()
             }
             drawPath(path, color = Color(0xFFDCEBFF))

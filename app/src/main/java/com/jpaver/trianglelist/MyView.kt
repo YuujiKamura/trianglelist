@@ -22,6 +22,8 @@ import com.jpaver.trianglelist.viewmodel.ScaleGestureCallback
 import com.jpaver.trianglelist.viewmodel.ViewTranslateManager
 import com.jpaver.trianglelist.datamanager.PdfWriter
 import com.jpaver.trianglelist.datamanager.DrawPrim
+import com.jpaver.trianglelist.datamanager.MixedShapeInk
+import com.jpaver.trianglelist.datamanager.MixedShapes
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.EditList
@@ -140,6 +142,25 @@ class MyView(context: Context, attrs: AttributeSet?) :
     internal var previewChanges = emptyMap<Int, Set<Int>>()
     private val previewGreen = Color.rgb(112, 245, 190)
     var trianglelist: TriangleList = TriangleList()
+
+    /** 一覧に入らない図形 (台形と、その先の三角形) の出どころ。一覧を渡されるたびに聞き直す。 */
+    internal var mixedSource: () -> MixedShapes = { MixedShapes.EMPTY }
+    internal var mixedShapes: MixedShapes = MixedShapes.EMPTY
+        private set
+    /** 選んでいる図形の番号 (0 = なし)。縁を強調する。 */
+    internal var mixedSelected = 0
+        set(value) { field = value; invalidate() }
+    private var mixedInk: List<DrawPrim> = emptyList()
+    private var mixedInkTextSize = 0f
+
+    private fun currentMixedInk(): List<DrawPrim> {
+        val size = drawingTextScale()
+        if (size != mixedInkTextSize) {
+            mixedInkTextSize = size
+            mixedInk = MixedShapeInk.of(mixedShapes, size)
+        }
+        return mixedInk
+    }
     var myDeductionList: DeductionList = DeductionList()
 
     var deductionMode = false
@@ -558,10 +579,6 @@ class MyView(context: Context, attrs: AttributeSet?) :
 
     private fun drawPaperPlacement(canvas: Canvas) {
         val started = if (measurePaperDraw) System.nanoTime() else 0L
-        val scale = myScale
-        val textRatio = paperTextRatio
-        fun x(p: PointXY) = (p.x * scale).toFloat()
-        fun y(p: PointXY) = (-p.y * scale).toFloat()
         canvas.save()
         canvas.rotate(-paperRotation)
         paperPaint.style = Paint.Style.FILL
@@ -569,9 +586,34 @@ class MyView(context: Context, attrs: AttributeSet?) :
             paperPaint.color = darkColors_[colorIdx.coerceIn(0, darkColors_.lastIndex)]
             canvas.drawPath(path, paperPaint)
         }
+        drawPrims(canvas, paperInk.filter { it !is DrawPrim.Hatch }, paperTextRatio, paperRotation)
+        canvas.restore()
+        if (started != 0L) {
+            measurePaperDraw = false
+            Log.d("PaperEditor", "draw primitives=${paperInk.size} ms=${(System.nanoTime() - started) / 1e6}")
+        }
+    }
+
+    /**
+     * 実寸で組んだ図形要素を画面の倍率で描く。[rotation] は呼び出し側が掛けた回転 (番号だけ正立に戻す)。
+     * [textGap] は寸法文字を線から離す幅。画面の三角形の寸法と同じだけ空ける。
+     */
+    private fun drawPrims(canvas: Canvas, prims: List<DrawPrim>, textRatio: Float, rotation: Float, textGap: Float = 0f) {
+        val scale = myScale
+        fun x(p: PointXY) = (p.x * scale).toFloat()
+        fun y(p: PointXY) = (-p.y * scale).toFloat()
         val selectedNum = trianglelist.selectedNumber
-        for (primitive in paperInk) {
-            if (primitive is DrawPrim.Hatch) continue
+        for (primitive in prims) {
+            if (primitive is DrawPrim.Hatch) {
+                if (primitive.points.size < 3) continue
+                val path = Path()
+                primitive.points.forEachIndexed { i, p -> if (i == 0) path.moveTo(x(p), y(p)) else path.lineTo(x(p), y(p)) }
+                path.close()
+                paperPaint.style = Paint.Style.FILL
+                paperPaint.color = darkColors_[primitive.colorIdx.coerceIn(0, darkColors_.lastIndex)]
+                canvas.drawPath(path, paperPaint)
+                continue
+            }
             val color = when (primitive) {
                 is DrawPrim.Line -> primitive.color
                 is DrawPrim.Circle -> primitive.color
@@ -609,24 +651,19 @@ class MyView(context: Context, attrs: AttributeSet?) :
                     }
                     val fm = paperPaint.fontMetrics
                     val dy = when (primitive.alignV) {
-                        3 -> -fm.ascent
+                        3 -> -fm.ascent + textGap
                         2 -> -(fm.ascent + fm.descent) / 2f
-                        else -> 0f
+                        else -> -textGap
                     }
                     canvas.save()
                     canvas.translate(x(primitive.pos), y(primitive.pos))
-                    val textAngle = if (primitive.triangle > 0) -paperRotation else primitive.angle.toFloat()
+                    val textAngle = if (primitive.triangle > 0) -rotation else primitive.angle.toFloat()
                     canvas.rotate(-textAngle)
                     canvas.drawText(primitive.text, 0f, dy, paperPaint)
                     canvas.restore()
                 }
                 is DrawPrim.Hatch -> Unit
             }
-        }
-        canvas.restore()
-        if (started != 0L) {
-            measurePaperDraw = false
-            Log.d("PaperEditor", "draw primitives=${paperInk.size} ms=${(System.nanoTime() - started) / 1e6}")
         }
     }
 
@@ -679,6 +716,8 @@ class MyView(context: Context, attrs: AttributeSet?) :
         }
         if (isArrange || restoreLabels) { arrangedShapes = shapes; arrangedKey = key }
         trianglelist = editlist.clone()
+        mixedShapes = mixedSource()
+        mixedInkTextSize = 0f
         trianglelist.attachToTheView(
             PointXY(
                 0f,
@@ -713,7 +752,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
 // region resetview
     fun setCenterInModelToLastTappedTriNumber() {
         // 中心に据える三角形が無ければ現在の中心を保つ
-        trianglelist.lastTriangleOrNull()?.let { centerInModel = it.pointcenter }
+        centerInModel = trianglelist.lastTriangleOrNull()?.pointcenter ?: lastMixedCenter() ?: return
     }
 
     fun resetView( pt: PointXY){
@@ -729,9 +768,17 @@ class MyView(context: Context, attrs: AttributeSet?) :
     }
 
     val INDEXCENTER = 3
+    fun resetViewToMixed(number: Int) {
+        mixedShapes.numbered(number)?.let { resetView(it.centroid().scale(PointXY(0f, 0f), myScale.toDouble(), myScale.toDouble())) }
+    }
+
+    private fun lastMixedCenter(): PointXY? =
+        (mixedShapes.numbered(mixedSelected) ?: mixedShapes.all.maxByOrNull { it.mynumber })?.centroid()?.scale(PointXY(0f, 0f), myScale.toDouble(), myScale.toDouble())
+
     fun toLastTapTriangle(sideIndex: Int=INDEXCENTER): PointXY {
         // 図形がまだ無い / 番号が陳腐化している間は原点を中心にする (正常系)
-        val triangle = trianglelist.lastTriangleOrNull() ?: return PointXY(0f, 0f)
+        if (mixedShapes.numbered(mixedSelected) != null) lastMixedCenter()?.let { return it } // 選んでいる台形
+        val triangle = trianglelist.lastTriangleOrNull() ?: return lastMixedCenter() ?: PointXY(0f, 0f)
 
         when(sideIndex){
             0 -> return triangle.dimpoint.a
@@ -791,6 +838,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
         canvas.drawColor(Color.argb(255, zero, zero, zero))
 
         if (paperInk.isEmpty()) {
+            drawPrims(canvas, currentMixedInk(), 1f, 0f, textSpacer_)
             drawEntities(canvas, paintTri, paintTexS, paintRed, darkColors_, trianglelist, myDeductionList)
         } else {
             drawPaperPlacement(canvas)
@@ -834,7 +882,11 @@ class MyView(context: Context, attrs: AttributeSet?) :
         )
 
         //選択三角形の辺と番号サークルの強調表示
-        drawBlinkLine( canvas, myTriangleList )
+        val mixed = mixedShapes.numbered(mixedSelected)
+        if (mixed == null) drawBlinkLine( canvas, myTriangleList ) else if (!isPrintPDF_) {
+            val v = mixed.vertices().map { it.scale(PointXY(0f, 0f), myScale.toDouble(), myScale.toDouble()) }
+            for (i in v.indices) drawLine(v[i], v[(i + 1) % v.size], paintYellow, canvas)
+        }
 
         // 初回アフォーダンス: B/C辺のパルス点滅
         drawInitialAffordancePulse( canvas, myTriangleList )

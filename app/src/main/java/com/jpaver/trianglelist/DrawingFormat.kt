@@ -1,7 +1,9 @@
 package com.jpaver.trianglelist
 
+import com.example.trilib.PointXY
 import com.jpaver.trianglelist.datamanager.DrawingFileWriter
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
+import com.jpaver.trianglelist.datamanager.MixedShapes
 import com.jpaver.trianglelist.datamanager.PaperOutputForm
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.TriangleList
@@ -16,23 +18,30 @@ internal data class PaperTextSizeInfo(
     val assumedScaleDenominator: Int?,
 )
 
+/** 図面全体が 1 枚に入る縮尺の分母。[mixed] の台形も数える。画面の文字と紙面の mm の換算はどちらもこれで行う。 */
+internal fun drawingScaleDenominator(triangles: TriangleList, mixed: MixedShapes): Float =
+    (if (mixed.isEmpty) triangles.getPrintScale(1f)
+    // 台形の道は図面では長い方を横にして置くので、画面で縦に見ていても同じ縮尺になる
+    else drawingExtent(triangles, mixed).let { triangles.printScaleFor(PointXY(maxOf(it.x, it.y), minOf(it.x, it.y))) }) * 100f
+
 /**
  * 紙面上の寸法文字サイズ (mm) と、未指定時に仮定した縮尺分母を返す。
  * 指定済みならその値をそのまま使い、縮尺は仮定しない ([assumedScaleDenominator] = null)。
- * 未指定なら画面の文字の大きさから求め、CAD 製図基準の段へ切り上げる。
+ * 未指定なら画面の文字の大きさから求め、CAD 製図基準の段へ切り上げる。縮尺は [mixed] の台形まで入る大きさで決める。
  */
 internal fun resolvePaperTextSize(
     specifiedMm: Float?,
     textScale: Float,
     triangles: TriangleList,
+    mixed: MixedShapes = MixedShapes.EMPTY,
 ): PaperTextSizeInfo {
     if (specifiedMm != null && specifiedMm > 0f && specifiedMm.isFinite()) {
         return PaperTextSizeInfo(specifiedMm, assumedScaleDenominator = null)
     }
-    if (triangles.size() <= 0) {
+    if (triangles.size() <= 0 && mixed.isEmpty) {
         return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
     }
-    val denominator = triangles.getPrintScale(1f) * 100f
+    val denominator = drawingScaleDenominator(triangles, mixed)
     if (denominator <= 0f || !denominator.isFinite()) {
         return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
     }
@@ -41,6 +50,12 @@ internal fun resolvePaperTextSize(
         return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
     }
     return PaperTextSizeInfo(PaperOutputForm.roundUpTextSizeMm(mm), assumedScaleDenominator = denominator.roundToInt().coerceAtLeast(1))
+}
+
+/** 台形まで入れた図面の幅と高さ (m)。 */
+internal fun drawingExtent(triangles: TriangleList, mixed: MixedShapes): PointXY {
+    val points = triangles.trilist.flatMap { it.vertices() } + mixed.vertices()
+    return PointXY(points.maxOf { it.x } - points.minOf { it.x }, points.maxOf { it.y } - points.minOf { it.y })
 }
 
 internal class DrawingFormat<W : DrawingFileWriter>(
@@ -67,7 +82,10 @@ internal class DrawingFormat<W : DrawingFileWriter>(
             ).apply {
                 // 個別指定がない場合は編集画面の「寸法 mm」を引き継ぐ。
                 dimensionTextPaperMm = drawing.paperTextMm
-                drawingLength = drawing.triangles.measureMostLongLine()
+                drawingLength = if (drawing.mixed.isEmpty) drawing.triangles.measureMostLongLine()
+                    else drawingExtent(drawing.triangles, drawing.mixed)
+                traps_ = drawing.mixed.rectangles
+                trapTris_ = drawing.mixed.triangles
                 dedlist_ = drawing.deductions
                 isDebug = drawing.debug
                 areaTablePages = drawing.areaTable
@@ -121,8 +139,13 @@ internal class DrawingSnapshot(
     val scaleMinDen: Double? = null,
     val scaleMaxDen: Double? = null,
     val areaTable: Boolean = true,
+    /** 今の一覧を焼いた CSV。台形はここからだけ分かる。null なら三角形だけの図面。 */
+    doc: com.jpaver.trianglelist.datamanager.CsvCodec.CsvDoc? = null,
 ) {
     val triangles = triangles.clone()
+
+    /** 台形と、台形から先の三角形。写し ([triangles]) に接続し直してあるので、画面側の変更は届かない。 */
+    val mixed: MixedShapes = doc?.let { MixedShapes.of(it, this.triangles) } ?: MixedShapes.EMPTY
     val deductions = deductions.clone()
     private val info = info.copy()
     private val triangleTitle = triangleTitle.duplicate()
@@ -148,7 +171,7 @@ internal class DrawingSnapshot(
      * (関門のあと画面を紙面に合わせても、同じ mm なら同じ紙面のまま)。
      */
     val paperTextMm: Float by lazy {
-        resolvePaperTextSize(textSizeMm, textScale, triangles).mm
+        resolvePaperTextSize(textSizeMm, textScale, triangles, mixed).mm
     }
 
     /** 表題欄の図面名と開始番号。配置にも割り付けにも効かないので鍵に入れず、変えた時は書き出しだけをやり直す。 */
@@ -165,6 +188,6 @@ internal class DrawingSnapshot(
             reverse, paperTextMm, autoDetailText, scaleMinDen, scaleMaxDen,
             debug, singleBandPerSheet, areaTable, info, triangleTitle.describe(), deductionTitle.describe(),
         ).joinToString("\u001f")
-        com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params)
+        com.jpaver.trianglelist.datamanager.PaperLayout.keyOf(triangles, deductions, params, mixed)
     }
 }

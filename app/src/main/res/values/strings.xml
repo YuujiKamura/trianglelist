@@ -33,6 +33,10 @@
     <string name="menseki_goukei">合計</string>
     <string name="editor_name" translatable="false">名称</string>
     <string name="editor_sokuten" translatable="false">測点</string>
+    <string name="editor_trapezoid" translatable="false">□</string>
+    <string name="editor_width_start" translatable="false">幅</string>
+    <string name="editor_extension" translatable="false">延長</string>
+    <string name="editor_width_end" translatable="false">幅</string>
     <string name="editor_lA" translatable="false">辺A</string>
     <string name="editor_lB" translatable="false">辺B</string>
     <string name="editor_lC" translatable="false">辺C</string>
@@ -213,4 +217,38 @@
     <string name="project_output_replace">「%1$s」の設定を上書きしますか？</string>
     <string name="project_output_delete">設定を削除</string>
     <string name="project_output_delete_confirm">「%1$s」の設定を削除しますか？</string>
+    <string name="action_photo_import">写真から作る</string>
+    <string name="photo_import_title">写真から作る</string>
+    <string name="photo_import_send_to_ai">写真を AI に渡す</string>
+    <string name="photo_import_take_photo">カメラで撮影</string>
+    <string name="photo_import_pick_image">画像を選択</string>
+    <string name="photo_import_paste_answer">答えを貼り付け</string>
+    <string name="photo_import_preview_placeholder">「答えを貼り付け」を押すと下見を表示します</string>
+    <string name="photo_import_clipboard_empty">クリップボードが空です</string>
+    <string name="photo_import_trapezoid_count">台形</string>
+    <string name="photo_import_triangle_count">三角形</string>
+    <string name="photo_import_area">面積</string>
+    <string name="photo_import_replace">置き換える</string>
+    <string name="photo_import_not_an_answer">AI の答えが見つかりません。答えをコピーしてから、もう一度押してください</string>
+    <string name="photo_import_photo_unreadable">写真を開けませんでした</string>
+    <string name="trapezoid_not_editable">この操作は、台形ではまだ使えません</string>
+    <string name="entry_trapezoid">台形の入力</string>
+    <string name="entry_triangle">三角形の入力</string>
+    <string name="entry_needs_last">残りの寸法も入れてください</string>
+    <string name="entry_bad_size">寸法は0.1以上で入れてください</string>
+    <string name="entry_bad_triangle">この3辺では三角形になりません</string>
+    <string name="entry_bad_parent">つなぐ相手の番号を確かめてください</string>
+    <string name="entry_bad_side">つなぐ辺を選んでください（Dは台形だけ）</string>
+    <string name="entry_turned">幅と延長を入れ替えました</string>
+    <string name="entry_guessed_turn">別の路線とみて、幅と延長を入れ替えました。違う時は見出しの「幅」を押してください</string>
+    <string name="entry_cannot_turn">親につながり、両端の幅が同じ台形だけ入れ替えられます</string>
+    <string name="action_experimental">試作機能を使う</string>
+    <string name="experimental_message">まだ試作中の機能を使えるようにします。\n\n・台形（幅と延長）の入力と編集\n・写真から作る\n\n面積や寸法は、使う前に必ず確かめてください。メニューからいつでも止められます。止めても、作った図面はそのまま開けます。</string>
+    <string name="experimental_use">使ってみる</string>
+    <string name="experimental_off">試作機能を止めました</string>
+    <string name="experimental_needed">台形を足す・直す・消すには、メニューの「試作機能を使う」をオンにしてください</string>
+    <string name="entry_has_children">先につながっている図形があるので消せません</string>
+    <string name="trapezoid_parent_not_deletable">台形がつながっている三角形は消せません</string>
+    <string name="trapezoid_no_link">台形のある図面は、まだリンクで共有できません。画像で共有してください</string>
+    <string name="photo_import_close">閉じる</string>
 </resources>

@@ -291,8 +291,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
      * 自動割り付けで区間を回して置く時は、その用紙の右を渡す (配置の判定と書き出しを同じ向きにする)。
      */
     fun dimensionSpec(side: Int, viewRight: com.example.trilib.PointXY?): DimensionSpec {
-        setLengthStr()
-        val place = dimensionPlacement(side, viewRight)
+        val place = dimensionPlacement(side, viewRight) // strLengthA..C もここで作り直す
         val (text, h, v) = when (side) {
             0 -> Triple(strLengthA, dim.horizontal.a, dim.vertical.a)
             1 -> Triple(strLengthB, dim.horizontal.b, dim.vertical.b)

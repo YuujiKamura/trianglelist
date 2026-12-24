@@ -5,7 +5,11 @@ import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
 import com.example.trilib.PointXY
+import com.jpaver.trianglelist.datamanager.MixedEdit
+import com.jpaver.trianglelist.editmodel.CycleShape
 import com.jpaver.trianglelist.editmodel.EditList
+import com.jpaver.trianglelist.editmodel.Rectangle
+import com.jpaver.trianglelist.editmodel.Triangle
 
 data class TitleParams(var type: Int, var n: Int, var name: Int, var a: Int, var b: Int, var c: Int, var pn: Int, var pl: Int)
 
@@ -55,6 +59,19 @@ class EditorTable {
             }
         }
 }
+
+    /** 一覧の外の図形 (台形と、その先の三角形) を同じ列に書く。台形は 辺A=起点側の幅、辺B=延長、辺C=終点側の幅。 */
+    fun mixedRow(shape: CycleShape): InputParameter {
+        val parent = shape.node.a?.mynumber ?: 0
+        return when (shape) {
+            is Rectangle -> InputParameter(shape.name, "", shape.mynumber,
+                shape.widthA.toFloat(), shape.height.toFloat(), shape.widthB.toFloat(),
+                parent, MixedEdit.codeOf(shape))
+            is Triangle -> shape.getParams().copy(
+                pn = parent, pl = MixedEdit.codeOf(shape))
+            else -> shape.getParams()
+        }
+    }
 
     fun lineRewrite(prm: InputParameter, line: EditTextViewLine){
 

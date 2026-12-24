@@ -55,11 +55,15 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.jpaver.trianglelist.databinding.ActivityMainBinding
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.HeaderValues
+import com.jpaver.trianglelist.datamanager.MixedEdit
+import com.jpaver.trianglelist.datamanager.MixedShapes
 import com.jpaver.trianglelist.datamanager.XlsxWriter
 import com.jpaver.trianglelist.editmodel.ConnParam
+import com.jpaver.trianglelist.editmodel.CycleShape
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.EditList
+import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
@@ -99,13 +103,14 @@ class MainActivity : AppCompatActivity(),
 
     /** 寸法の自動配置 ON/OFF を覚える設定キー。既定 true。 */
     private val PREF_AUTO_ARRANGE = "auto_arrange_labels"
+    private val PREF_EXPERIMENTAL = "experimental_features"
     private val PREF_DXF_TEXT_SIZE_MM = "dxf_dimension_text_size_mm"
     private val PREF_DXF_SCALE_MIN_DEN = "dxf_scale_min_den"
     private val PREF_AREA_TABLE_PAGES = "area_table_pages"
     private val PREF_DXF_SCALE_MAX_DEN = "dxf_scale_max_den"
     private val PREF_DXF_LAYOUT_SEEN = "dxf_multi_sheet_seen"
 
-    private lateinit var bindingMain: ActivityMainBinding
+    internal lateinit var bindingMain: ActivityMainBinding
 
 
     private lateinit var myview: MyView
@@ -202,14 +207,21 @@ class MainActivity : AppCompatActivity(),
     internal var trianglelist: TriangleList
         get() = session.trilist
         set(value) { session.trilist = value }
-    private var myDeductionList: DeductionList
+    internal var myDeductionList: DeductionList
         get() = session.dedlist
         set(value) { session.dedlist = value }
 
     private var previewUndo: Pair<TriangleList, TriangleList>? = null
-    private var trilistUndo: TriangleList = TriangleList()
+    /** 控除ごと置き換えた操作 (写真の取り込み) を取り消す時に戻す控除。それ以外の操作では null。 */
+    internal var dedlistUndo: DeductionList? = null
+    /** 台形の行ごと置き換えた操作を取り消す時に戻す内容。それ以外の操作では null。 */
+    internal var docUndo: CsvCodec.CsvDoc? = null
+    internal var trilistUndo: TriangleList = TriangleList()
         set(value) {
             previewUndo = null
+            dedlistUndo = null
+            // 台形のある図面では、一覧と行を同じ時点に戻す
+            docUndo = if (currentDoc.hasRectangles) currentDoc else null
             field = value
         }
 
@@ -220,17 +232,260 @@ class MainActivity : AppCompatActivity(),
     private val experience = 4f
     private val viewscale = onetohandred*experience
 
-    private var koujiname = ""
-    private var rosenname = ""
-    private var gyousyaname = ""
-    private var zumennum = "1/1"
+    internal var koujiname = ""
+    internal var rosenname = ""
+    internal var gyousyaname = ""
+    internal var zumennum = "1/1"
+    internal lateinit var takePhotoForAiLauncher: androidx.activity.result.ActivityResultLauncher<Uri>
+    internal lateinit var pickImageForAiLauncher: androidx.activity.result.ActivityResultLauncher<String>
 
     // B07/B09: CsvDoc が唯一のファイル状態 SoT。parseCSV 時に更新、writeCSV 時に bake して更新。
-    private var currentDoc: CsvCodec.CsvDoc = CsvCodec.CsvDoc(
-        preLines = emptyList(),
-        listAngle = 0f,
-        postLines = emptyList(),
-    )
+    internal var currentDoc: CsvCodec.CsvDoc
+        get() = session.doc
+        set(value) { session.doc = value }
+
+    /** 今の一覧を焼いた内容。台形の行は開いているファイルから引き継ぐ。 */
+    internal fun figureDoc(): CsvCodec.CsvDoc = CsvCodec.bake(trianglelist, currentDoc)
+
+    /** 台形と、台形から先の三角形。無ければ空。 */
+    internal fun mixedShapes(): MixedShapes =
+        if (!currentDoc.hasRectangles) MixedShapes.EMPTY else MixedShapes.of(figureDoc(), trianglelist)
+
+    // 表と図で選んでいる、一覧の外の図形の番号。0 なら三角形の一覧の側を選んでいる。
+    private var mixedNumber = 0
+
+    /** 選んでいる台形 (またはその先の三角形)。一覧が空の図面では、選ぶ前は最後の図形。 */
+    internal fun selectedMixed(mixed: MixedShapes = mixedShapes()): CycleShape? = when {
+        deductionMode || mixed.isEmpty -> null
+        else -> mixed.numbered(mixedNumber)
+            ?: if (trianglelist.size() == 0) mixed.numbered(mixed.size) else null
+    }
+
+    /**
+     * 試作機能 (台形の入力・編集と、写真から作る) を使うか。最初はオフ。
+     * オフでも、台形の入った図面を開く・見る・計算する・出力することはできる。
+     */
+    internal var experimental: Boolean
+        get() = PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PREF_EXPERIMENTAL, false)
+        private set(value) {
+            PreferenceManager.getDefaultSharedPreferences(this).edit { putBoolean(PREF_EXPERIMENTAL, value) }
+            entryKind = null
+            showExperimentalEntrances()
+            showEntryHeader(selectedMixed())
+            invalidateOptionsMenu()
+        }
+
+    private fun showExperimentalEntrances() {
+        bindingMain.fabTable.fabCamera.visibility = if (experimental) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleExperimental() {
+        if (experimental) {
+            experimental = false
+            return showToast(getString(R.string.experimental_off))
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.action_experimental)
+            .setMessage(R.string.experimental_message)
+            .setPositiveButton(R.string.experimental_use) { _, _ -> experimental = true }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** 見出しを押して選んだ、次に足す図形の種類 (true = 台形)。null なら選んでいる図形と同じ。 */
+    private var entryKind: Boolean? = null
+    private fun entryIsTrapezoid(selected: CycleShape? = selectedMixed()) = entryKind ?: (selected is Rectangle)
+
+    /** 見出しの「辺B ⇄ 延長」。次に足す図形を三角形と台形で切り替える。 */
+    private fun flipEntryKind() {
+        if (deductionMode || !experimental) return
+        val shape = selectedMixed()
+        entryKind = !entryIsTrapezoid(shape)
+        showEntryHeader(shape)
+        showToast(getString(if (entryIsTrapezoid(shape)) R.string.entry_trapezoid else R.string.entry_triangle))
+    }
+
+    private fun showEntryHeader(selected: CycleShape?) {
+        val trapezoid = !deductionMode && entryIsTrapezoid(selected)
+        fun head(id: Int, text: String) { findViewById<TextView>(id).text = text }
+        head(R.id.TV_NUM, getString(if (trapezoid) R.string.editor_trapezoid else R.string.editor_number))
+        // 見出しの「幅」を押すと、選んでいる台形の幅と延長が入れ替わる
+        head(R.id.TV_A, getString(if (trapezoid) R.string.editor_width_start else R.string.editor_lA) +
+            if (experimental && trapezoid && selected is Rectangle && selected.node.a != null) " ↻" else "")
+        head(R.id.TV_B, getString(if (trapezoid) R.string.editor_extension else R.string.editor_lB) + if (deductionMode || !experimental) "" else " ⇄")
+        head(R.id.TV_C, getString(if (trapezoid) R.string.editor_width_end else R.string.editor_lC))
+    }
+
+    /** 入力の行を、[shape] の辺 [side] に続ける形にする。打つのは残りの 2 つだけ。 */
+    private fun startEntryOn(shape: CycleShape, side: Int, mixed: MixedShapes) {
+        val edge = MixedEdit.edgeLength(shape, side) ?: return
+        myEditor.lineRewrite(InputParameter(
+            number = trianglelist.size() + mixed.size + 1, a = edge,
+            pn = shape.mynumber, pl = if (side == 3) MixedEdit.CODE_D else side,
+        ), editorline1)
+    }
+
+    /** 選んでいる台形の幅と延長を入れ替える (路線が変わる所)。形も場所も変わらない。 */
+    private fun turnSelected() {
+        val shape = selectedMixed()
+        if (deductionMode || !experimental || shape !is Rectangle || !entryIsTrapezoid(shape)) return
+        val done = MixedEdit.turn(figureDoc(), trianglelist, shape.mynumber)
+        commitMixed(done, trianglelist, shape.mynumber)
+        if (done.doc == null) return
+        showToast(getString(R.string.entry_turned))
+        requestAutosave()
+    }
+
+    private fun entryOnSelected(side: Int) {
+        val mixed = mixedShapes()
+        val shape = selectedMixed(mixed) ?: return
+        startEntryOn(shape, side, mixed)
+        editorline1_lengthB.requestFocus()
+    }
+
+    /** 新規作成のままの三角形 1 つだけの図面。台形から描き始める時は、これを台形に置き換える。 */
+    private fun isUntouchedDrawing() = trianglelist.size() == 1 && mixedShapes().isEmpty &&
+        trianglelist.getBy(1).let { it.name.isEmpty() && listOf(it.lengthA_, it.lengthB_, it.lengthC_).all { l -> l == 5f } }
+
+    /** 台形を足す・台形とその先の図形を直す。受け持たない入力 (三角形の一覧の側) なら false。 */
+    private fun replaceMixed(): Boolean {
+        if (deductionMode) return false
+        val shape = selectedMixed()
+        val trapezoid = entryIsTrapezoid(shape)
+        val typed = getStrAddLineFromActivity(this)
+        val adding = typed.b.isNotEmpty()
+        if (shape == null && !(adding && trapezoid)) return false
+        if (!experimental) {
+            showToast(getString(R.string.experimental_needed))
+            return true
+        }
+        if (adding && typed.c.isEmpty()) {
+            showToast(getString(R.string.entry_needs_last))
+            return true
+        }
+        val input = InputParameter()
+        myEditor.readLineTo(input, if (adding) editorline1 else editorLine2)
+        val line = MixedEdit.Line(input.a, input.b, input.c, input.name, input.pn, input.pl)
+        val doc = figureDoc()
+        val number = shape?.mynumber ?: 0
+        if (!adding) return commitMixed(MixedEdit.replace(doc, trianglelist, number, line), trianglelist, number)
+        if (line.code == 0) {
+            if (!trapezoid || !isUntouchedDrawing()) return commitMixed(MixedEdit.Outcome(MixedEdit.Error.SIDE), trianglelist, number)
+            val empty = TriangleList()
+            val blank = doc.copy(figureRows = emptyList())
+            return commitMixed(MixedEdit.add(blank, empty, true, line), empty, 1)
+        }
+        commitMixed(MixedEdit.add(doc, trianglelist, trapezoid, line), trianglelist, trianglelist.size() + mixedShapes().size + 1)
+        if ((selectedMixed() as? Rectangle)?.let { it.mynumber != number && it.ownSide != 0 } == true) showToast(getString(R.string.entry_guessed_turn))
+        return true
+    }
+
+    private fun commitMixed(outcome: MixedEdit.Outcome, list: TriangleList, select: Int): Boolean {
+        val doc = outcome.doc
+        if (doc == null) {
+            showToast(getString(when (outcome.error) {
+                MixedEdit.Error.SIZE -> R.string.entry_bad_size
+                MixedEdit.Error.TRIANGLE -> R.string.entry_bad_triangle
+                MixedEdit.Error.PARENT -> R.string.entry_bad_parent
+                MixedEdit.Error.TURN -> R.string.entry_cannot_turn
+                MixedEdit.Error.HAS_CHILDREN -> R.string.entry_has_children
+                else -> R.string.entry_bad_side
+            }))
+            return true
+        }
+        val before = currentDoc
+        trilistUndo = trianglelist.clone()
+        docUndo = before
+        setFabColor(fab_undo, R.color.colorLime)
+        trianglelist = list
+        currentDoc = doc
+        myview.setTriangleList(trianglelist, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
+        refreshPaperPlacementIfVisible()
+        selectMixed(select)
+        editorline1_lengthB.requestFocus()
+        return true
+    }
+
+    private fun showMixedInTable() {
+        val mixed = mixedShapes()
+        val shape = selectedMixed(mixed)
+        myview.mixedSelected = shape?.mynumber ?: 0
+        showEntryHeader(shape)
+        if (shape == null) return
+        val number = shape.mynumber
+        startEntryOn(shape, MixedEdit.nextSide(shape, mixed), mixed)
+        myEditor.lineRewrite(myEditor.mixedRow(shape), editorLine2)
+        val before = mixed.numbered(number - 1)
+        myEditor.lineRewrite(when {
+            before != null -> myEditor.mixedRow(before)
+            number > 1 -> trianglelist.getBy(number - 1).getParams()
+            else -> InputParameter()
+        }, myELThird)
+    }
+
+    private fun selectMixed(number: Int) {
+        mixedNumber = number
+        entryKind = null
+        editorResetBy(trianglelist)
+        myview.resetViewToMixed(number)
+        colorMovementFabs()
+        setTitles()
+    }
+
+    /** 上下ボタン。三角形の一覧と台形を続きの番号として動く。 */
+    private fun moveSelection(step: Int) {
+        val mixed = mixedShapes()
+        if (deductionMode || mixed.isEmpty) {
+            myEditor.scroll(step, getList(deductionMode), editorLine2, myELThird)
+            if (!deductionMode) moveTrilist()
+            return
+        }
+        val from = selectedMixed(mixed)?.mynumber ?: trianglelist.retrieveCurrent()
+        val to = (from + step).coerceIn(1, trianglelist.size() + mixed.size)
+        if (to > trianglelist.size()) return selectMixed(to)
+        if (mixedNumber != 0) entryKind = null
+        mixedNumber = 0
+        trianglelist.changeSelectedNumber(to)
+        editorResetBy(trianglelist)
+        moveTrilist()
+    }
+
+    /** 三角形に外れたタップ。台形 (紙面では番号) に当たれば選ぶ。 */
+    private fun tapMixed() {
+        val mixed = myview.mixedShapes
+        if (mixed.isEmpty) return
+        val point = getPressedInModel()
+        val shape = if (myview.isPaperPlacementVisible) {
+            myview.paperNumberAt(point)?.let { mixed.all.getOrNull(it - trianglelist.size() - 1) }
+        } else {
+            mixed.at(point.scale(PointXY(0f, 0f), 1.0 / viewscale, 1.0 / viewscale))
+        } ?: return
+        selectMixed(shape.mynumber)
+        // 辺の近くを押したら、その辺に続ける
+        if (myview.isPaperPlacementVisible) return
+        val p = point.scale(PointXY(0f, 0f), 1.0 / viewscale, 1.0 / viewscale)
+        val radius = 10.0 * resources.displayMetrics.density / myview.zoomSize / viewscale
+        // 横腹でつながる台形は起点側の辺も空いている。そこに続ける時は進む向きを逆にする
+        val first = if (experimental && shape is Rectangle && shape.ownSide != 0) 0 else 1
+        val side = (first until shape.sideCount).minByOrNull { distanceToEdge(p, shape.getLine(it)) } ?: return
+        if (distanceToEdge(p, shape.getLine(side)) > radius) return
+        if (side == 0) {
+            val reversed = MixedEdit.reverse(figureDoc(), trianglelist, shape.mynumber)
+            if (reversed.doc == null) return showToast(getString(R.string.entry_bad_side))
+            commitMixed(reversed, trianglelist, shape.mynumber)
+            entryOnSelected(2)
+        } else entryOnSelected(side)
+    }
+
+    private fun distanceToEdge(p: PointXY, edge: com.jpaver.trianglelist.editmodel.Line): Double {
+        val along = edge.left.vectorTo(edge.right)
+        val length2 = along.innerProduct(along)
+        if (length2 == 0.0) return p.lengthTo(edge.left).toDouble()
+        val t = (edge.left.vectorTo(p).innerProduct(along) / length2).coerceIn(0.0, 1.0)
+        return edge.left.plus(along.scale(t)).lengthTo(p).toDouble()
+    }
+
+    private val CsvCodec.CsvDoc.hasRectangles get() = figureRows.any { it.chunks.firstOrNull() == "Rectangle" }
     private var drawingStartNumber = 1
     private var isNumberReverse = false
 
@@ -392,6 +647,7 @@ class MainActivity : AppCompatActivity(),
         Log.d("MainActivityLifeCycle", "setContentView")
 
         myview = findViewById(R.id.my_view)//bMyView.myView
+        myview.mixedSource = ::mixedShapes
         Log.d("myView", "Instance check in MainActivity: " + myview )
 
 
@@ -402,6 +658,16 @@ class MainActivity : AppCompatActivity(),
 
         loadContent =
             registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::handleLoadContentResult)
+
+        takePhotoForAiLauncher =
+            registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+                if (ok) sharePhotoWithPrompt(cameraPhotoUri())
+            }
+
+        pickImageForAiLauncher =
+            registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                if (uri != null) sharePhotoWithPrompt(uri)
+            }
 
         prefSetting = PreferenceManager.getDefaultSharedPreferences(this)
         // 寸法の自動配置 ON/OFF（既定ON、OFF時も従来の鋭角寄せは維持）。
@@ -421,7 +687,9 @@ class MainActivity : AppCompatActivity(),
 
         loadTitleParameters()
 
+        initSpinner(connectionChoices()) // 選択肢を入れ直すと選択が消えるので、図面を読む前に
         resumeCSV()
+        setTitles()
 
         checkPermission()
 
@@ -432,9 +700,6 @@ class MainActivity : AppCompatActivity(),
 
         isViewAttached = true
         Log.d("MainActivity", "OnAttachedToWindow Process Done.")
-
-        val tArray = resources.getStringArray(R.array.ParentList)
-        initSpinner(tArray)
 
         checkInitialAffordance()
     }
@@ -665,6 +930,8 @@ class MainActivity : AppCompatActivity(),
         menuInflater.inflate(R.menu.menu_main, menu)
         menu.findItem(R.id.action_auto_arrange)?.isChecked =
             com.jpaver.trianglelist.label.LabelArrangePolicy.enabled
+        menu.findItem(R.id.action_experimental)?.isChecked = experimental
+        menu.findItem(R.id.action_photo_import)?.isVisible = experimental
         return true
     }
 
@@ -948,8 +1215,10 @@ class MainActivity : AppCompatActivity(),
         trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
         koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
         filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet, p.autoDetailText,
-        p.scaleMinDen, p.scaleMaxDen, p.areaTable,
+        p.scaleMinDen, p.scaleMaxDen, p.areaTable, exportDoc(),
     )
+
+    private fun exportDoc() = if (currentDoc.hasRectangles) figureDoc() else null
 
     /** 今の図面で関門を通っていればその設定。 */
     internal fun passedPaperGate(): com.jpaver.trianglelist.datamanager.PaperGateParams? =
@@ -1071,7 +1340,7 @@ class MainActivity : AppCompatActivity(),
         currentDoc = currentDoc.copy(textSizeMm = next)
         myview.setDrawingTextScale(
             com.jpaver.trianglelist.scale.TextSizePolicy
-                .paperMmToModelSize(next, trianglelist.getPrintScale(1f) * 100f),
+                .paperMmToModelSize(next, drawingScaleDenominator(trianglelist, mixedShapes())),
         )
         setTitles()
     }
@@ -1081,6 +1350,7 @@ class MainActivity : AppCompatActivity(),
         myview.paperTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm() ?: paperGate.decidedTextSizeMm,
         myview.drawingTextScale(),
         trianglelist,
+        mixedShapes(),
     )
 
     private fun stepPaperTextSize(increase: Boolean) {
@@ -1361,6 +1631,10 @@ class MainActivity : AppCompatActivity(),
                 myview.invalidate()
                 return true
             }
+            R.id.action_experimental -> {
+                toggleExperimental()
+                return true
+            }
             R.id.action_quick_guide -> {
                 showQuickGuideDialog()
                 return true
@@ -1370,6 +1644,9 @@ class MainActivity : AppCompatActivity(),
             }
             R.id.action_load_csv -> {
                 openDocumentPicker()  // CSVファイルの読み込み
+            }
+            R.id.action_photo_import -> {
+                openPhotoImport()
             }
             R.id.action_paper_output -> {
                 openPaperOutput()
@@ -1430,7 +1707,7 @@ class MainActivity : AppCompatActivity(),
 
     internal fun setTitles(){
         val dedArea = myDeductionList.getArea()
-        val triArea = trianglelist.getArea()
+        val triArea = trianglelist.getArea() + mixedShapes().area()
         val totalArea = roundByUnderTwo(triArea - dedArea).formattedString(2)
         val areaPart = "${rStr.menseki_}: $totalArea m^2"
         title = formatAreaAndTextTitle(areaPart, currentPaperTextSize())
@@ -1438,7 +1715,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun formatAreaAndTextTitle(areaPart: String, info: PaperTextSizeInfo): CharSequence {
-        if (trianglelist.size() <= 0 || info.mm <= 0f) return areaPart
+        if (info.mm <= 0f) return areaPart
         val textPart = getString(R.string.title_text_size_mm, info.mm)
         val scalePart = info.assumedScaleDenominator?.let { " (1/$it)" } ?: ""
         val maxWidth = availableToolbarTitleWidth()
@@ -1521,6 +1798,7 @@ class MainActivity : AppCompatActivity(),
 
     private fun turnToBlankTrilistUndo(){
         trilistUndo = TriangleList() // reset
+        docUndo = null
         bindingMain.fabTable.fabUndo.backgroundTintList = getColorStateList(R.color.colorPrimary)
     }
 
@@ -1547,6 +1825,10 @@ class MainActivity : AppCompatActivity(),
 
         return ConnParam(0, 0, 0, 0f)
     }
+
+    /** 三角形の接続に、台形の右脚 D を足したもの (並びは ConnCode と MixedEdit.CODE_D)。 */
+    private fun connectionChoices(): Array<String> = resources.getStringArray(R.array.ParentList).copyOf(MixedEdit.CODE_D)
+        .map { it ?: "" }.toTypedArray() + "D"
 
     private fun initSpinner(tArray: Array<out String>) {
         //val spinnerItemBinding = SpinnerItemBinding.inflate(layoutInflater)
@@ -1597,8 +1879,7 @@ class MainActivity : AppCompatActivity(),
             setEditNameAdapter(dedNameListC)
         } else {
             // 三角形モードの場合の処理
-            val tArray = resources.getStringArray(R.array.ParentList)
-            initSpinner(tArray)
+            initSpinner(connectionChoices())
             setEditNameAdapter(sNumberList)
         }
     }
@@ -1681,10 +1962,10 @@ class MainActivity : AppCompatActivity(),
 
     private fun updateTableAppearance() {
         if (deductionMode) {
-            setHeaderTable(titleTri)
+            setHeaderTable(titleDed)
             findViewById<TableRow>(R.id.LL1).setBackgroundColor(Color.rgb(255, 165, 155))
         } else {
-            setHeaderTable(titleDed)
+            setHeaderTable(titleTri)
             findViewById<TableRow>(R.id.LL1).setBackgroundColor(Color.rgb(185, 255, 185))
         }
     }
@@ -1723,6 +2004,7 @@ class MainActivity : AppCompatActivity(),
                     PointXY(0f, 0f)
                 ), myELThird
         )
+        showMixedInTable()
     }
 
     private fun loadEditTable(){
@@ -1883,9 +2165,18 @@ class MainActivity : AppCompatActivity(),
 
     val BLINKSECOND = 1
 
+    private val triangleOnlyFabs by lazy {
+        setOf(fab_flag, fab_dimsidew, fab_dimsideh, fab_nijyuualign, fab_fillcolor)
+    }
+
     private fun setCommonFabListener(fab: FloatingActionButton, isSaveCSV: Boolean = true, action: () -> Unit) {
         fab.setOnClickListener {
             blinkFAB(fab, BLINKSECOND)
+            if (fab in triangleOnlyFabs && selectedMixed() != null) {
+                // 三角形の一覧にだけ効く操作。表に出ていない三角形を書き換えない
+                showToast(getString(R.string.trapezoid_not_editable))
+                return@setOnClickListener
+            }
             // contentDescriptionからToastメッセージを取得し表示
             fab.contentDescription?.let {
                 showToast(fab.contentDescription.toString())
@@ -1920,7 +2211,16 @@ class MainActivity : AppCompatActivity(),
     var deleteFlag = 0
     fun performDelete(){
         val listLength = getList(deductionMode).size()
-        if (listLength > 0) {
+        val shape = selectedMixed()
+        if (shape != null && !experimental) {
+            showToast(getString(R.string.experimental_needed))
+        } else if (shape != null) {
+            commitMixed(MixedEdit.remove(figureDoc(), trianglelist, shape.mynumber), trianglelist, shape.mynumber - 1)
+        } else if (!deductionMode && listLength > 0 &&
+            mixedShapes().isAttachedTo(trianglelist.getBy(trianglelist.lastTapNumber))) {
+            // 消すと台形がつなぎ先を失って原点へ飛ぶ
+            showToast(getString(R.string.trapezoid_parent_not_deletable))
+        } else if (listLength > 0) {
             trilistUndo = trianglelist.clone()
 
             var eraseNum = listLength
@@ -1943,11 +2243,13 @@ class MainActivity : AppCompatActivity(),
 
     fun finalizeUI(){
         colorMovementFabs()
-        myview.resetViewToLastTapTriangle()
+        if (selectedMixed() == null) myview.resetViewToLastTapTriangle()
         setTitles()
     }
 
     private fun fabController(){
+        findViewById<TextView>(R.id.TV_B).setOnClickListener { flipEntryKind() }
+        findViewById<TextView>(R.id.TV_A).setOnClickListener { turnSelected() }
 
         val mainViewModel = MainViewModel()
 
@@ -2001,7 +2303,7 @@ class MainActivity : AppCompatActivity(),
         }
 
         setCommonFabListener(fab_undo){
-            if( trilistUndo.size() > 0 ){
+            if( trilistUndo.size() > 0 || docUndo != null ){
                 CrashDiagnostics.log("undo: restore previous state (size=${trilistUndo.size()})")
                 val preview = previewUndo
                 if (preview != null && preview.first === trilistUndo) {
@@ -2011,11 +2313,18 @@ class MainActivity : AppCompatActivity(),
                     myview.invalidate()
                 } else {
                     trianglelist = trilistUndo.clone()
+                    docUndo?.let { currentDoc = it }
+                    dedlistUndo?.let {
+                        myDeductionList = it
+                        myview.setDeductionList(it, viewscale)
+                    }
                     myview.setTriangleList(trilistUndo, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
                     myview.resetViewToLastTapTriangle()
                 }
                 refreshPaperPlacementIfVisible()
                 previewUndo = null
+                dedlistUndo = null
+                docUndo = null
 
                 trilistUndo.trilist.clear()
 
@@ -2075,12 +2384,14 @@ class MainActivity : AppCompatActivity(),
 
         //ここからはビュー操作用とファイルシェア用のFAB、図形を書き換えないのでオートセーブの対象外
         setCommonFabListener(fab_setB,false) {
+            if (selectedMixed() != null) return@setCommonFabListener entryOnSelected(1)
             myview.trianglelist.isDoubleTap = false
             autoConnection(1)
             findViewById<EditText>(R.id.editLengthB1).requestFocus()
         }
 
         setCommonFabListener(fab_setC,false) {
+            if (selectedMixed() != null) return@setCommonFabListener entryOnSelected(2)
             myview.trianglelist.isDoubleTap = false
             autoConnection(2)
             findViewById<EditText>(R.id.editLengthB1).requestFocus()
@@ -2104,10 +2415,8 @@ class MainActivity : AppCompatActivity(),
         }
 
         setCommonFabListener(fab_up,false) {
-            myEditor.scroll(-1, getList(deductionMode), editorLine2, myELThird)
-
-            if(!deductionMode) moveTrilist()
-            else if( myDeductionList.size() > 0 ){
+            moveSelection(-1)
+            if( deductionMode && myDeductionList.size() > 0 ){
                 myview.myDeductionList.current = myDeductionList.current
                 myview.resetViewToCurrentDeduction()
             }
@@ -2116,10 +2425,8 @@ class MainActivity : AppCompatActivity(),
         }
 
         setCommonFabListener(fab_down,false) {
-            myEditor.scroll(1, getList(deductionMode), editorLine2, myELThird)
-
-            if(!deductionMode) moveTrilist()
-            else if( myDeductionList.size() > 0 ){
+            moveSelection(1)
+            if( deductionMode && myDeductionList.size() > 0 ){
                 myview.myDeductionList.current = myDeductionList.current
                 myview.resetViewToCurrentDeduction()
             }
@@ -2173,6 +2480,8 @@ class MainActivity : AppCompatActivity(),
             true
         }
         bindingMain.fabTable.fabXlsx.setOnClickListener { viewXlsx() }
+        bindingMain.fabTable.fabCamera.setOnClickListener { openPhotoImport() }
+        showExperimentalEntrances()
     }
 
     private fun whenTriDed(methodFalse:() -> Unit, methodTrue:() -> Unit ){
@@ -2285,8 +2594,14 @@ class MainActivity : AppCompatActivity(),
     }
 
     fun fabReplace(forceParameter: InputParameter? = null ){
+        if (forceParameter == null && replaceMixed()) return
         trilistSaving(trianglelist)
         val editmode = deductionMode
+        if (!editmode && forceParameter == null) {
+            val typed = getStrAddLineFromActivity(this).b.isNotEmpty()
+            val side = findViewById<Spinner>(if (typed) R.id.editParentConnect1 else R.id.editParentConnect2).selectedItemPosition
+            if (side == MixedEdit.CODE_D) return showToast(getString(R.string.entry_bad_side)) // 三角形に D 辺は無い
+        }
         CrashDiagnostics.log("fabReplace: editmode=$editmode, triSize=${trianglelist.size()}, dedSize=${myDeductionList.size()}")
 
         val inputLines = preloadInputLines( forceParameter )
@@ -2332,6 +2647,7 @@ class MainActivity : AppCompatActivity(),
                     return // Exit early
                 }
                 resetTrianglesBy( inputLineEdit )
+                if (currentDoc.hasRectangles) currentDoc = MixedEdit.followParents(figureDoc(), trianglelist)
                 showToast("Rewrite Triangle")
             }
             strAddLineC.isEmpty() -> return
@@ -2381,9 +2697,10 @@ class MainActivity : AppCompatActivity(),
 
         colorFabs()
 
-        val listMax: Int = getList(deductionMode).size()
+        val mixed = if (deductionMode) MixedShapes.EMPTY else mixedShapes()
+        val listMax: Int = getList(deductionMode).size() + mixed.size
         val listMin = 1
-        val current: Int = getList(deductionMode).retrieveCurrent()
+        val current: Int = selectedMixed(mixed)?.mynumber ?: getList(deductionMode).retrieveCurrent()
         var counter = 0
 
         if(listMax > current) {
@@ -2791,7 +3108,10 @@ class MainActivity : AppCompatActivity(),
         val previousSide = list.lastTapSide
         val point = getPressedInModel()
         val paperHit = myview.paperNumberAt(point)
-        val hit = if (paperHit != null) {
+        val hit = if (paperHit != null && paperHit > list.size() && !myview.mixedShapes.isEmpty) {
+            previousTapMissed = true
+            return 0
+        } else if (paperHit != null) {
             list.lastTapSide = 3
             list.lastTapNumber = paperHit
             paperHit
@@ -2831,7 +3151,14 @@ class MainActivity : AppCompatActivity(),
         myview.setWatchedStrings(elsa1,elsb1,elsc1,elsa2,elsb2,elsc2)
 
         // タップされた三角形がある場合の処理を行う
-        if (getTriTapNumber(zoomsize) != 0) {
+        if (getTriTapNumber(zoomsize) == 0) {
+            tapMixed()
+        } else {
+            if (mixedNumber != 0) {
+                mixedNumber = 0
+                entryKind = null
+                editorResetBy(trianglelist)
+            }
             handleTriangleTap(trilistV, myEditor, trianglelist, true ) // タップされた三角形の基本処理を行う
             setTriangleDetails(trianglelist) // タップされた三角形の詳細設定を行う
             setEditTextContent(trianglelist) // EditTextに三角形情報をセットする
@@ -2961,7 +3288,7 @@ class MainActivity : AppCompatActivity(),
                         "PDF" -> savePDF(outputStream)
                         "XLSX" -> {
                             val xlsxWriter = XlsxWriter()
-                            xlsxWriter.write(outputStream, trianglelist, myDeductionList, rosenname)
+                            xlsxWriter.write(outputStream, trianglelist, myDeductionList, rosenname, mixedShapes())
                         }
                         else -> {}
                     }
@@ -3092,12 +3419,15 @@ class MainActivity : AppCompatActivity(),
                 drawingExport.export(
                     snapshot = {
                         val route = findViewById<EditText>(R.id.rosenname).text.toString()
-                        Triple(trianglelist.clone(), myDeductionList.clone(), route)
+                        val triangles = trianglelist.clone()
+                        val mixed = if (currentDoc.hasRectangles) MixedShapes.of(figureDoc(), triangles) else MixedShapes.EMPTY
+                        Triple(triangles, myDeductionList.clone(), route) to mixed
                     },
                     createWriter = { it },
                     open = { openFileOutput(PRIVATE_FILENAME_XLSX, MODE_PRIVATE) },
-                    write = { (triangles, deductions, route), out ->
-                        XlsxWriter().write(out, triangles, deductions, route)
+                    write = { (drawing, mixed), out ->
+                        val (triangles, deductions, route) = drawing
+                        XlsxWriter().write(out, triangles, deductions, route, mixed)
                     },
                     deleteOnFailure = { deleteFile(PRIVATE_FILENAME_XLSX) },
                     progress = {},
@@ -3332,6 +3662,7 @@ class MainActivity : AppCompatActivity(),
                     scaleMinDen = gate?.scaleMinDen ?: appDxfScaleMinDen(),
                     scaleMaxDen = gate?.scaleMaxDen ?: appDxfScaleDen(PREF_DXF_SCALE_MAX_DEN),
                     areaTable = gate?.areaTable ?: appAreaTablePages(),
+                    doc = exportDoc(),
                 )
             },
             createWriter = createWriter,
@@ -3390,6 +3721,7 @@ class MainActivity : AppCompatActivity(),
     private fun createNew(){
         CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
         CrashDiagnostics.log("createNew: resetting to initial triangle")
+        turnToBlankTrilistUndo()
         val tri = Triangle(5f, 5f, 5f,
             PointXY(0f, 0f), 0f)
 
@@ -3442,7 +3774,7 @@ class MainActivity : AppCompatActivity(),
     private fun saveXlsxToPrivate(filename: String = "privateTrilist.xlsx"){
         Log.d("FileSave", "saveXlsxToPrivate: filename=$filename")
         try {
-            XlsxWriter().write( openFileOutput(filename, MODE_PRIVATE ), trianglelist, myDeductionList, rosenname )
+            XlsxWriter().write( openFileOutput(filename, MODE_PRIVATE ), trianglelist, myDeductionList, rosenname, mixedShapes() )
         } catch (e: IOException) {
             e.printStackTrace()
         }
@@ -3532,7 +3864,7 @@ class MainActivity : AppCompatActivity(),
         // 数 KB の書き込みを惜しんで内容の正しさを失う取引なので、常に書く。
 
         try {
-            CrashDiagnostics.checkInvariants(trianglelist)
+            if (trianglelist.size() > 0 || !currentDoc.hasRectangles) CrashDiagnostics.checkInvariants(trianglelist)
             setTitles()
             val sw = java.io.StringWriter()
             val isSaved = BufferedWriter(sw).use { writer -> writeCSV(writer) }
@@ -3602,9 +3934,9 @@ class MainActivity : AppCompatActivity(),
         // applyRecoverState=false: setEditLists 内で recoverState を呼ぶため二重にしない
         val trilist = CsvCodec.build(doc, applyRecoverState = false)
         if (restoring) {
-            if (trilist.size() == 0) return false
-            if (doc.figureRows.none { it.chunks.firstOrNull() == "Rectangle" } &&
-                trilist.size() != doc.figureRows.size) return false
+            // 台形だけの図面は一覧が空になる。空と判断するのは、台形も無い時だけ
+            if (trilist.size() == 0 && (!doc.hasRectangles || MixedShapes.of(doc, trilist).isEmpty)) return false
+            if (!doc.hasRectangles && trilist.size() != doc.figureRows.size) return false
         }
         val dedlist = CsvCodec.buildDeductions(doc, viewscale)
 
@@ -3640,7 +3972,7 @@ class MainActivity : AppCompatActivity(),
      * CSV から読み込んだリストを採用する。recoverState (リスト回転の復元) を含むので
      * **読み込み直後にだけ**呼ぶこと。既にメモリにあるモデルへ呼ぶと二重回転になる。
      */
-    private fun setEditLists(trilist: TriangleList, dedlist: DeductionList){
+    internal fun setEditLists(trilist: TriangleList, dedlist: DeductionList){
         trianglelist = trilist
         myDeductionList = dedlist
         turnToBlankTrilistUndo()
@@ -3656,12 +3988,14 @@ class MainActivity : AppCompatActivity(),
      * 何回呼んでも同じ結果になる (冪等)。
      */
     private fun bindListsToView(){
+        mixedNumber = 0
         myview.setDeductionList(myDeductionList, viewscale)
         myview.setTriangleList(trianglelist, viewscale, restoreLabels = true)
         myview.resetViewToLastTapTriangle()
 
         Log.d( "FileLoader", "my_view.setTriangleList: " + myview.trianglelist.size() )
 
+        entryKind = null
         deductionMode = true
         editorResetBy(trianglelist)
         flipDeductionMode()

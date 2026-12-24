@@ -136,8 +136,8 @@ open class DrawingFileWriter {
     /**
      * 台形 1 つを DrawPrim 列に組む (buildTrianglePrims の台形版、ADR 0010 段A コメントが予定した分岐)。
      * web の WebPrimitiveRenderer.renderRectangle と同じ幾何: 4 辺 + 底辺A/上辺C/延長B の寸法 +
-     * 番号サークル。延長 B は「底辺からの垂線 (rect.height)」で、左脚の斜辺長ではない。中央/右寄せ
-     * (alignment≠0) は左脚が斜辺になるので垂線 bl→perpFoot を補助線で別に引く。
+     * 番号サークル + 測点名。延長 B は「底辺からの垂線 (rect.height)」で、左脚の斜辺長ではない。中央/右寄せ
+     * (alignment≠0) は左脚が斜辺になるので垂線 (Rectangle.getSpine) を補助線で別に引く。
      * 座標は実寸モデル (DrawPrim の約束) なので寸法は実長そのまま。これで backend (各 writer) を
      * 触らず台形が DXF/SFC/PDF に出る。
      */
@@ -146,36 +146,69 @@ open class DrawingFileWriter {
         val bl = lp.a.left;  val br = lp.a.right
         val tl = lp.b.left;  val tr = lp.b.right
         val ts = textscale_
-        val ds = rect.dimScale.toDouble()
-        val dh = rect.dimHeight.toDouble()
         val prims = ArrayList<DrawPrim>()
         // 4 辺 (底辺A bl→br / 右脚D br→tr / 上辺C tr→tl / 左脚B tl→bl)
         prims += DrawPrim.Line(bl, br, WHITE)
         prims += DrawPrim.Line(br, tr, WHITE)
         prims += DrawPrim.Line(tr, tl, WHITE)
         prims += DrawPrim.Line(tl, bl, WHITE)
-        // 寸法 (DimensionLayout = 三角形と同じ式層)。底辺A・上辺C は実辺長、延長B は垂線 rect.height
-        val inside = com.example.trilib.PointXY((bl.x + br.x + tr.x + tl.x) / 4f, (bl.y + br.y + tr.y + tl.y) / 4f)
-        fun dim(start: com.example.trilib.PointXY, end: com.example.trilib.PointXY, v: Int, h: Int, len: Float, sideA: Boolean = false) {
-            // A 辺 (底辺、親と共有) は三角形と同じく自分の図形の内側を見る (ADR 0011)
-            val place = DimensionLayout.layout(end, start, v, h, ds, dh, 0.0, forward = if (sideA) inside else null, viewRight = viewRight)
-            prims += DrawPrim.Text(len.formattedString(2), place.dimpoint, WHITE, ts, 1, place.verticalDxf, place.angle, 1f)
-            if (h > 2) prims += DrawPrim.Line(place.pointA, place.pointB, WHITE, annotation = true)
-        }
-        dim(bl, br, rect.dimVertical.a, rect.dimHorizontal.a, bl.lengthTo(br).toFloat(), sideA = true)
-        dim(tr, tl, rect.dimVertical.c, rect.dimHorizontal.c, tr.lengthTo(tl).toFloat())
-        val perpFoot = bl.crossOffset(br, rect.height)
-        dim(bl, perpFoot, rect.dimVertical.b, rect.dimHorizontal.b, rect.height.toFloat())
-        if (rect.alignment != 0) prims += DrawPrim.Line(bl, perpFoot, WHITE)
+        for (side in rectangleDimSides(rect)) prims += rectangleDimPrims(rect, side, rectangleDims[rect]?.get(side) ?: RectangleDim.of(rect, side))
+        rect.getGuideLine()?.let { prims += DrawPrim.Line(it.left, it.right, WHITE) }
         // 直角マーカー (web の getRightAngleMark と同じ 2 本、yuuji 2026-06-18「邪魔かは見ないと分からない」)。
         val ram = rect.getRightAngleMark()
         prims += DrawPrim.Line(ram.a.left, ram.a.right, WHITE)
         prims += DrawPrim.Line(ram.b.left, ram.b.right, WHITE)
-        // 番号サークル + 番号 (重心に中央寄せ)
-        val center = com.example.trilib.PointXY((bl.x + br.x + tr.x + tl.x) / 4f, (bl.y + br.y + tr.y + tl.y) / 4f)
-        prims += DrawPrim.Circle(center, ts * 0.85f, BLUE, 1f)
-        prims += DrawPrim.Text(number.toString(), center, BLUE, ts, 1, 2, 0.0, 1f)
+        // 番号サークル + 番号
+        val center = rect.pointNumberAnchor()
+        prims += DrawPrim.Circle(center, ts * 0.85f, BLUE, 1f, triangle = number)
+        prims += DrawPrim.Text(number.toString(), center, BLUE, ts, 1, 2, 0.0, 1f, triangle = number)
+        // 測点名は三角形と同じく A 辺から旗状に出す
+        prims += sokutenPrims(rect)
         return prims
+    }
+
+    /** 台形の測点名と旗の線。名前が無ければ空。 */
+    protected fun sokutenPrims(rect: Rectangle): List<DrawPrim> {
+        if (rect.name.isEmpty()) return emptyList()
+        val place = DimensionLayout.layout(rect.getLine(0).right, rect.getLine(0).left, DimensionLayout.SIDE_SOKUTEN,
+            rect.dimHorizontal.s, rect.dimScale.toDouble(), textscale_.toDouble(), 0.0, rect.name, rect.getLine(2).left)
+        return listOf(
+            DrawPrim.Text(rect.name, place.dimpoint, BLUE, textscale_, 1, 1, place.pointA.calcSokAngle(place.pointB, 1), 1f),
+            DrawPrim.Line(place.pointA, place.pointB, BLUE, annotation = true),
+        )
+    }
+
+    /** 台形の寸法の置き方。[slide] は辺に沿ってずらす量 (モデル単位)。 */
+    protected data class RectangleDim(val vertical: Int, val horizontal: Int, val slide: Double = 0.0) {
+        companion object {
+            fun of(rect: Rectangle, side: Int) = when (side) {
+                0 -> RectangleDim(rect.dimVertical.a, rect.dimHorizontal.a, rect.calcPoint().a.let { rect.widthSlide(it.right, it.left) })
+                1 -> RectangleDim(rect.dimVertical.b, rect.dimHorizontal.b)
+                else -> RectangleDim(rect.dimVertical.c, rect.dimHorizontal.c, rect.calcPoint().b.let { rect.widthSlide(it.left, it.right) })
+            }
+        }
+    }
+
+    /** 書き出しで重なりを避けて置き直した台形の寸法 (辺 0=A 1=延長 2=C ごと)。無い辺は台形の持つ値のまま。 */
+    protected var rectangleDims: Map<Rectangle, Map<Int, RectangleDim>> = emptyMap()
+
+    /** 寸法を書く辺。親の辺をそのまま使う底辺は親の側に寸法があるので書かない (画面の Rectangle.emitDimensionSpecs と同じ)。 */
+    protected fun rectangleDimSides(rect: Rectangle): List<Int> =
+        if (rect.showsWidthA) listOf(0, 2, 1) else listOf(2, 1)
+
+    /** 台形の寸法 1 つ (DimensionLayout = 三角形と同じ式層)。底辺A・上辺C は実辺長、延長は垂線 rect.height。 */
+    protected fun rectangleDimPrims(rect: Rectangle, side: Int, dim: RectangleDim): List<DrawPrim> {
+        val line = when (side) {
+            0 -> rect.calcPoint().a
+            1 -> rect.getSpine()
+            else -> rect.calcPoint().b.let { com.jpaver.trianglelist.editmodel.Line(it.right, it.left) }
+        }
+        val length = if (side == 1) rect.height else line.left.lengthTo(line.right)
+        // A 辺 (底辺、親と共有) は三角形と同じく自分の図形の内側を見る (ADR 0011)
+        val place = DimensionLayout.layout(line.right, line.left, dim.vertical, dim.horizontal, rect.dimScale.toDouble(),
+            rect.dimHeight.toDouble(), 0.0, forward = if (side == 0) rect.widthAForward() else null, viewRight = viewRight, slide = dim.slide)
+        val text = DrawPrim.Text(length.toFloat().formattedString(2), place.dimpoint, WHITE, textscale_, 1, place.verticalDxf, place.angle, 1f)
+        return if (dim.horizontal > 2) listOf(text, DrawPrim.Line(place.pointA, place.pointB, WHITE, annotation = true)) else listOf(text)
     }
 
     /**
@@ -202,6 +235,9 @@ open class DrawingFileWriter {
      */
     protected var viewRight: com.example.trilib.PointXY? = null
 
+    /** A 辺の寸法を書くか。親の辺をそのまま使う三角形は、親の側に寸法があるので書かない。 */
+    protected open fun showsSideA(tri: Triangle): Boolean = tri.mynumber == 1 || tri.connectionSide > 2
+
     protected open fun buildTrianglePrims(tri: Triangle): List<DrawPrim> {
         val (pca, pab, pbc) = xyPointXYTriple(tri)
         val (placeA, placeB, placeC) = layoutTriple(tri)
@@ -220,7 +256,7 @@ open class DrawingFileWriter {
         }
 
         // 寸法値
-        if (tri.mynumber == 1 || tri.connectionSide > 2)
+        if (showsSideA(tri))
             prims += dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, placeA.angle)
         prims += dimTextPrim(placeB.verticalDxf, lb, placeB.dimpoint, placeB.angle)
         prims += dimTextPrim(placeC.verticalDxf, lc, placeC.dimpoint, placeC.angle)

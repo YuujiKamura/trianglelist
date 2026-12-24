@@ -24,6 +24,16 @@ class DrawingSessionViewModel : ViewModel() {
     var dedlist: DeductionList = DeductionList()
 
     /**
+     * 開いているファイルの内容。台形は一覧 ([trilist]) に入らず、この行だけが持っている。
+     * Activity に置くと端末を回しただけで台形が消えるので、一覧と同じ寿命にする。
+     */
+    var doc = com.jpaver.trianglelist.datamanager.CsvCodec.CsvDoc(
+        preLines = emptyList(),
+        listAngle = 0f,
+        postLines = emptyList(),
+    )
+
+    /**
      * このプロセスで CSV からの復元を済ませたか。
      * 端末回転などで Activity が作り直されても ViewModel は生き残るので false に戻らず、
      * 復元は走らない (= メモリ上のモデルがそのまま使われる)。

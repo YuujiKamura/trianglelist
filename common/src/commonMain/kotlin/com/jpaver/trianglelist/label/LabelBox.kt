@@ -54,9 +54,7 @@ class LabelBox(
      * 「中心間距離がこれの和より遠ければ絶対に当たらない」の粗判定に使える。
      * 総当たりの前段でここを見るだけで、判定の大半 (遠い相手) を SAT に入れずに捨てられる。
      */
-    val boundingRadiusMm: Double by lazy {
-        kotlin.math.sqrt(widthMm * widthMm + heightMm * heightMm) / 2.0
-    }
+    val boundingRadiusMm: Double = sqrt(widthMm * widthMm + heightMm * heightMm) / 2.0
 
     /**
      * OBB 同士の交差判定 (分離軸定理)。
@@ -76,8 +74,9 @@ class LabelBox(
         val b = other.geometry()
         var depth = Double.POSITIVE_INFINITY
         for (i in 0..3) {
-            val corners = if (i < 2) a else b
-            depth = min(depth, axisDepth(a, b, corners[i % 2], corners[i % 2 + 1]))
+            val c = if (i < 2) a else b
+            val k = i % 2 * 2
+            depth = min(depth, axisDepth(a, b, c[k], c[k + 1], c[k + 2], c[k + 3]))
             if (depth < -EPS) return null
         }
         return max(0.0, depth)
@@ -101,11 +100,12 @@ class LabelBox(
         if (center.x < min(start.x, end.x) - reach || center.x > max(start.x, end.x) + reach ||
             center.y < min(start.y, end.y) - reach || center.y > max(start.y, end.y) + reach) return null
         val a = geometry()
+        val segment = doubleArrayOf(start.x, start.y, end.x, end.y)
         var depth = Double.POSITIVE_INFINITY
         for (i in 0..2) {
-            val p = if (i == 2) start else a[i]
-            val q = if (i == 2) end else a[i + 1]
-            depth = min(depth, axisDepth(a, null, p, q, start, end))
+            val c = if (i == 2) segment else a
+            val k = i % 2 * 2
+            depth = min(depth, axisDepth(a, segment, c[k], c[k + 1], c[k + 2], c[k + 3]))
             if (depth < -EPS) return null
         }
         return max(0.0, depth)
@@ -129,45 +129,47 @@ class LabelBox(
     }
 
     // PointXY is mutable. Reuse private corners only while the center stays put.
-    private class Geometry(val x: Double, val y: Double, val points: List<PointXY>)
-    private var cached: Geometry? = null
+    private var cachedX = Double.NaN
+    private var cachedY = Double.NaN
+    private var cached: DoubleArray? = null
 
-    private fun geometry(): List<PointXY> {
+    /** [corners] を x, y の順に並べたもの。判定のたびに点を作らないために持つ。 */
+    private fun geometry(): DoubleArray {
         val old = cached
-        if (old != null && old.x == center.x && old.y == center.y) return old.points
+        if (old != null && cachedX == center.x && cachedY == center.y) return old
         val points = corners()
-        cached = Geometry(center.x, center.y, points)
-        return points
+        val xy = DoubleArray(8) { if (it % 2 == 0) points[it / 2].x else points[it / 2].y }
+        cachedX = center.x
+        cachedY = center.y
+        cached = xy
+        return xy
     }
 
-    // Preserve projection order and SAT tolerance without allocating axes or projection pairs.
-    private fun axisDepth(
-        a: List<PointXY>, b: List<PointXY>?, p: PointXY, q: PointXY,
-        start: PointXY = p, end: PointXY = q,
-    ): Double {
-        val x = -(q.y - p.y)
-        val y = q.x - p.x
+    // 辺 (px,py)-(qx,qy) の法線への射影の重なり。b は箱 (4 点) か線分 (2 点)。
+    private fun axisDepth(a: DoubleArray, b: DoubleArray, px: Double, py: Double, qx: Double, qy: Double): Double {
+        val x = -(qy - py)
+        val y = qx - px
         val length = sqrt(x * x + y * y)
         if (length == 0.0) return Double.POSITIVE_INFINITY
         val ux = x / length
         val uy = y / length
         var minA = Double.POSITIVE_INFINITY
         var maxA = Double.NEGATIVE_INFINITY
+        var i = 0
+        while (i < a.size) {
+            val value = a[i] * ux + a[i + 1] * uy
+            if (value < minA) minA = value
+            if (value > maxA) maxA = value
+            i += 2
+        }
         var minB = Double.POSITIVE_INFINITY
         var maxB = Double.NEGATIVE_INFINITY
-        for (i in 0..3) {
-            val point = a[i]
-            val proj = point.x * ux + point.y * uy
-            minA = min(minA, proj)
-            maxA = max(maxA, proj)
-            val other = if (b != null) b[i] else when (i) {
-                0 -> start
-                1 -> end
-                else -> continue
-            }
-            val value = other.x * ux + other.y * uy
-            minB = min(minB, value)
-            maxB = max(maxB, value)
+        i = 0
+        while (i < b.size) {
+            val value = b[i] * ux + b[i + 1] * uy
+            if (value < minB) minB = value
+            if (value > maxB) maxB = value
+            i += 2
         }
         return min(maxA - minB, maxB - minA)
     }

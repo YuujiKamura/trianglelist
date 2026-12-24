@@ -3,10 +3,13 @@ package com.jpaver.trianglelist.label
 import com.jpaver.trianglelist.datamanager.ExportWork
 
 import com.example.trilib.PointXY
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * 文字の置き場所を、候補 × 費用の最小化で選ぶ (ADR 0012 C)。図形のことは知らない純粋な部分。
@@ -100,11 +103,11 @@ object LabelPlacer {
                     val current = chosen[i]
                     var best = current
                     var bestCost = ctx.localCost(i, current, chosen)
-                    for (c in ctx.byOwnCost[i]) {
+                    if (ctx.minOwnCost[i] < bestCost - 1e-9) for (c in ctx.byOwnCost(i)) {
                         if (ctx.ownCost(i, c) >= bestCost - 1e-9) break
                         if (c == current) continue
                         if (isDim && items[i].candidates[c].leaders.isNotEmpty()) continue
-                        val cost = ctx.localCost(i, c, chosen)
+                        val cost = ctx.localCost(i, c, chosen, bestCost)
                         if (cost < bestCost - 1e-9) { best = c; bestCost = cost }
                     }
                     if (best != current) { chosen[i] = best; changed = true }
@@ -123,10 +126,10 @@ object LabelPlacer {
                 var best = current
                 var bestCost = ctx.localCost(i, current, chosen)
                 // 近所との費用は 0 以上なので、自分の費用 (固定物 + 好み) が今の費用を超えた所から先は見なくてよい
-                for (c in ctx.byOwnCost[i]) {
+                if (ctx.minOwnCost[i] < bestCost - 1e-9) for (c in ctx.byOwnCost(i)) {
                     if (ctx.ownCost(i, c) >= bestCost - 1e-9) break
                     if (c == current) continue
-                    val cost = ctx.localCost(i, c, chosen)
+                    val cost = ctx.localCost(i, c, chosen, bestCost)
                     if (cost < bestCost - 1e-9) { best = c; bestCost = cost }
                 }
                 if (best != current) {
@@ -178,6 +181,7 @@ object LabelPlacer {
 
     private class Context(val items: List<Item>, obstacles: Obstacles, val h: Double, val w: Weights, val profile: SolverProfile = SolverProfilePolicy.active) {
         private val touch = h * w.touchRatio
+        private val leaderGap = h * 0.1
         private val grid = Grid(run {
             var minX = Double.POSITIVE_INFINITY
             var minY = Double.POSITIVE_INFINITY
@@ -210,9 +214,9 @@ object LabelPlacer {
         }
 
         init {
-            segments.forEachIndexed { k, (a, b) -> grid.add(Grid.Ref(0, k), min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)) }
-            circles.forEachIndexed { k, (c, r) -> grid.add(Grid.Ref(1, k), c.x - r, c.y - r, c.x + r, c.y + r) }
-            boxes.forEachIndexed { k, b -> val r = b.boundingRadiusMm; grid.add(Grid.Ref(2, k), b.center.x - r, b.center.y - r, b.center.x + r, b.center.y + r) }
+            segments.forEachIndexed { k, (a, b) -> grid.add(0, k, min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)) }
+            circles.forEachIndexed { k, (c, r) -> grid.add(1, k, c.x - r, c.y - r, c.x + r, c.y + r) }
+            boxes.forEachIndexed { k, b -> val r = b.boundingRadiusMm; grid.add(2, k, b.center.x - r, b.center.y - r, b.center.x + r, b.center.y + r) }
         }
 
         private fun reservedFlagPenalty(item: Item, cand: Candidate): Double {
@@ -231,27 +235,70 @@ object LabelPlacer {
 
         /** 候補ごとの、動かない相手との費用 + 好み。最初に 1 回だけ数える。 */
         private val fixed: List<DoubleArray> = items.map { item ->
+            // 番号丸の候補は、同じ位置の丸に引出線の先端だけ違うものが続く。箱の費用は使い回す
+            var last: LabelBox? = null
+            var lastCost = 0.0
             DoubleArray(item.candidates.size) { c ->
-                fixedCost(item, item.candidates[c]) + item.candidates[c].preference + reservedFlagPenalty(item, item.candidates[c])
+                val cand = item.candidates[c]
+                val box = cand.boxes.singleOrNull()
+                val boxCost = if (box != null && last?.let { sameBox(it, box) } == true) lastCost else fixedBoxCost(item, cand)
+                last = box
+                lastCost = boxCost
+                fixedLeaderCost(item, cand, boxCost) + cand.preference + reservedFlagPenalty(item, cand)
             }
         }
+
+        private fun sameBox(a: LabelBox, b: LabelBox) = a.center.x == b.center.x && a.center.y == b.center.y &&
+            a.widthMm == b.widthMm && a.heightMm == b.heightMm && a.rotationDeg == b.rotationDeg
 
         /** 候補のどれかが届きうる相手だけを近所として持つ。 */
         val neighbors: List<IntArray> = run {
             val env = items.map { envelope(it) }
             val g = Grid(max(h * 8, 1e-9))
-            env.forEachIndexed { i, e -> g.add(Grid.Ref(0, i), e[0], e[1], e[2], e[3]) }
+            env.forEachIndexed { i, e -> g.add(0, i, e[0], e[1], e[2], e[3]) }
             env.mapIndexed { i, e ->
-                g.query(e[0], e[1], e[2], e[3]).map { it.index }.filter { j ->
+                g.query(e[0], e[1], e[2], e[3]).map { g.index(it) }.filter { j ->
                     j != i && env[j][0] <= e[2] && env[j][2] >= e[0] && env[j][1] <= e[3] && env[j][3] >= e[1]
-                }.distinct().sorted().toIntArray()
+                }.sorted().toIntArray()
             }
         }
 
         fun ownCost(i: Int, c: Int): Double = fixed[i][c]
 
         /** 候補を自分の費用の小さい順に並べたもの。下限で打ち切るのに使う。 */
-        val byOwnCost: List<IntArray> = items.indices.map { i -> items[i].candidates.indices.sortedBy { fixed[i][it] }.toIntArray() }
+        fun byOwnCost(i: Int): IntArray = sortedByOwnCost[i]
+            ?: items[i].candidates.indices.sortedBy { fixed[i][it] }.toIntArray().also { sortedByOwnCost[i] = it }
+
+        private val sortedByOwnCost = arrayOfNulls<IntArray>(items.size)
+
+        /** 自分の費用の最小。今の費用がこれ以下なら、並べるまでもなく動かない。 */
+        val minOwnCost = DoubleArray(items.size) { i -> fixed[i].minOrNull() ?: 0.0 }
+
+        /** 候補ごとの外枠 (左, 下, 右, 上)。文字枠に leaderNear の余白を足し、引出線を含める。離れていれば当たらない。 */
+        private val bounds: List<DoubleArray> = items.map { item ->
+            val out = DoubleArray(item.candidates.size * 4)
+            item.candidates.forEachIndexed { c, cand ->
+                var x0 = Double.POSITIVE_INFINITY; var y0 = Double.POSITIVE_INFINITY
+                var x1 = Double.NEGATIVE_INFINITY; var y1 = Double.NEGATIVE_INFINITY
+                for (b in cand.boxes) {
+                    val hw = b.widthMm / 2 + leaderGap; val hh = b.heightMm / 2 + leaderGap
+                    var ex = hw; var ey = hh
+                    if (b.rotationDeg != 0.0) {
+                        val radians = b.rotationDeg / 180 * PI
+                        val co = abs(cos(radians)); val si = abs(sin(radians))
+                        ex = co * hw + si * hh; ey = si * hw + co * hh
+                    }
+                    x0 = min(x0, b.center.x - ex); y0 = min(y0, b.center.y - ey)
+                    x1 = max(x1, b.center.x + ex); y1 = max(y1, b.center.y + ey)
+                }
+                for ((a, b) in cand.leaders) {
+                    x0 = min(x0, min(a.x, b.x)); y0 = min(y0, min(a.y, b.y))
+                    x1 = max(x1, max(a.x, b.x)); y1 = max(y1, max(a.y, b.y))
+                }
+                out[c * 4] = x0; out[c * 4 + 1] = y0; out[c * 4 + 2] = x1; out[c * 4 + 3] = y1
+            }
+            out
+        }
 
         /**
          * 1 つずつでは抜けない谷を、重なっている 2 つを同時に動かして抜ける。
@@ -289,27 +336,54 @@ object LabelPlacer {
 
         fun improvePairs(chosen: MutableList<Int>): Boolean {
             var improved = false
+            // 1 = 不満がある、0 = ない、-1 = まだ見ていない。誰かが動いたら見直す
+            val restless = IntArray(items.size) { -1 }
+            fun restless(i: Int): Boolean {
+                if (restless[i] < 0) restless[i] = if (hit(i, chosen) || strained(i, chosen)) 1 else 0
+                return restless[i] == 1
+            }
             for (i in items.indices) for (j in neighbors[i]) {
-                if (j <= i || (!hit(i, chosen) && !hit(j, chosen) && !strained(i, chosen) && !strained(j, chosen))) continue
-                val base = localCost(i, chosen[i], chosen) + localCost(j, chosen[j], chosen) - pairCost(i, chosen[i], j, chosen[j])
-                var best: Pair<Int, Int>? = null
-                var bestCost = base
+                if (j <= i || (!restless(i) && !restless(j))) continue
                 val keepI = chosen[i]; val keepJ = chosen[j]
+                val base = localCost(i, keepI, chosen) + localCost(j, keepJ, chosen) - pairCost(i, keepI, j, keepJ)
+                var bestI = keepI; var bestJ = keepJ
+                var bestCost = base
                 // 自分の費用 (動かない相手 + 好み) だけで今の合計を超える候補は、組にしても下がらない
-                val ri = items[i].candidates.indices.filter { fixed[i][it] < base }.sortedBy { fixed[i][it] }
-                val rj = items[j].candidates.indices.filter { fixed[j][it] < base }.sortedBy { fixed[j][it] }
-                if (!spend(ri.size * rj.size)) return improved
-                for (ci in ri) for (cj in rj) {
-                    if (fixed[i][ci] + fixed[j][cj] >= bestCost - 1e-9) break
-                    if (ci == keepI && cj == keepJ) continue
-                    chosen[i] = ci; chosen[j] = cj
-                    val cost = localCost(i, ci, chosen) + localCost(j, cj, chosen) - pairCost(i, ci, j, cj)
-                    if (cost < bestCost - 1e-9) { bestCost = cost; best = ci to cj }
+                val ri = byOwnCost(i); val rj = byOwnCost(j)
+                val ni = ri.count { fixed[i][it] < base }; val nj = rj.count { fixed[j][it] < base }
+                if (!spend(ni * nj)) return improved
+                val mutual = i in neighbors[j]
+                // 組の外との費用は相方の候補に依らないので、候補ごとに 1 回だけ数える
+                val outsideJ = DoubleArray(nj) { Double.NaN }
+                for (a in 0 until ni) {
+                    val ci = ri[a]
+                    if (nj == 0 || fixed[i][ci] + fixed[j][rj[0]] >= bestCost - 1e-9) break
+                    val outsideI = outsideCost(i, ci, j, chosen)
+                    for (b in 0 until nj) {
+                        val cj = rj[b]
+                        if (outsideI + fixed[j][cj] >= bestCost - 1e-9) break
+                        if (ci == keepI && cj == keepJ) continue
+                        if (outsideJ[b].isNaN()) outsideJ[b] = outsideCost(j, cj, i, chosen)
+                        val apart = outsideI + outsideJ[b]
+                        if (apart >= bestCost - 1e-9) continue
+                        val cost = if (mutual) apart + pairCost(i, ci, j, cj) else apart
+                        if (cost < bestCost - 1e-9) { bestCost = cost; bestI = ci; bestJ = cj }
+                    }
                 }
-                chosen[i] = keepI; chosen[j] = keepJ
-                if (best != null) { chosen[i] = best.first; chosen[j] = best.second; improved = true }
+                if (bestI != keepI || bestJ != keepJ) {
+                    chosen[i] = bestI; chosen[j] = bestJ
+                    restless.fill(-1)
+                    improved = true
+                }
             }
             return improved
+        }
+
+        /** 文字 i を候補 c に置いた時の費用のうち、文字 skip とのものを除いた分。 */
+        private fun outsideCost(i: Int, c: Int, skip: Int, chosen: List<Int>): Double {
+            var sum = fixed[i][c]
+            for (n in neighbors[i]) if (n != skip) sum += pairCost(i, c, n, chosen[n])
+            return sum
         }
 
         /**
@@ -341,7 +415,8 @@ object LabelPlacer {
                             var best = chosen[j]
                             var bestCost = localCost(j, best, chosen)
                             for (cj in items[j].candidates.indices) {
-                                val cost = localCost(j, cj, chosen)
+                                if (fixed[j][cj] >= bestCost - 1e-9) continue
+                                val cost = localCost(j, cj, chosen, bestCost)
                                 if (cost < bestCost - 1e-9) { best = cj; bestCost = cost }
                             }
                             chosen[j] = best
@@ -462,9 +537,13 @@ object LabelPlacer {
             return sum
         }
 
-        fun localCost(i: Int, c: Int, chosen: List<Int>): Double {
+        /** 相手との費用は 0 以上なので、limit に届いたらそこで打ち切ってよい (limit 以上の値を返す)。 */
+        fun localCost(i: Int, c: Int, chosen: List<Int>, limit: Double = Double.POSITIVE_INFINITY): Double {
             var sum = fixed[i][c]
-            for (j in neighbors[i]) sum += pairCost(i, c, j, chosen[j])
+            for (j in neighbors[i]) {
+                if (sum >= limit) return sum
+                sum += pairCost(i, c, j, chosen[j])
+            }
             return sum
         }
 
@@ -472,49 +551,64 @@ object LabelPlacer {
 
         fun pairCost(i: Int, ci: Int, j: Int, cj: Int): Double {
             work?.let { it.pairCosts++ }
+            val p = bounds[i]; val q = bounds[j]
+            val pk = ci * 4; val qk = cj * 4
+            val apart = p[pk] > q[qk + 2] || p[pk + 2] < q[qk] || p[pk + 1] > q[qk + 3] || p[pk + 3] < q[qk + 1]
             val a = items[i].candidates[ci]
             val b = items[j].candidates[cj]
+            if (apart && (a.leaders.isEmpty() || b.leaders.isEmpty())) return 0.0
             var sum = 0.0
             // 両方が旗のときだけ同じ端を優先する。線の記録順は文字の正置で反転し得る。
             if (a.leaders.size == 1 && b.leaders.size == 1 &&
                 (items[i].pairedLeaderId == items[j].id || items[j].pairedLeaderId == items[i].id) &&
                 !same(a.leaders.single(), b.leaders.single())) sum += w.splitLeaders
+            if (apart) return sum
             for (x in a.boxes) for (y in b.boxes) sum += overlap(x.penetrationDepth(y), w.labelOverlap, 1e-9)
             for (s in a.leaders) {
-                for (y in b.boxes) if (leaderNear(y, s.first, s.second)) sum += w.leaderThroughLabel + w.perHit
+                repeat(leaderHits(j, cj, s)) { sum += w.leaderThroughLabel + w.perHit }
                 for (t in b.leaders) if (crosses(s, t)) sum += w.leaderCrossesLeader + w.perHit
             }
-            for (t in b.leaders) for (x in a.boxes) if (leaderNear(x, t.first, t.second)) sum += w.leaderThroughLabel + w.perHit
+            for (t in b.leaders) repeat(leaderHits(i, ci, t)) { sum += w.leaderThroughLabel + w.perHit }
             return sum
         }
 
-        private fun fixedCost(item: Item, cand: Candidate): Double {
+        private fun fixedBoxCost(item: Item, cand: Candidate): Double {
             var sum = 0.0
             for (box in cand.boxes) {
                 item.fixedFlags?.query(box)?.forEach { sum += overlap(it.depthMm, w.labelOverlap, 1e-9) }
                 val r = box.boundingRadiusMm
-                for (ref in grid.query(box.center.x - r, box.center.y - r, box.center.x + r, box.center.y + r).distinct()) {
-                    sum += when (ref.kind) {
+                var padded: LabelBox? = null
+                for (ref in grid.query(box.center.x - r, box.center.y - r, box.center.x + r, box.center.y + r)) {
+                    val index = grid.index(ref)
+                    sum += when (grid.kind(ref)) {
                         0 -> {
-                            val s = segments[ref.index]
+                            val s = segments[index]
                             if (isOwn(item, s)) 0.0
                             else {
                                 val hit = overlap(box.penetrationDepthSegment(s.first, s.second), w.edgeOverlap)
-                                if (hit > 0.0) hit else narrowWedgeClearancePenalty(item, box, s)
+                                if (hit > 0.0 || item.id.startsWith("circle:")) hit
+                                else narrowWedgeClearancePenalty(padded ?: pad(box, h * 0.2).also { padded = it }, s)
                             }
                         }
-                        1 -> { val (c, rad) = circles[ref.index]; overlap(box.penetrationDepthCircle(c, rad), w.circleOverlap, 1e-9) }
-                        else -> overlap(box.penetrationDepth(boxes[ref.index]), w.labelOverlap, 1e-9)
+                        1 -> { val (c, rad) = circles[index]; overlap(box.penetrationDepthCircle(c, rad), w.circleOverlap, 1e-9) }
+                        else -> overlap(box.penetrationDepth(boxes[index]), w.labelOverlap, 1e-9)
                     }
                 }
             }
+            return sum
+        }
+
+        /** 箱の費用 boxCost に、引出線が動かない相手に掛かる費用を足す。 */
+        private fun fixedLeaderCost(item: Item, cand: Candidate, boxCost: Double): Double {
+            var sum = boxCost
             for (leader in cand.leaders) {
                 val (a, b) = leader
-                for (ref in grid.query(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)).distinct()) {
-                    sum += when (ref.kind) {
-                        0 -> { val s = segments[ref.index]; if (!isOwn(item, s) && crosses(leader, s)) w.leaderCrossesLine else 0.0 }
+                for (ref in grid.query(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))) {
+                    val index = grid.index(ref)
+                    sum += when (grid.kind(ref)) {
+                        0 -> { val s = segments[index]; if (crosses(leader, s) && !isOwn(item, s)) w.leaderCrossesLine else 0.0 }
                         1 -> 0.0
-                        else -> if (leaderNear(boxes[ref.index], a, b)) w.leaderThroughLabel + w.perHit else 0.0
+                        else -> if (leaderNear(pad(boxes[index], leaderGap), a, b)) w.leaderThroughLabel + w.perHit else 0.0
                     }
                 }
             }
@@ -525,22 +619,29 @@ object LabelPlacer {
         private fun overlap(depth: Double?, weight: Double, limit: Double = touch): Double =
             if (depth == null || depth <= limit) 0.0 else weight * (1.0 + depth / h) + w.perHit
 
-        /** 鋭角の狭い隙間に押し込まれた寸法文字が他辺へ接近 (< 0.2*h) しているときの軽い混雑ペナルティ。 */
-        private fun narrowWedgeClearancePenalty(item: Item, box: LabelBox, seg: Pair<PointXY, PointXY>): Double {
-            if (item.id.startsWith("circle:")) return 0.0
-            val pad = h * 0.2
-            val padded = LabelBox(box.center, box.widthMm + 2 * pad, box.heightMm + 2 * pad, box.rotationDeg)
+        private fun pad(box: LabelBox, gap: Double) =
+            LabelBox(box.center, box.widthMm + 2 * gap, box.heightMm + 2 * gap, box.rotationDeg)
+
+        /** 鋭角の狭い隙間に押し込まれた寸法文字が他辺へ接近 (< 0.2*h) しているときの軽い混雑ペナルティ。padded は 0.2*h 広げた文字枠。 */
+        private fun narrowWedgeClearancePenalty(padded: LabelBox, seg: Pair<PointXY, PointXY>): Double {
             val d = padded.penetrationDepthSegment(seg.first, seg.second) ?: return 0.0
-            return if (d > 1e-9) 1.5 * (d / pad).coerceIn(0.0, 1.0) else 0.0
+            return if (d > 1e-9) 1.5 * (d / (h * 0.2)).coerceIn(0.0, 1.0) else 0.0
         }
 
-        private fun deep(depth: Double?): Boolean = depth != null && depth > touch
-
-        /** 引出線は文字の角をかすめるだけでも読みにくいので、文字枠から文字高の 0.1 以内を通れば当たり。 */
-        private fun leaderNear(box: LabelBox, a: PointXY, b: PointXY): Boolean {
-            val g = h * 0.1
-            val d = LabelBox(box.center, box.widthMm + 2 * g, box.heightMm + 2 * g, box.rotationDeg).penetrationDepthSegment(a, b)
+        /** 引出線は文字の角をかすめるだけでも読みにくいので、文字枠から文字高の 0.1 以内 (padded) を通れば当たり。 */
+        private fun leaderNear(padded: LabelBox, a: PointXY, b: PointXY): Boolean {
+            val d = padded.penetrationDepthSegment(a, b)
             return d != null && d > 1e-9
+        }
+
+        /** 候補ごとの、余白を足した文字枠。使った候補の分だけ作る。 */
+        private val paddedBoxes = arrayOfNulls<Array<List<LabelBox>?>>(items.size)
+
+        /** 引出線 leader が文字 i の候補 c の箱に掛かっている数。 */
+        private fun leaderHits(i: Int, c: Int, leader: Pair<PointXY, PointXY>): Int {
+            val row = paddedBoxes[i] ?: arrayOfNulls<List<LabelBox>>(items[i].candidates.size).also { paddedBoxes[i] = it }
+            val padded = row[c] ?: items[i].candidates[c].boxes.map { pad(it, leaderGap) }.also { row[c] = it }
+            return padded.count { leaderNear(it, leader.first, leader.second) }
         }
 
         private fun isOwn(item: Item, s: Pair<PointXY, PointXY>): Boolean = item.ownSegments.any { same(it, s) }
@@ -565,27 +666,40 @@ object LabelPlacer {
         }
     }
 
-    /** 粗い当たりの絞り込み用の格子。 */
+    /** 粗い当たりの絞り込み用の格子。登録した物は番号で返し、種類と添字は [kind] [index] で引く。 */
     private class Grid(val cell: Double) {
-        data class Ref(val kind: Int, val index: Int)
-        private val cells = HashMap<Long, MutableList<Ref>>()
+        private val kinds = mutableListOf<Int>()
+        private val indices = mutableListOf<Int>()
+        private val cells = HashMap<Long, MutableList<Int>>()
+        /** 最後に返した [query] の回。同じ物を 1 回の問い合わせで 2 度返さない。 */
+        private var seen = IntArray(0)
+        private var round = 0
         private fun key(ix: Long, iy: Long) = (ix shl 32) xor (iy and 0xffffffffL)
-        fun add(ref: Ref, x0: Double, y0: Double, x1: Double, y1: Double) {
+        fun kind(ref: Int) = kinds[ref]
+        fun index(ref: Int) = indices[ref]
+        fun add(kind: Int, index: Int, x0: Double, y0: Double, x1: Double, y1: Double) {
             if (!x0.isFinite() || !y0.isFinite() || !x1.isFinite() || !y1.isFinite()) return
             val ix0 = floor(x0 / cell).toLong()
             val ix1 = floor(x1 / cell).toLong()
             val iy0 = floor(y0 / cell).toLong()
             val iy1 = floor(y1 / cell).toLong()
             if (ix1 - ix0 > 256L || iy1 - iy0 > 256L) return
+            val ref = kinds.size
+            kinds += kind
+            indices += index
             for (ix in ix0..ix1)
                 for (iy in iy0..iy1)
                     cells.getOrPut(key(ix, iy)) { mutableListOf() }.add(ref)
         }
-        fun query(x0: Double, y0: Double, x1: Double, y1: Double): List<Ref> {
-            val out = ArrayList<Ref>()
+        fun query(x0: Double, y0: Double, x1: Double, y1: Double): List<Int> {
+            if (seen.size < kinds.size) seen = IntArray(kinds.size)
+            round++
+            val out = ArrayList<Int>()
             for (ix in floor(x0 / cell).toLong()..floor(x1 / cell).toLong())
-                for (iy in floor(y0 / cell).toLong()..floor(y1 / cell).toLong())
-                    cells[key(ix, iy)]?.let { out.addAll(it) }
+                for (iy in floor(y0 / cell).toLong()..floor(y1 / cell).toLong()) {
+                    val refs = cells[key(ix, iy)] ?: continue
+                    for (ref in refs) if (seen[ref] != round) { seen[ref] = round; out += ref }
+                }
             return out
         }
     }

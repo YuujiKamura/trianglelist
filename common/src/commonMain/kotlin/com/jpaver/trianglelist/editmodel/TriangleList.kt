@@ -180,6 +180,13 @@ open class TriangleList : EditList<Triangle> {
         val longsidex = longestLine.x
         val longsidey = longestLine.y
         scale(com.example.trilib.PointXY(0f, 0f), drawingScale) // 元のスケールに戻す
+        return printScaleFor(com.example.trilib.PointXY(longsidex, longsidey))
+    }
+
+    /** 幅と高さが [extent] (m) の図が A3 に収まる縮尺 (0.5 = 1/50)。 */
+    fun printScaleFor(extent: com.example.trilib.PointXY): Float {
+        val longsidex = extent.x
+        val longsidey = extent.y
 
         // ペーパーサイズ
         val paperWidth = 38f

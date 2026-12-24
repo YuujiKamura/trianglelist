@@ -8,6 +8,7 @@ import com.jpaver.trianglelist.label.LabelArrange
 import com.jpaver.trianglelist.label.PlacementSolver
 import com.jpaver.trianglelist.label.CollisionField
 import com.jpaver.trianglelist.label.LabelBox
+import com.jpaver.trianglelist.label.ObstacleKind
 import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.Triangle
@@ -185,8 +186,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             paperWcm / 2f * printscale_,
             paperHcm / 2f * printscale_
         )
-        val tricenter = myDXFTriList.center
-        val shift = com.example.trilib.PointXY(center.x - tricenter.x, center.y - tricenter.y)
+        // 台形は一覧の三角形の辺から位置が決まるので、一覧だけを動かすと離れる。割り付けは図形の場所によらないので動かさない。
+        val hasMixed = traps_.isNotEmpty() || trapTris_.isNotEmpty()
+        val shift = if (hasMixed) PointXY(0.0, 0.0) else myDXFTriList.center.let { com.example.trilib.PointXY(center.x - it.x, center.y - it.y) }
         myDXFDedList.move(shift)
         myDXFTriList.move(shift)
 
@@ -202,7 +204,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val deductions = dedlist_.dedlist_
         work.time(ExportWork.AREA) { calculateAndSetZumenAreaText(shapes, deductions) }
 
-        val triangles = trilistNumbered.trilist + trapTris_.map { it.clone() }
+        val children = trapTris_.mapIndexed { i, t -> t.clone().also { it.mynumber = trilistNumbered.size() + traps_.size + i + 1 } }
+        mixedChildren = children
+        val triangles = trilistNumbered.trilist + children
         val shapesForLayout = triangles + traps_
         val modelPointsMm = shapesForLayout.flatMap { it.vertices() }.map { it.scale(1000.0, 1000.0) }
         val upperTitlePoints = work.time(ExportWork.TITLE) { reservedTopTitlePointsMm() }
@@ -218,9 +222,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 shapesForLayout.forEach { labels.add(it) }
                 work.labelArrangeRuns++
                 work.labelArrangeShapes += labels.size()
-                LabelArrange.run(labels, textscale_, enabled = true, solver = placementSolver)
+                LabelArrange.run(labels, textscale_, enabled = true, viewRight = { mixedTwist?.let(::rightOf) }, solver = placementSolver)
             }
             triangles.forEach { it.applyDimTextSize(textscale_) }
+            traps_.forEach { it.applyDimTextSize(textscale_) }
+            rectangleDims = emptyMap()
+            mixedTwist?.takeIf { arrangeLabels }?.let { arrangeRectangleDims(triangles, traps_, mixedFlags(myDXFDedList, it), it) }
         }
         // 割り付けが決まった後、継ぎ目でもう一度書く A 辺も入れ、各区間を置いた用紙の文字の向き (ADR 0011) で
         // 寸法を置き直す (ADR 0012)。向きを変えずに判定すると、回した区間で文字が重なる
@@ -245,17 +252,34 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         // Keep route order when reverse numbering changes only the displayed labels.
         val routeTriangles = trilistNumbered.trilist
         val isRoute = work.time(ExportWork.IS_ROUTE) {
-            RouteLayoutPlanner.isRoute(routeTriangles.flatMap { it.vertices() }, conventions)
+            val vertices = routeTriangles.flatMap { it.vertices() }
+            RouteLayoutPlanner.isRoute(vertices, conventions) &&
+                (!hasMixed || span(shapesForLayout.flatMap { it.vertices() }) <= span(vertices) * MIXED_ROUTE_REACH)
         }
         val routed = work.mark()
-        val route = if (isRoute) {
-            planRoute(routeTriangles, triangles.drop(trilistNumbered.size()), myDXFDedList,
-                shift, upperTitle.bottom, requestedDen, arrangeSeams)
+        val route = if (isRoute) try {
+            planRoute(RouteFigures.of(routeTriangles), children, traps_, myDXFDedList, shift, upperTitle.bottom, requestedDen, arrangeSeams)
+        } catch (e: DxfLayoutException) {
+            // 帯は三角形で切るので、付いた台形の分だけ用紙を越えることがある。その時は 1 枚に収める。
+            if (hasMixed) null else throw e
+        } else if (hasMixed) try {
+            mixedRouteFigures(trilistNumbered, children, upperTitle.bottom)
+                ?.let { planRoute(it, emptyList(), emptyList(), myDXFDedList, shift, upperTitle.bottom, requestedDen, arrangeSeams) }
+        } catch (_: DxfLayoutException) {
+            null // 1 つで用紙を越える区間がある。1 枚に縮めれば収まる
         } else null
         work.add(ExportWork.ROUTE, routed)
         lastRoute = route
+        // 帯に切らなかった台形の細長い図は、起点を左にして横に寝かせ、1 枚に収める
+        val twist = if (!hasMixed || route != null) null else {
+            val figures = shapesForLayout.sortedBy { it.mynumber }.map { it.vertices() }
+            if (RouteLayoutPlanner.isRoute(figures.flatten(), conventions)) RouteSimpleLayout.bandAngle(figures, figures.indices) else 0.0
+        }
+        mixedTwist = twist
+        val origin = PointXY(0.0, 0.0)
+        fun turned(point: PointXY) = if (twist == null) point else point.rotate(origin, twist)
         val drawn = route?.plan ?: PaperLayoutPlanner.plan(
-            modelPointsMm = modelPointsMm,
+            modelPointsMm = modelPointsMm.map(::turned),
             paper = paper,
             requestedScaleDen = requestedDen,
             outerMarginMm = outerMarginCm * 10.0,
@@ -271,16 +295,26 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         listOf(vertices[i].scale(1000.0), vertices[(i + 1) % vertices.size].scale(1000.0))
                     }
                 },
-                labelOutlinesMm = buildList {
+                labelOutlinesMm = if (twist != null) mixedInk(triangles, myDXFDedList, twist) { trilistNumbered.size() + it + 1 }.mapNotNull {
+                    if (it is DrawPrim.Line) listOf(it.p1.scale(1000.0), it.p2.scale(1000.0)) else labelOutlineMm(it)
+                } else buildList {
                     myDXFDedList.dedlist_.forEach { addAll(deductionOutlinesMm(it)) }
                     triangles.forEach { addAll(buildTrianglePrims(it).mapNotNull(::labelOutlineMm)) }
-                    traps_.forEachIndexed { index, rect ->
-                        addAll(buildRectanglePrims(rect, trilistNumbered.size() + index + 1).mapNotNull(::labelOutlineMm))
-                    }
                 },
                 stationsMm = triangles.filter { it.name.isNotBlank() }
                     .map { PointXY((it.pointAB.x + it.point[0].x) / 2, (it.pointAB.y + it.point[0].y) / 2).scale(1000.0, 1000.0) },
-            )
+            ).let { c ->
+                if (twist == null) c
+                else PaperLayoutPlanner.Content(geometryOutlinesMm = c.geometryOutlinesMm.map { it.map(::turned) },
+                    labelOutlinesMm = c.labelOutlinesMm.map { it.map(::turned) }, stationsMm = c.stationsMm.map(::turned))
+            }
+        }.let { plan ->
+            if (twist == null) plan else plan.copy(sheets = plan.sheets.map { sheet ->
+                sheet.copy(bands = sheet.bands.map { band ->
+                    val center = PointXY(band.viewCenterX, band.viewCenterY).rotate(origin, -twist)
+                    band.copy(viewCenterX = center.x, viewCenterY = center.y, twistAngleDeg = twist)
+                })
+            })
         }
         val total = drawn.sheets.size + areaTablePageCount
         val plan = drawn.copy(sheets = drawn.sheets.map { it.copy(totalSheets = total) } +
@@ -318,6 +352,200 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
     private var prepared: Prepared? = null
 
+    /** 台形から先の三角形の写し。必ず親があるので、番号が 1 (逆順) でも A 辺の寸法は段差の時だけ書く。 */
+    private var mixedChildren: List<Triangle> = emptyList()
+
+    override fun showsSideA(tri: Triangle) =
+        if (mixedChildren.any { it === tri }) tri.connectionSide > 2 || tri.cParam_.type != 0 else super.showsSideA(tri)
+
+    /** 帯に切らない台形の図を紙面で回す角度 (度)。台形が無いか、三角形の路線として切る時は null。 */
+    private var mixedTwist: Double? = null
+
+    /** [twist] だけ回して置く図の、用紙の右 (モデルでの向き、ADR 0011)。 */
+    private fun rightOf(twist: Double): PointXY {
+        val r = -twist * kotlin.math.PI / 180.0
+        return PointXY(kotlin.math.cos(r), kotlin.math.sin(r))
+    }
+
+    /**
+     * 帯に切る路線の図形を、切る順に並べたもの。
+     * [positions] は配置 (LabelArrange) に渡す並びでの番号、[slots] は番号丸に書く番号、[parents] は親の並び順。
+     */
+    private class RouteFigures(val shapes: List<CycleShape>, val positions: List<Int>, val slots: List<Int>, val parents: List<Int?>) {
+        companion object {
+            fun of(triangles: List<Triangle>): RouteFigures {
+                val indexByNumber = triangles.withIndex().associate { (index, triangle) -> triangle.mynumber to index }
+                return RouteFigures(triangles, triangles.indices.map { it + 1 }, triangles.map { it.mynumber },
+                    triangles.map { indexByNumber[it.parentnumber] })
+            }
+        }
+    }
+
+    /**
+     * 枝を親のすぐ後に、いちばん長く続く先 (本線) を最後に並べる。枝だけが別の用紙に離れず、終点が本線の端になる。
+     * [numbered] は番号順 (親は子より前)、[parentOf] は親 (無ければ負)、[length] は図形の長さ。
+     */
+    private fun trunkOrder(numbered: List<Int>, parentOf: List<Int>, length: (Int) -> Double): List<Int> {
+        val children = numbered.groupBy { parentOf[it] }
+        val reach = DoubleArray(numbered.size)
+        for (i in numbered.asReversed()) reach[i] = length(i) + (children[i]?.maxOf { reach[it] } ?: 0.0)
+        val waiting = ArrayDeque(numbered.filter { parentOf[it] < 0 })
+        return buildList {
+            while (waiting.isNotEmpty()) {
+                val next = waiting.removeFirst()
+                add(next)
+                waiting.addAll(0, children[next].orEmpty().sortedBy { reach[it] })
+            }
+        }
+    }
+
+    /**
+     * 台形が主の細長い図を、三角形の路線と同じように帯へ切る時の並び (番号の順)。
+     * 路線の縮尺の上限で 1 枚に収まる図は切らないので null。
+     */
+    private fun mixedRouteFigures(listed: TriangleList, children: List<Triangle>, upperTitleBottom: Double): RouteFigures? {
+        val mixed = traps_ + trapTris_
+        val given = trilist_.trilist + mixed
+        val numbered = given.indices.sortedBy { if (it < listed.size()) it else listed.size() + mixed[it - listed.size()].mynumber }
+        // 書き出すのは写し。台形だけは元の図形をそのまま使う
+        val drawn = listed.trilist + traps_ + children
+        val parentOf = given.indices.map { i ->
+            when (val shape = given[i]) {
+                is Rectangle -> given.indexOfFirst { it === shape.nodeA }
+                is Triangle -> if (i < listed.size()) shape.parentnumber - 1 else given.indexOfFirst { it === shape.node.a }
+                else -> -1
+            }
+        }
+        val order = trunkOrder(numbered, parentOf) { span(drawn[it].vertices()) }
+        val shapes = order.map { drawn[it] }
+        val vertices = shapes.map { it.vertices() }
+        val points = vertices.flatten()
+        if (!RouteLayoutPlanner.isRoute(points, conventions)) return null
+        val box = RouteSimpleLayout.rotateBounds(points, RouteSimpleLayout.bandAngle(vertices, vertices.indices))
+        val area = RouteLayoutPlanner.usableArea(paper, outerMarginCm * 10.0, upperTitleBottom, conventions)
+        if (PaperLayoutPlanner.minimumDen(box.width * 1000, box.height * 1000, area.right - area.left, area.top - area.bottom) <=
+            conventions.routeScaleLimit) return null
+        val parents = order.map { i -> order.indexOf(parentOf[i]).takeIf { it >= 0 } }
+        val rectangles = listed.size() until listed.size() + traps_.size
+        // LabelArrange には 三角形 (一覧 + 台形の先) → 台形 の順で渡している
+        val positions = order.map { if (it < rectangles.first) it + 1 else if (it in rectangles) it + children.size + 1 else it - traps_.size + 1 }
+        return RouteFigures(shapes, positions, order.map { it + 1 }, parents)
+    }
+
+    /**
+     * 帯に切らない台形の図の中身 (モデルの座標)。紙面では [twist] だけ回るので、番号丸と控除の文字は
+     * 回した後に正立するように書く。
+     */
+    private fun mixedInk(triangles: List<Triangle>, deductions: DeductionList, twist: Double, number: (Int) -> Int): List<DrawPrim> {
+        val origin = PointXY(0.0, 0.0)
+        val previous = viewRight
+        viewRight = rightOf(twist)
+        try {
+            val figures = triangles.flatMap { buildTriangleHatchPrims(it) } + traps_.flatMap { buildRectangleHatchPrims(it) } +
+                triangles.flatMap { buildTrianglePrims(it) } +
+                traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, number(i)) }
+            return figures.map { it.place(twist, origin).fromPaperAlignment(twist) } + mixedFlags(deductions, twist)
+        } finally {
+            viewRight = previous
+        }
+    }
+
+    private fun mixedFlags(deductions: DeductionList, twist: Double): List<DrawPrim> {
+        val origin = PointXY(0.0, 0.0)
+        return recorded {
+            for (source in deductions.dedlist_) writeDeduction(source.clone().also {
+                it.point = source.point.rotate(origin, twist)
+                it.pointFlag = source.pointFlag.rotate(origin, twist)
+                it.shapeAngle = source.shapeAngle - twist
+            })
+        }.map { it.fromPaperAlignment(twist) }
+    }
+
+    /**
+     * 台形の寸法を、三角形の寸法・番号丸・測点名・辺に重ならない所へ 1 つずつ置く。
+     * 三角形の自動配置 (LabelArrange) は台形の寸法を動かさないので、その後に行う。
+     * [flags] は控除 (モデルの座標)、[seams] は親が別の帯にあり、起点側の幅をもう一度書く台形。
+     */
+    private fun arrangeRectangleDims(triangles: List<Triangle>, rectangles: List<Rectangle>, flags: List<DrawPrim>, twist: Double, seams: Set<Rectangle> = emptySet()) {
+        val field = CollisionField()
+        fun boxOf(text: DrawPrim.Text): LabelBox? {
+            val c = routeOutline(text)
+            if (c.size < 4) return null
+            return LabelBox(c[0].calcMidPoint(c[2]), c[0].lengthTo(c[1]), c[1].lengthTo(c[2]), text.angle)
+        }
+        /** [text] を置いた時の重なり。隣の文字とくっついて別の数字に読めないよう、すき間の分だけ広げて調べる。 */
+        fun crowding(text: DrawPrim.Text): Double {
+            val box = boxOf(text)?.let { LabelBox(it.center, it.widthMm + textscale_ * 0.8, it.heightMm + textscale_ * 0.2, it.rotationDeg) }
+            // 文字どうしと番号丸の重なりを線より重く見る
+            return field.query(box ?: return 0.0).sumOf { it.depthMm * if (it.kind == ObstacleKind.EDGE) 1 else 4 } / textscale_
+        }
+        fun block(prims: List<DrawPrim>) {
+            for (p in prims) when (p) {
+                is DrawPrim.Line -> field.addEdge("line", p.p1, p.p2)
+                is DrawPrim.Circle -> field.addCircle("circle", p.center, p.size.toDouble())
+                is DrawPrim.Text -> boxOf(p)?.let { field.addBox("text", it) }
+                else -> Unit
+            }
+        }
+        val previous = viewRight
+        viewRight = rightOf(twist)
+        try {
+            fun sideA(t: Triangle) = t.dimensionPlacement(0, viewRight).let { DrawPrim.Text(t.strLengthA, it.dimpoint, WHITE, textscale_, 1, it.verticalDxf, it.angle, 1f) }
+            // 段差で付いた三角形の A 辺は、親の幅と同じ線の両側に並ぶので、親の幅のあとに置く
+            val steps = triangles.filter { t -> mixedChildren.any { it === t } && t.cParam_.type != 0 && t.dim.horizontal.a <= 2 }
+            triangles.forEach { t ->
+                val prims = buildTrianglePrims(t)
+                block(if (steps.any { it === t }) prims - sideA(t) else prims)
+            }
+            block(flags)
+            for (rect in rectangles) block(buildRectanglePrims(rect, 0).filterNot { it is DrawPrim.Text && it.color == WHITE })
+            rectangleDims = rectangleDims + rectangles.associateWith { rect ->
+                // 延長は置ける所が中心線の両脇だけなので先に決め、幅の方がよける
+                (rectangleDimSides(rect) + if (rect in seams) listOf(0) else emptyList()).distinct().sortedByDescending { it == 1 }.associateWith { side ->
+                    val given = RectangleDim.of(rect, side)
+                    val length = if (side == 1) rect.height else if (side == 0) rect.widthA else rect.widthB
+                    val slides = listOf(0.0) + (1..10).flatMap { listOf(it * 0.05 * length, -it * 0.05 * length) }
+                    // 幅は段差の両側で値が違うので、自分の図形の側から出さない。延長は垂線のどちら側でもよい
+                    val sides = if (side == 1) listOf(given.vertical, if (given.vertical == 1) 3 else 1) else listOf(given.vertical)
+                    // 数字が辺の端からはみ出す所へは動かさない (幅が図形の外に出ると、どの幅か読めない)
+                    val room = (length - length.toFloat().formattedString(2).trim().length * 0.5 * textscale_) / 2
+                    val options = sides.flatMap { v ->
+                        slides.map { given.copy(vertical = v, slide = given.slide + it) }
+                    }.filter { it.slide == given.slide || kotlin.math.abs(it.slide) <= room }
+                    val best = if (given.horizontal != 0) given else options.minBy { option ->
+                        crowding(rectangleDimPrims(rect, side, option).firstNotNullOf { it as? DrawPrim.Text }) +
+                            // 同じなら元の置き方に近いもの
+                            kotlin.math.abs(option.slide - given.slide) / length * 0.1 + if (option.vertical == given.vertical) 0.0 else 0.02
+                    }
+                    block(rectangleDimPrims(rect, side, best))
+                    best
+                }
+            }
+            for (t in steps) {
+                val a = t.vertices()[0]
+                val along = t.vertices()[1].minus(a)
+                fun isInside(p: PointXY) = along.outerProduct(p.minus(a)) * along.outerProduct(t.vertices()[2].minus(a)) > 0
+                fun place(v: Int, slide: Int) {
+                    t.dimVertical = t.dimVertical.copy(a = v)
+                    t.dimSlide = t.dimSlide.copy(a = slide)
+                }
+                val best = listOf(1, 3).flatMap { v -> (-8..8).map { v to it } }.minBy { (v, slide) ->
+                    place(v, slide)
+                    val text = sideA(t)
+                    val c = routeOutline(text)
+                    crowding(text) + kotlin.math.abs(slide) * 0.01 + if (c.size < 4 || isInside(c[0].calcMidPoint(c[2]))) 0.0 else 1.0
+                }
+                place(best.first, best.second)
+                block(listOf(sideA(t)))
+            }
+        } finally {
+            viewRight = previous
+        }
+    }
+
+    private fun span(points: List<PointXY>) = kotlin.math.hypot(
+        points.maxOf { it.x } - points.minOf { it.x }, points.maxOf { it.y } - points.minOf { it.y })
+
     /**
      * 配置と割り付けはそのままに、書き出しだけをやり直す (2026-12-18 ユーザー「表題部の変更は切り離して、
      * 全体を再構成しなくて済むようにすれば早くなる」)。図面名 (setNames) を変えたあとに呼ぶ。
@@ -346,17 +574,29 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
      */
     private fun emit(work: ExportWork, p: Prepared) {
         val list = p.trilistNumbered.trilist
-        val count = list.size
-        val number: (Int) -> Int = { k -> if (isReverse_) count - k + 1 else startTriNumber_ + k - 1 }
+        val mixed = traps_ + trapTris_
+        val given = mixed.map { it.mynumber }
+        val count = list.size + mixed.size
+        // 台形と、その先の三角形は種類ごとに並んでいる。数字は渡された番号 (行の順) に従って振る
+        val rank = IntArray(mixed.size)
+        mixed.indices.sortedBy { given[it] }.forEachIndexed { r, i -> rank[i] = r }
+        val number: (Int) -> Int = { slot ->
+            val k = if (slot <= list.size) slot else list.size + rank[slot - list.size - 1] + 1
+            if (isReverse_) count - k + 1 else startTriNumber_ + k - 1
+        }
         list.forEachIndexed { i, t -> t.mynumber = number(i + 1) }
+        mixed.forEachIndexed { i, s -> s.mynumber = number(list.size + i + 1) }
+        mixedChildren.forEachIndexed { i, t -> t.mynumber = number(list.size + traps_.size + i + 1) }
         try {
             emitNumbered(work, Prepared(
-                plan = p.plan, printScale = p.printScale, route = p.route?.renumbered(count, number),
+                plan = p.plan, printScale = p.printScale, route = p.route?.renumbered(number),
                 triangles = p.triangles, trilistNumbered = p.trilistNumbered, myDXFDedList = p.myDXFDedList,
                 handle = p.handle, unitscale = p.unitscale, activeLayer = p.activeLayer, printscale = p.printscale,
             ))
         } finally {
             list.forEachIndexed { i, t -> t.mynumber = i + 1 }
+            mixed.forEachIndexed { i, s -> s.mynumber = given[i] }
+            mixedChildren.forEachIndexed { i, t -> t.mynumber = list.size + traps_.size + i + 1 }
         }
     }
 
@@ -638,7 +878,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         // モデル空間: 図形本体 (HATCH -> 線・寸法・番号)
         activeLayer = "C-COL-HATCH"
         dxfEntity.setActiveLayer(activeLayer)
-        if (route == null) drawAllHatches(trilistNumbered, traps_, trapTris_)
+        val mixedInk = mixedTwist?.let { twist -> mixedInk(triangles, myDXFDedList, twist) { traps_[it].mynumber } }
+        if (mixedInk != null) drawScene(mixedInk.filterIsInstance<DrawPrim.Hatch>())
+        else if (route == null) drawAllHatches(trilistNumbered, traps_, trapTris_)
         else for ((index, run) in route.runs.withIndex()) {
             activeLayer = routeHatchLayer(index).takeIf { it in route.layerHandles } ?: "C-COL-HATCH"
             dxfEntity.setActiveLayer(activeLayer)
@@ -647,7 +889,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         activeLayer = "0"
         dxfEntity.setActiveLayer(activeLayer)
-        if (route == null) drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
+        if (mixedInk != null) drawScene(mixedInk.filterNot { it is DrawPrim.Hatch })
+        else if (route == null) drawAllMainEntities(trilistNumbered, traps_, triangles.drop(trilistNumbered.size()), myDXFDedList)
         else {
             for ((index, run) in route.runs.withIndex()) {
                 dxfEntity.setActiveLayer(routeGeometryLayer(index).takeIf { it in route.layerHandles } ?: "0")
@@ -716,11 +959,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val offset = band.paperOffset()
                 add(part(PaperPart.Kind.BAND, band.mmPerUnit) {
                     if (run != null) drawScene((run.geometry + run.annotations).map { it.place(band.twistAngleDeg, offset) })
+                    else if (mixedTwist != null) drawScene(mixedInk(triangles, deductions, band.twistAngleDeg) { traps_[it].mynumber }
+                        .map { it.place(band.twistAngleDeg, offset) })
                     else {
                         // 単一図の寸法は保存時に確定した配置をそのまま転写する。
                         val ink = triangles.flatMap { buildTriangleHatchPrims(it) } +
-                            triangles.flatMap { buildTrianglePrims(it) } +
-                            traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, trilistNumbered.size() + i + 1) }
+                            triangles.flatMap { buildTrianglePrims(it) }
                         drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
                         val moved = deductions.clone()
                         moved.move(offset)
@@ -790,9 +1034,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         class Part(val header: List<String>, val rows: List<List<String>>, val area: Float, val color: Int)
         val parts = listOf(
             Part(title(titleTri_, titleTri_.c.ifBlank { "辺C" }), triangles.trilist.sortedBy { it.mynumber }.map(::shape), triangles.getArea(), WHITE),
-            Part(listOf("番号", "下底(m)", "上底(m)", "高さ(m)", "面積(m2)"), traps_.map(::shape),
+            Part(listOf("番号", "下底(m)", "上底(m)", "高さ(m)", "面積(m2)"), traps_.sortedBy { it.mynumber }.map(::shape),
                 traps_.sumOf { it.getArea().toDouble() }.toFloat(), WHITE),
-            Part(title(titleTri_, titleTri_.c.ifBlank { "辺C" }), trapTris_.map(::shape),
+            Part(title(titleTri_, titleTri_.c.ifBlank { "辺C" }), trapTris_.sortedBy { it.mynumber }.map(::shape),
                 trapTris_.sumOf { it.getArea().toDouble() }.toFloat(), WHITE),
             Part(
                 listOf(titleDed_.name.ifBlank { "名称" }, titleDed_.a.ifBlank { "辺A" } + "(m)", titleDed_.b.ifBlank { "辺B" } + "(m)",
@@ -822,11 +1066,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     /** [draw] が描く線・円・文字・塗りを、書かずに集める。 */
     private fun recorded(draw: () -> Unit): List<DrawPrim> {
         val prims = mutableListOf<DrawPrim>()
+        val outer = recording
         recording = prims
         try {
             draw()
         } finally {
-            recording = null
+            recording = outer
         }
         return prims
     }
@@ -892,15 +1137,22 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     unitscale_ = scaleDen.toFloat()
                     dxfEntity.setUnitScale(scaleDen.toFloat())
                     drawScene(run.paperSigns)
+                } else if (mixedTwist != null) {
+                    val (hatches, ink) = mixedInk(triangles, myDXFDedList, band.twistAngleDeg) { traps_[it].mynumber }
+                        .map { it.place(band.twistAngleDeg, offset) }.partition { it is DrawPrim.Hatch }
+                    activeLayer = "C-COL-HATCH"
+                    dxfEntity.setActiveLayer(activeLayer)
+                    drawScene(hatches)
+                    activeLayer = "0"
+                    dxfEntity.setActiveLayer(activeLayer)
+                    drawScene(ink)
                 } else {
-                    val hatchPrims = triangles.flatMap { buildTriangleHatchPrims(it) } +
-                        traps_.flatMap { buildRectangleHatchPrims(it) }
+                    val hatchPrims = triangles.flatMap { buildTriangleHatchPrims(it) }
                     activeLayer = "C-COL-HATCH"
                     dxfEntity.setActiveLayer(activeLayer)
                     drawScene(hatchPrims.map { it.place(band.twistAngleDeg, offset) })
 
-                    val ink = triangles.flatMap { buildTrianglePrims(it) } +
-                        traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, trilistNumbered.size() + i + 1) }
+                    val ink = triangles.flatMap { buildTrianglePrims(it) }
                     activeLayer = "0"
                     dxfEntity.setActiveLayer(activeLayer)
                     drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
@@ -981,14 +1233,16 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         /** 番号丸の数字 (並び順の三角形ごと) から割付図を描き直す。割付図が無ければ null。 */
         val overviewFor: ((List<Int>) -> Overview)? = null,
         val pageLocators: Map<Int, List<DrawPrim>> = emptyMap(),
+        /** 割付図に渡す番号の並び (切る順の図形ごとの、並び順の番号)。 */
+        val slots: List<Int>,
     ) {
         /** 番号丸の数字を [number] (並び順 → 書く数字) で振り直した書き出し内容。配置と割り付けはそのまま。 */
-        fun renumbered(count: Int, number: (Int) -> Int): RouteOutput {
+        fun renumbered(number: (Int) -> Int): RouteOutput {
             fun text(prim: DrawPrim) =
                 if (prim is DrawPrim.Text && prim.triangle > 0) prim.copy(text = number(prim.triangle).toString()) else prim
             return copy(
                 runs = runs.map { it.map(::text) },
-                overview = overviewFor?.invoke((1..count).map(number)) ?: overview,
+                overview = overviewFor?.invoke(slots.map(number)) ?: overview,
             )
         }
     }
@@ -1009,14 +1263,17 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
     }
 
     private fun planRoute(
-        triangles: List<Triangle>,
+        figures: RouteFigures,
         children: List<Triangle>,
+        attached: List<Rectangle>,
         deductions: DeductionList,
         triangleShift: PointXY,
         upperTitleBottom: Double,
         requestedDen: Double?,
         arrangeSeams: (Set<Int>, Map<Int, PointXY>, Map<Int, CollisionField>, Set<Int>?, Boolean) -> Unit,
     ): RouteOutput {
+        val triangles = figures.shapes
+        val positions = figures.positions
         fun center(shape: CycleShape): PointXY {
             val vertices = shape.vertices()
             return PointXY(vertices.map { it.x }.average(), vertices.map { it.y }.average())
@@ -1025,9 +1282,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         fun owner(point: PointXY): Int = triangles.indexOfFirst { it.containsPoint(point) }
             .takeIf { it >= 0 } ?: centers.indices.minBy { centers[it].lengthTo(point) }
 
-        val rectangleOwners = traps_.map { owner(center(it).plus(triangleShift)) }
+        val rectangleOwners = attached.map { owner(center(it).plus(triangleShift)) }
         val childOwners = children.map { child ->
-            val parent = traps_.indexOfFirst { it === child.node.a }
+            val parent = attached.indexOfFirst { it === child.node.a }
             if (parent >= 0) rectangleOwners[parent] else owner(center(child).plus(triangleShift))
         }
         val deductionOwners = deductions.dedlist_.map { owner(it.point) }
@@ -1047,10 +1304,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             try {
                 val triangle = triangles[index]
                 val body = buildList {
-                    addAll(buildTriangleHatchPrims(triangle))
-                    addAll(buildTrianglePrims(triangle))
+                    if (triangle is Rectangle) {
+                        addAll(buildRectangleHatchPrims(triangle))
+                        addAll(buildRectanglePrims(triangle, figures.slots[index]))
+                    } else if (triangle is Triangle) {
+                        addAll(buildTriangleHatchPrims(triangle))
+                        addAll(buildTrianglePrims(triangle))
+                    }
                     for (i in rectanglesByOwner[index].orEmpty()) {
-                        val rectangle = traps_[i]
+                        val rectangle = attached[i]
                         val parts = buildRectangleHatchPrims(rectangle) +
                             buildRectanglePrims(rectangle, triangles.size + i + 1)
                         parts.mapTo(this) { it.place(0.0, triangleShift) }
@@ -1061,19 +1323,28 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         parts.mapTo(this) { it.place(0.0, triangleShift) }
                     }
                 }
-                RouteShape(body, buildSuppressedSideAPrims(triangle))
+                RouteShape(body, when {
+                    triangle is Triangle -> buildSuppressedSideAPrims(triangle)
+                    triangle is Rectangle && !triangle.showsWidthA ->
+                        rectangleDimPrims(triangle, 0, rectangleDims[triangle]?.get(0) ?: RectangleDim.of(triangle, 0))
+                    else -> emptyList()
+                })
             } finally {
                 viewRight = previous
             }
         }
-        val indexByNumber = triangles.withIndex().associate { (index, triangle) -> triangle.mynumber to index }
-        val parentIndex = triangles.map { indexByNumber[it.parentnumber] }
+        val parentIndex = figures.parents
+        /** 図形の辺のうち親につながるもの。 */
+        fun ownSide(shape: CycleShape) = if (shape is Rectangle) shape.ownSide else 0
         val vertices = triangles.map { it.vertices() }
         data class Seam(val child: Int, val parent: Int, val edge: Pair<PointXY, PointXY>)
         val incident = List(triangles.size) { mutableListOf<Seam>() }
         for ((child, parent) in parentIndex.withIndex()) {
             if (parent == null || child == parent) continue
-            val edge = sharedEdge(vertices[child], vertices[parent]) ?: (vertices[child][0] to vertices[child][1])
+            val edge = sharedEdge(vertices[child], vertices[parent]) ?: vertices[child].let { v ->
+                val side = ownSide(triangles[child])
+                v[side] to v[(side + 1) % v.size]
+            }
             val seam = Seam(child, parent, edge)
             incident[child] += seam
             incident[parent] += seam
@@ -1251,7 +1522,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val occupied = buildList {
                     geometry.mapTo(this, ::routeOutline)
                     for (index in indices) {
-                        for (i in rectanglesByOwner[index].orEmpty()) add(traps_[i].vertices().map { aligned(it.plus(triangleShift)) })
+                        for (i in rectanglesByOwner[index].orEmpty()) add(attached[i].vertices().map { aligned(it.plus(triangleShift)) })
                         for (i in childrenByOwner[index].orEmpty()) add(children[i].vertices().map { aligned(it.plus(triangleShift)) })
                     }
                 }
@@ -1261,14 +1532,19 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     for (index in indices) {
                         val t = triangles[index]
                         val v = vertices[index]
-                        for ((side, neighbor) in listOf(t.node.a, t.node.b, t.node.c).withIndex()) {
-                            if (neighbor == null) add(aligned(v[side]) to aligned(v[(side + 1) % 3]))
+                        val joined = if (t is Triangle) listOf(t.node.a, t.node.b, t.node.c).map { it != null } else v.indices.map { side ->
+                            parentIndex[index] != null && ownSide(t) == side || parentIndex.withIndex().any { (child, parent) ->
+                                parent == index && triangles[child].let { if (it is Rectangle) it.side else (it as Triangle).cParam_.side } == side
+                            }
+                        }
+                        for ((side, isJoined) in joined.withIndex()) {
+                            if (!isJoined) add(aligned(v[side]) to aligned(v[(side + 1) % v.size]))
                         }
                     }
                 }
                 val stationLabels = buildList {
                     for (index in indices) {
-                        sokutenPrims(triangles[index], textscale_, BLUE, 1, 1)
+                        triangles[index].let { if (it is Rectangle) sokutenPrims(it) else sokutenPrims(it as Triangle, textscale_, BLUE, 1, 1) }
                             .mapTo(this) { routeOutline(it.place(angle, origin)) }
                         for (i in childrenByOwner[index].orEmpty()) {
                             sokutenPrims(children[i], textscale_, BLUE, 1, 1).mapTo(this) {
@@ -1316,12 +1592,12 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             bands.forEachIndexed { run, band -> band.indices.forEach { runOfIndex[it] = run } }
             val seamNumbers = if (!conventions.repeatSeamDimension) emptySet() else parentIndex.withIndex()
                 .filter { (child, parent) -> parent != null && runOfIndex[parent] != runOfIndex[child] }
-                .map { it.index + 1 }.toSet()
+                .map { positions[it.index] }.toSet()
             // 区間を置いた用紙の右 (モデルでの向き)。shapeAt と同じ式
             val rights = HashMap<Int, PointXY>()
             bands.forEach { band ->
                 val r = -band.angle * kotlin.math.PI / 180.0
-                band.indices.forEach { rights[it + 1] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
+                band.indices.forEach { rights[positions[it]] = PointXY(kotlin.math.cos(r), kotlin.math.sin(r)) }
             }
             val fixed = mutableMapOf<Int, CollisionField>()
             for (band in trialBand?.let(::listOf) ?: bands) {
@@ -1341,19 +1617,28 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     else -> error("Unsupported deduction primitive: $mark")
                 }
                 for (index in band.indices) {
-                    fixed[index + 1] = field
+                    fixed[positions[index]] = field
                     for (i in childrenByOwner[index].orEmpty()) fixed[triangles.size + i + 1] = field
                 }
             }
             val movable = trialBand?.let { band ->
                 buildSet {
                     for (index in band.indices) {
-                        add(index + 1)
+                        add(positions[index])
                         for (child in childrenByOwner[index].orEmpty()) add(triangles.size + child + 1)
                     }
                 }
             }
             arrangeSeams(seamNumbers, rights, fixed, movable, extraClearance)
+            if (arrangeLabels) for (band in trialBand?.let(::listOf) ?: bands) {
+                val shapes = band.indices.map { triangles[it] }
+                val rectangles = shapes.filterIsInstance<Rectangle>()
+                if (rectangles.isEmpty()) continue
+                val seams = band.indices.filter { i -> parentIndex[i]?.let { it !in band.indices } == true }
+                    .mapNotNull { triangles[it] as? Rectangle }.toSet()
+                arrangeRectangleDims(shapes.filterIsInstance<Triangle>(), rectangles,
+                    fixedInk[band].orEmpty().map { it.fromPaperAlignment(band.angle) }, band.angle, seams)
+            }
             shapeCache.clear()
             sceneCache.clear()
         }
@@ -1607,7 +1892,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         measured[band] = m
                         if (m.fits()) continue
                         if (band.indices.first == band.indices.last) {
-                            throw DxfLayoutException("Triangle ${band.indices.first + 1} exceeds the sheet at 1/$scale")
+                            throw DxfLayoutException("Figure ${band.indices.first + 1} exceeds the sheet at 1/$scale")
                         }
                         over += band
                     }
@@ -1683,7 +1968,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         val trialShapes = if (mixed) band.indices.flatMap { index ->
                             listOf(triangles[index]) + childrenByOwner[index].orEmpty().map { children[it] }
                         } else emptyList()
-                        val original = trialShapes.map(LabelPlacement::of)
+                        val labelled = trialShapes.filterIsInstance<Triangle>()
+                        val original = labelled.map(LabelPlacement::of)
+                        val originalDims = rectangleDims
                         arrangeFor(unchanged.map { it.band } + band, band.takeIf { mixed })
                         if (mixed) routeTailMergeTrials++
                         val measured = measure(band).copy(scaleDen = candidateScale)
@@ -1693,7 +1980,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                             return unchanged + measured
                         }
                         if (mixed) {
-                            trialShapes.zip(original).forEach { (shape, placement) -> placement.applyTo(shape) }
+                            labelled.zip(original).forEach { (shape, placement) -> placement.applyTo(shape) }
+                            rectangleDims = originalDims
                             if (originalScene == null) prebuilt.remove(band) else prebuilt[band] = originalScene
                             lastRouteMeasures = previousMeasures
                         }
@@ -1751,7 +2039,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val runs = mutableListOf<RouteRun>()
         // 割付図は用紙空間だけで描き、詳細のビューポート番号と画層の対応を保つ。
         val overview = if (route.plan.sheets.size > 1) {
-            routeOverview(vertices, triangles.map { it.mynumber }, route, usable)
+            routeOverview(vertices, figures.slots, route, usable)
         } else null
         val overviewFor = if (overview == null) null else { numbers: List<Int> -> routeOverview(vertices, numbers, route, usable) }
         val sheets = if (overview == null) route.plan.sheets else {
@@ -1819,13 +2107,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             })
         })
         editorPaperPrimitives = editorInk
-        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview, overviewFor, locators)
+        if (clips.isEmpty()) return RouteOutput(plan, runs, clips, emptyMap(), emptyList(), overview, overviewFor, locators, figures.slots)
         val handles = runs.indices.flatMap(::routeLayers).associateWith { handleGen.new() }
         val frozenLayers = runs.indices.map { own ->
             val visible = routeLayers(own).toSet()
             handles.filterKeys { it !in visible }.values.toList()
         }
-        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview, overviewFor, locators)
+        return RouteOutput(plan, runs, clips, handles, frozenLayers, overview, overviewFor, locators, figures.slots)
     }
 
     private fun bandScaleLabels(bands: List<PaperLayoutPlanner.ViewportBand>): List<DrawPrim> =
@@ -1879,6 +2167,17 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         }
     }
 
+    /** 割付図に書く番号の範囲。続いていれば「1～12」、枝で飛んでいれば「1～8、15」。逆順の図は大きい方から書く。 */
+    private fun numberRanges(numbers: List<Int>): String {
+        val step = if (numbers.first() <= numbers.last()) 1 else -1
+        val runs = mutableListOf<IntArray>()
+        for (n in numbers.sortedBy { it * step }) {
+            val run = runs.lastOrNull()
+            if (run != null && run[1] + step == n) run[1] = n else runs += intArrayOf(n, n)
+        }
+        return runs.joinToString("、") { (a, b) -> if (a == b && runs.size > 1) "$a" else "$a～$b" }
+    }
+
     private fun routeOverview(
         vertices: List<List<PointXY>>, numbers: List<Int>, route: RouteLayoutPlanner.Result,
         area: PaperLayoutPlanner.PaperRect,
@@ -1919,13 +2218,13 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                 val x = area.left + 4 + width * ((page % columns) + 0.5) / columns
                 val y = area.bottom + rowHeight * (rows - 1 - page / columns)
                 if (rows > 1) {
-                    add(DrawPrim.Text("Page ${page + 2}   ${numbers[first]}～${numbers[last]}", PointXY(x, y + 4), color, 3f, 1, 2))
+                    add(DrawPrim.Text("Page ${page + 2}   ${numberRanges(numbers.subList(first, last + 1))}", PointXY(x, y + 4), color, 3f, 1, 2))
                     continue
                 }
                 add(DrawPrim.Line(anchor, PointXY(x, y + 13), color))
                 add(DrawPrim.Text("Page ${page + 2}", PointXY(x, y + 9), color, 4f, 1, 2))
-                val prefix = if (compact) "" else "三角形 "
-                add(DrawPrim.Text("$prefix${numbers[first]}～${numbers[last]}", PointXY(x, y + 3), WHITE, 3f, 1, 2))
+                val prefix = if (compact) "" else if (vertices.any { it.size > 3 }) "図形 " else "三角形 "
+                add(DrawPrim.Text("$prefix${numberRanges(numbers.subList(first, last + 1))}", PointXY(x, y + 3), WHITE, 3f, 1, 2))
             }
         }
         return Overview(den, ink)
@@ -2417,5 +2716,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         /** 縮尺の無いページ (面積計算表) の縮尺欄。 */
         const val NO_SCALE = "－"
+
+        /** 台形まで入れた図の差し渡しが一覧の三角形のこの倍までなら、三角形の路線として帯に切る。 */
+        const val MIXED_ROUTE_REACH = 1.25
     }
 }

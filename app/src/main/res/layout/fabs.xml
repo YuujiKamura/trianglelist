@@ -89,6 +89,15 @@
 
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         style="@style/Fab"
+        android:id="@+id/fab_camera"
+        app:fabSize="mini"
+        app:layout_constraintTop_toBottomOf="@id/fab_xlsx"
+        app:layout_constraintStart_toStartOf="parent"
+        app:srcCompat="@android:drawable/ic_menu_camera"
+        android:contentDescription="@string/action_photo_import"/>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        style="@style/Fab"
         android:id="@+id/fab_setB"
         app:fabSize="mini"
         app:layout_constraintTop_toTopOf="parent"

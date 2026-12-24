@@ -27,8 +27,8 @@ android {
         applicationId = "com.jpaver.myapplication"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1392
-        versionName = "7.98"
+        versionCode = 1393
+        versionName = "7.99"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         multiDexEnabled = true
     }
@@ -111,6 +111,9 @@ android {
                 // 既定 512MB では、書き出しを最後まで走らせる Robolectric テストの後でヒープが尽き、
                 // 後続の画面起動テストが連鎖して落ちる (2026-12-18 dev 版で再現)。
                 it.maxHeapSize = "2g"
+                it.minHeapSize = "128m" // 既定は物理メモリの 1/64 (64GB 機で 1GB) を起動時に予約する
+                // クラスごとに別の JVM へ振り分ける。CI の 4 コアでは 1 のまま。
+                it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
             }
         }
     }

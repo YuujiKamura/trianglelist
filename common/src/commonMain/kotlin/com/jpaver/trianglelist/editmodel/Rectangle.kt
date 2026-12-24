@@ -9,7 +9,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 
 class Rectangle(
-    val height: Double,  // 垂線方向の延長 (旧 length)
+    height: Double,  // 垂線方向の延長 (旧 length)
     widthA: Double,
     widthB: Double,
     angle: Double = 0.0,
@@ -27,9 +27,39 @@ class Rectangle(
         nodeA?.setNode2(this, side)
     }
 
+    /**
+     * 親の辺に載せる自分の辺。0 = 底辺 (幅でつながる)、1 = 左脚、3 = 右脚 (横腹でつながる = 路線が変わる所)。
+     * 横腹でつながる台形は、親の辺に沿って進む。
+     */
+    var ownSide: Int = 0; set(value) { field = value; geoCache = null }
+    private val isTurned get() = nodeA != null && ownSide != 0
+
+    /** 起点側の幅の寸法を書くか。親の辺をそのまま使う底辺は、親の側に寸法がある。 */
+    val showsWidthA: Boolean get() = nodeA == null || cParam_.type != 0 || isTurned
+
+    /** 横腹が底辺に対してずれる量。0 なら底辺に直角。 */
+    private fun legShift(side: Int): Double {
+        val wA = widthA
+        val x = when (alignment) { 1 -> (wA + widthB) / 2.0; 2 -> widthB; else -> wA }
+        return if (side == 1) x - wA else x - widthB
+    }
+
+    /** 親の辺に載る自分の辺の長さ。 */
+    val attachedLength: Double get() = if (ownSide == 0) widthA else kotlin.math.hypot(legShift(ownSide), height)
+
+    val height: Double = height
+        get() {
+            val parent = nodeA
+            if (parent == null || ownSide == 0 || cParam_.type != 0) return field
+            // 親の辺をそのまま使う横腹。斜めの分を引いたものが延長
+            val edge = parent.getLine(side).length
+            val shift = legShift(ownSide)
+            return if (edge > kotlin.math.abs(shift)) kotlin.math.sqrt(edge * edge - shift * shift) else field
+        }
+
     var widthA: Double = widthA
         get() = nodeA?.let { parent ->
-            if (cParam_.type == 0) parent.getLine(side).length else field
+            if (cParam_.type == 0 && ownSide == 0) parent.getLine(side).length else field
         } ?: field
         set(value) { field = value; geoCache = null }
 
@@ -45,7 +75,7 @@ class Rectangle(
         get() = nodeA?.let { parent ->
             val refLine = parent.getLine(side)
             val parentLen = refLine.length
-            val wA = widthA
+            val wA = attachedLength
 
             // type = 0 (完全共有) の場合は LCR シフトを行わず、親辺の終点をそのまま起点(DA)とする。
             // それ以外（type = 1, 2）は LCR アライメントに応じた基準点（DA=右下）の算出を行う。
@@ -53,7 +83,7 @@ class Rectangle(
                 refLine.right.clone()
             } else {
                 when (cParam_.lcr) {
-                    0 -> refLine.right.offset(refLine.left, wA) // 左寄せ (起点 DA を終点側へオフセット)
+                    0 -> refLine.left.offset(refLine.right, wA) // 左寄せ (AB を親辺の始点にそろえる)
                     1 -> refLine.left.offset(refLine.right, parentLen * 0.5 + wA * 0.5) // 中央寄せ
                     else -> refLine.right.clone() // 右寄せ (親辺の終点をそのまま起点とする)
                 }
@@ -83,6 +113,7 @@ class Rectangle(
 
     /** 幾何形状の再計算。副作用なし。 */
     private fun updateGeometry(): RectangleGeometry {
+        if (isTurned) return turnedGeometry(nodeA!!)
         val ptDA: PointXY
         val ptAB: PointXY
         val curAngle: Double
@@ -127,20 +158,43 @@ class Rectangle(
         val ptBC = ptDA.offset(ptAB, xShift) + perp
         val ptCD = ptBC + ptDA.vectorTo(ptAB).normalize().scale(-widthB)
 
+        return finish(ptDA, ptAB, ptBC, ptCD, curAngle)
+    }
+
+    /** 横腹 [ownSide] を親の辺に載せる。形は底辺でつなぐ時と同じで、置く向きだけが違う。 */
+    private fun turnedGeometry(parent: CycleShape): RectangleGeometry {
+        val along = parent.getLine(side).let { it.right.vectorTo(it.left).normalize() }
+        val outward = parent.outwardPerpUnit(side)
+        // 底辺を (0,0)→(wA,0)、延長を +y に置いた形。親の辺に載る横腹が along、内側が outward を向くよう回す
+        val wA = widthA
+        val h = height
+        val x = when (alignment) { 1 -> (wA + widthB) / 2.0; 2 -> widthB; else -> wA }
+        val local = listOf(PointXY(0.0, 0.0), PointXY(wA, 0.0), PointXY(x, h), PointXY(x - widthB, h))
+        val from = if (ownSide == 1) local[1] else local[3]
+        val to = if (ownSide == 1) local[2] else local[0]
+        val u = from.vectorTo(to).normalize()
+        val n = PointXY(-u.y, u.x)
+        val origin = basepoint
+        val (da, ab, bc, cd) = local.map { p ->
+            val v = from.vectorTo(p)
+            origin + along.scale(v.innerProduct(u)) + outward.scale(v.innerProduct(n))
+        }
+        return finish(da, ab, bc, cd, da.calcAngleWithXAxis(ab))
+    }
+
+    private fun finish(ptDA: PointXY, ptAB: PointXY, ptBC: PointXY, ptCD: PointXY, curAngle: Double): RectangleGeometry {
         // 4. 垂線 (spine)
         val midA = ptDA.calcMidPoint(ptAB)
         val midC = ptBC.calcMidPoint(ptCD)
         val spine = when (alignment) {
-            1 -> {
-                val shift = ptDA.vectorTo(ptAB).normalize().scale(minOf(effectiveWidthA, widthB) * 0.3)
-                Line(midA + shift, midC + shift)
-            }
+            // 中央寄せは道路の中心線なので真ん中に通す (2026-12-24 ユーザー)。幅の数字と番号丸の方をよける
+            1 -> Line(midA, midC)
             2 -> Line(ptDA, ptCD)
             else -> Line(ptAB, ptBC)
         }
 
         // 5. 直角マーカー
-        val sqSize = minOf(effectiveWidthA, widthB, height) * 0.05
+        val sqSize = minOf(widthA, widthB, height) * 0.05
         val up = spine.left.vectorTo(spine.right).normalize()
         val center = PointXY((ptDA.x + ptAB.x + ptBC.x + ptCD.x) * 0.25, (ptDA.y + ptAB.y + ptBC.y + ptCD.y) * 0.25)
         val toCenter = spine.left.vectorTo(center)
@@ -174,6 +228,31 @@ class Rectangle(
 
     var perpFrom: String = "B"
         get() = if (alignment == 2) "D" else "B"
+
+    /** 幅の数字を中心線の AB 側に置くか。横腹でつながる時は親の寸法がある側に数字を置き、番号丸を離す。 */
+    private val numbersOnAB get() = !isTurned || ownSide == 1
+
+    /** 底辺の寸法の頭を向ける点。横腹でつながる時は進む向きが決まらないので、上辺と同じ読みやすい向きにする。 */
+    fun widthAForward(): PointXY? = if (isTurned) null else centroid()
+
+    /** 中心線をよける量。番号丸が線に掛からない分は離す。 */
+    private fun besideCenterline(): Double =
+        if (alignment != 1) 0.0 else maxOf(minOf(widthA, widthB) * 0.25, dimHeight * 1.05)
+
+    /** 幅の数字を中心線の AB 側へ寄せる量。[leftP] から [rightP] の向きが正 (DimensionLayout の slide)。 */
+    fun widthSlide(leftP: PointXY, rightP: PointXY): Double {
+        val g = geo()
+        val toAB = leftP.vectorTo(rightP).innerProduct(g.pointDA.vectorTo(g.pointAB)) > 0.0
+        return if (toAB == numbersOnAB) besideCenterline() else -besideCenterline()
+    }
+
+    /** 番号丸は中心線をはさんで数字の反対側。 */
+    override fun pointNumberAnchor(): PointXY {
+        val g = geo()
+        // 横腹でつながる時は延長の数字と同じ側に来ることがあるので、中心線に沿ってもずらす
+        val along = if (isTurned) g.midA.vectorTo(g.midC).normalize().scale(minOf(height * 0.25, dimHeight * 2.0)) else PointXY(0f, 0f)
+        return centroid() + along + g.pointAB.vectorTo(g.pointDA).normalize().scale(if (numbersOnAB) besideCenterline() else -besideCenterline())
+    }
 
     override fun getLine(side: Int): Line {
         val g = geo()
@@ -212,15 +291,15 @@ class Rectangle(
         // 旧来の「上辺の向きに固定」(2026-06-19) と同じく全部同じ向きに揃う。
 
         // A 辺 (親と共有する辺) は三角形と同じく進む向き (自分の図形の内側) を見る (ADR 0011)
-        val inside = vertices().let { vs -> PointXY(vs.sumOf { it.x } / vs.size, vs.sumOf { it.y } / vs.size) }
         fun spec(side: Int, line: Line, v: Int, h: Int): DimensionSpec {
             val place = com.jpaver.trianglelist.label.DimensionLayout.layout(line.right, line.left, v, h, ds, dh, 0.0,
-                forward = if (side == 0) inside else null)
+                forward = if (side == 0) widthAForward() else null,
+                slide = if (side == 3) 0.0 else widthSlide(line.right, line.left))
             val len = (line.left.lengthTo(line.right) / scale).toFloat()
             return DimensionSpec(side, len.formattedString(2), place, place.angle, h, v, h > 2)
         }
 
-        if (nodeA == null || cParam_.type != 0) specs.add(spec(0, Line(g.pointDA, g.pointAB), dimVertical.a, dimHorizontal.a))
+        if (showsWidthA) specs.add(spec(0, Line(g.pointDA, g.pointAB), dimVertical.a, dimHorizontal.a))
         specs.add(spec(2, Line(g.pointBC, g.pointCD), dimVertical.c, dimHorizontal.c))
         if (showSide3) {
             specs.add(spec(3, Line(g.pointCD, g.pointDA), dimVerticalD, dimHorizontalD))

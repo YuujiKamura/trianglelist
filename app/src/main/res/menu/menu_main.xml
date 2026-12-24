@@ -18,6 +18,11 @@
         android:title="@string/action_load_csv"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_photo_import"
+        android:orderInCategory="13"
+        android:title="@string/action_photo_import"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_paper_output"
         android:orderInCategory="20"
         android:title="@string/paper_gate_title"
@@ -27,6 +32,12 @@
         android:orderInCategory="30"
         android:checkable="true"
         android:title="@string/action_auto_arrange"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_experimental"
+        android:orderInCategory="31"
+        android:checkable="true"
+        android:title="@string/action_experimental"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_quick_guide"

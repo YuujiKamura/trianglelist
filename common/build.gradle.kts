@@ -112,6 +112,8 @@ tasks.register<TouchFileTask>("syncWebDev") {
 // ヒープの上限を子 JVM で確かめる DxfExportMemoryTest は数十秒かかるので、日々の desktopTest から外す。
 // リリース前の全種類のテストでだけ -PreleaseChecks を付けて回す (docs/dxf-auto-layout-handoff.md)。
 tasks.named<Test>("desktopTest") {
+    minHeapSize = "128m"
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
     if (!project.hasProperty("releaseChecks")) {
         filter { excludeTestsMatching("*DxfExportMemoryTest") }
     }

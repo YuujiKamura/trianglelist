@@ -1,0 +1,462 @@
+package com.jpaver.trianglelist.datamanager
+
+import com.jpaver.trianglelist.editmodel.ConnCode
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.round
+
+enum class SketchIssueSeverity { ERROR, WARNING }
+
+data class SketchIssue(
+    val lineNumber: Int,
+    val severity: SketchIssueSeverity,
+    val message: String,
+    val rawLine: String = "",
+)
+
+data class SketchParseResult(
+    val csvText: String,
+    val triangleCount: Int,
+    val totalArea: Double,
+    val issues: List<SketchIssue>,
+    val rectangleCount: Int = 0,
+) {
+    val errors: List<SketchIssue> get() = issues.filter { it.severity == SketchIssueSeverity.ERROR }
+    val warnings: List<SketchIssue> get() = issues.filter { it.severity == SketchIssueSeverity.WARNING }
+    val hasErrors: Boolean get() = errors.isNotEmpty()
+    val canReplace: Boolean get() = triangleCount + rectangleCount > 0 && !hasErrors
+}
+
+object SketchText {
+
+    /** 指示文を写真に書き込む時、いちばん上に置く一文。 */
+    const val IMAGE_NOTE_JA: String = "この画像に書いてある指示どおりに、下の写真を読み取ってください。"
+
+    const val PROMPT_JA: String =
+        "手書きの舗装展開図の写真を読み取り、以下の形式の行だけを1つのコードブロック（```）で出力してください。説明文や挨拶は不要です。\n\n" +
+            "注意:\n" +
+            "- 写真が横向き・逆向きの場合は、文字が正立する向きに頭の中で回転して読んでください。\n" +
+            "- 対角線や面積の計算はしないでください。図に書いてある数字だけを正確に写してください。\n" +
+            "- 小数点の抜け（例: `350` → `3.50`）は補ってよいですが、補ったこと・迷う点・読めない数字は推測で確定せず、必ず `不明` 行に書いてください。\n\n" +
+            "出力形式（1行1要素）:\n" +
+            "1. 測点ごとの幅員（起点 No.0 から順に）:\n" +
+            "   `幅,<測点>,<手前側の幅>,<先側の幅>`\n" +
+            "   - 例: `幅,No.1+10,3.25,3.25`\n" +
+            "   - 幅が `a / b` のように2つ書いてある測点は2つとも書く（`a` が手前側、`b` が先側）。1つだけなら同じ値を2回書く。\n\n" +
+            "2. 三角形（番号は 1, 2, ... の連番）:\n" +
+            "   `三角,<番号>,<辺A>,<辺B>,<辺C>,<親>,<親の辺>,<寄せ>`\n" +
+            "   - `<辺A>`: 親に接続する辺の長さ（親がなければ基準辺）。\n" +
+            "   - `<辺B>`, `<辺C>`: 残りの2辺。辺A→辺B→辺C が時計回りに並ぶ順。つまり親の辺から外側を見て（親が無ければ図を正立させて下の辺から上を見て）、辺Aの左端から出る辺が `<辺B>`、右端から出る辺が `<辺C>`。逆にすると図が裏返るので必ず確かめる。\n" +
+            "   - `<親>`: 接続先の三角形番号、または最後の幅員区間の先側の辺につく場合は `幅`。最初の図形で親が無ければ `-`。\n" +
+            "   - `<親の辺>`: 親が三角形なら `B`/`C`、四角形なら `B`(左の辺)/`C`(右の辺)/`D`(向かいの辺) のどれにつくか、親が `幅` または `-` なら `-`。\n" +
+            "   - `<寄せ>`: 辺Aの長さが親の接続辺と違う時だけ、親の辺から外側を見て `左`/`中`/`右`、同じ長さなら `-`。親が `幅` の時は、最後の測点の手前側の幅と比べる（`a / b` と2つ書いてあれば長さは違う）。絵の中で2本の端がそろっている側を選ぶ（長い方は反対側へはみ出す。短い方の終わりに目印の線があることもある）。長さが違う時は `-` にせず必ずどれかを選び、迷ったら `不明` 行にも書く。\n\n" +
+            "3. 四角形（番号は三角と通しの連番）:\n" +
+            "   `四角,<番号>,<辺A>,<奥行>,<向かいの辺>,<親>,<親の辺>,<寄せ>,<道の向き>`\n" +
+            "   - `<辺A>`: 親に接続する辺の長さ。\n" +
+            "   - `<奥行>`: 奥行。\n" +
+            "   - `<向かいの辺>`: 辺Aの向かい側の辺の長さ。\n" +
+            "   - `<親>`, `<親の辺>`, `<寄せ>`: 三角形と同じ規則（親の辺から外側を見て `左`/`中`/`右`）。\n" +
+            "   - `<道の向き>`: その四角の中を道がどちらへ進むか。親の辺から離れる向きなら `縦`、親の辺に沿う向き（交差する別の道など）なら `横`、分からなければ `-`。\n\n" +
+            "4. 不明・確認事項:\n" +
+            "   `不明,<何が読めないか・迷うか>`"
+
+    private data class WidthRow(
+        val lineNo: Int,
+        val stationName: String,
+        val distance: Double,
+        val backWidth: Double,
+        val fwdWidth: Double,
+    )
+
+    /** CSV の図形の行。番号は行の通し番号。 */
+    private class Row(val isRectangle: Boolean, val inList: Boolean, val line: String)
+
+    /**
+     * 図形の辺 (指示文の呼び名) が、どの行のどの辺にあたるか。
+     * 三角形は 1=B, 2=C。台形は 1=左の脚, 2=上底, 3=右の脚。どれも外側を見て左端から右端へ進む。
+     */
+    private class ShapeEdge(val row: Int, val side: Int, val length: Double)
+
+    /** つなぎ方。[parent] が null なら独立。[shared] は辺の長さが同じ。[lcr] は外側を見て 0=左 1=中 2=右。 */
+    private class Attachment(val parent: ShapeEdge?, val shared: Boolean = false, val lcr: Int = 1)
+
+    private class Rows {
+        val all = mutableListOf<Row>()
+        val triangles get() = all.count { !it.isRectangle }
+        val rectangles get() = all.count { it.isRectangle }
+
+        fun addTriangle(a: Double, b: Double, c: Double, at: Attachment, name: String): Int {
+            val no = all.size + 1
+            val p = at.parent
+            val parentRow = p?.let { all[it.row - 1] }
+            // 一覧の三角形につなぐ時だけ、寄せの左右が逆の約束になっている (一覧の外は親の辺の終端が 0)
+            val lcr = if (parentRow?.inList == false) 2 - at.lcr else at.lcr
+            val conn = when {
+                p == null || parentRow == null -> -1
+                parentRow.isRectangle -> p.side
+                at.shared -> ConnCode.fromParts(p.side, 0, 2)
+                else -> ConnCode.fromParts(p.side, 1, lcr)
+            }
+            // 台形の辺には接続の番号が無いので、寄せは列 17-19 (辺・種類・寄せ) に書く
+            val detail = if (p != null && parentRow!!.isRectangle && !at.shared) ",".repeat(11) + "${p.side},1,$lcr" else ""
+            all += Row(false, parentRow?.inList != false, "$no,${fmt(a)},${fmt(b)},${fmt(c)},${p?.row ?: -1},$conn,$name$detail")
+            return no
+        }
+
+        fun addRectangle(height: Double, base: Double, top: Double, at: Attachment, name: String): Int {
+            val no = all.size + 1
+            val p = at.parent
+            val parentKind = if (p != null && all[p.row - 1].isRectangle) 1 else 0
+            val type = if (p == null || at.shared) 0 else 1
+            // 上底はいつも中央そろえ (列7=1)。親の辺への寄せが中央でない時だけ列19 に書く
+            val detail = if (type == 1 && at.lcr != 1) ",".repeat(9) + "${at.lcr}" else ""
+            all += Row(true, false, "Rectangle,$no,${fmt(height)},${fmt(base)},${fmt(top)},${p?.row ?: -1},${p?.side ?: 0},1,$parentKind,$type,$name$detail")
+            return no
+        }
+    }
+
+    /** 読める行が 1 つでもあるか。無ければ AI の答えではない文 (指示文そのものなど) を貼っている。 */
+    fun looksLikeAnswer(input: String): Boolean = input.lines().any { line ->
+        val parts = normalizeLine(line).split(",").map { it.trim() }
+        parts.first() in setOf("幅", "三角", "四角") && parts.drop(2).any { it.toDoubleOrNull() != null }
+    }
+
+    fun parseToCsv(
+        input: String,
+        projectName: String = "",
+        routeName: String = "",
+        contractor: String = "",
+        drawingNumber: String = "1/1",
+    ): SketchParseResult {
+        val issues = mutableListOf<SketchIssue>()
+        val activeLines = extractActiveLines(input)
+
+        val widths = mutableListOf<WidthRow>()
+        val rows = Rows()
+        val shapeMap = mutableMapOf<String, Map<String, ShapeEdge>>()
+        val roadway = mutableMapOf<Int, String>() // 四角の行 → 道の向き
+
+        var lastWidthFwd = Double.NaN
+        var lastWidth: ShapeEdge? = null
+        var lastStationNameUsed = false
+        var lastStationName = ""
+
+        fun flushWidthsIfNeeded() {
+            if (widths.size < 2 || rows.all.isNotEmpty()) return
+            for ((w0, w1) in widths.zipWithNext()) {
+                val at = Attachment(lastWidth, shared = lastWidth?.let { abs(it.length - w0.fwdWidth) <= 0.001 } ?: false)
+                val no = rows.addRectangle(w1.distance - w0.distance, w0.fwdWidth, w1.backWidth, at, w0.stationName)
+                lastWidth = ShapeEdge(no, 2, w1.backWidth)
+            }
+            lastWidthFwd = widths.last().fwdWidth
+            lastStationName = widths.last().stationName
+        }
+
+        for ((lineNo, raw) in activeLines) {
+            val norm = normalizeLine(raw)
+            if (norm.isEmpty()) continue
+            val parts = norm.split(",").map { it.trim() }
+            when (parts.firstOrNull()) {
+                "幅" -> {
+                    if (parts.size < 4) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "幅の列数が不足しています", raw))
+                        continue
+                    }
+                    val stName = parts[1]
+                    val dist = parseStationDistance(stName)
+                    val wBack = parts[2].toDoubleOrNull()
+                    val wFwd = parts[3].toDoubleOrNull()
+                    if (dist == null) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "測点 '$stName' を解釈できません", raw))
+                        continue
+                    }
+                    if (wBack == null || wFwd == null || wBack <= 0.0 || wFwd <= 0.0) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "幅員の数値が不正です", raw))
+                        continue
+                    }
+                    if (widths.isNotEmpty() && dist <= widths.last().distance) {
+                        issues.add(
+                            SketchIssue(
+                                lineNo,
+                                SketchIssueSeverity.ERROR,
+                                "測点 '$stName' が前の測点 (${widths.last().stationName}) より増えていません",
+                                raw,
+                            ),
+                        )
+                        continue
+                    }
+                    widths.add(WidthRow(lineNo, stName, dist, wBack, wFwd))
+                }
+
+                "三角" -> {
+                    flushWidthsIfNeeded()
+                    if (parts.size < 8) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "三角の列数が不足しています", raw))
+                        continue
+                    }
+                    val id = parts[1]
+                    val a = parts[2].toDoubleOrNull()
+                    val b = parts[3].toDoubleOrNull()
+                    val c = parts[4].toDoubleOrNull()
+                    val parentToken = parts[5]
+                    val parentEdge = parts[6].uppercase()
+                    val align = parts[7]
+                    if (a == null || b == null || c == null || a <= 0.0 || b <= 0.0 || c <= 0.0) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "三角$id の辺の長さが不正です", raw))
+                        continue
+                    }
+                    if (a + b <= c || b + c <= a || c + a <= b) {
+                        issues.add(
+                            SketchIssue(
+                                lineNo,
+                                SketchIssueSeverity.ERROR,
+                                "三角$id は三角形が成り立ちません (${fmt(a)}, ${fmt(b)}, ${fmt(c)})",
+                                raw,
+                            ),
+                        )
+                        continue
+                    }
+                    val resolved = resolveConnection(
+                        lineNo = lineNo,
+                        raw = raw,
+                        shapeLabel = "三角$id",
+                        lenA = a,
+                        parentToken = parentToken,
+                        parentEdge = parentEdge,
+                        align = align,
+                        lastWidth = lastWidth,
+                        lastWidthFwd = lastWidthFwd,
+                        shapeMap = shapeMap,
+                        issues = issues,
+                    ) ?: continue
+
+                    val name = if (parentToken == "幅" && !lastStationNameUsed) {
+                        lastStationNameUsed = true
+                        lastStationName
+                    } else ""
+
+                    val no = rows.addTriangle(a, b, c, resolved, name)
+                    shapeMap[id] = mapOf("B" to ShapeEdge(no, 1, b), "C" to ShapeEdge(no, 2, c))
+                }
+
+                "四角" -> {
+                    flushWidthsIfNeeded()
+                    if (parts.size < 8) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "四角の列数が不足しています", raw))
+                        continue
+                    }
+                    val id = parts[1]
+                    val a = parts[2].toDoubleOrNull()
+                    val depth = parts[3].toDoubleOrNull()
+                    val opp = parts[4].toDoubleOrNull()
+                    val parentToken = parts[5]
+                    val parentEdge = parts[6].uppercase()
+                    val align = parts[7]
+                    if (a == null || depth == null || opp == null || a <= 0.0 || depth <= 0.0 || opp <= 0.0) {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "四角$id の数値が不正です", raw))
+                        continue
+                    }
+                    val resolved = resolveConnection(
+                        lineNo = lineNo,
+                        raw = raw,
+                        shapeLabel = "四角$id",
+                        lenA = a,
+                        parentToken = parentToken,
+                        parentEdge = parentEdge,
+                        align = align,
+                        lastWidth = lastWidth,
+                        lastWidthFwd = lastWidthFwd,
+                        shapeMap = shapeMap,
+                        issues = issues,
+                    ) ?: continue
+
+                    val name = if (parentToken == "幅" && !lastStationNameUsed) {
+                        lastStationNameUsed = true
+                        lastStationName
+                    } else ""
+
+                    roadway[rows.all.size + 1] = parts.getOrElse(8) { "-" }
+                    val leg = hypot((a - opp) / 2.0, depth)
+                    val no = rows.addRectangle(depth, a, opp, resolved, name)
+                    shapeMap[id] = mapOf("B" to ShapeEdge(no, 1, leg), "C" to ShapeEdge(no, 3, leg), "D" to ShapeEdge(no, 2, opp))
+                }
+
+                "不明" -> {
+                    val msg = parts.drop(1).joinToString(",").ifEmpty { "不明な項目" }
+                    issues.add(SketchIssue(lineNo, SketchIssueSeverity.WARNING, msg, raw))
+                }
+
+                else -> {
+                    issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "解釈できない行です: $raw", raw))
+                }
+            }
+        }
+
+        flushWidthsIfNeeded()
+
+        val header = listOf(
+            "koujiname, $projectName",
+            "rosenname, $routeName",
+            "gyousyaname, $contractor",
+            "zumennum, $drawingNumber",
+        )
+        val csvText = turnCrossings((header + rows.all.map { it.line }).joinToString("\n"), roadway)
+        val totalArea = if (rows.all.isNotEmpty()) {
+            val doc = CsvCodec.parse(csvText)
+            val list = CsvCodec.build(doc)
+            list.getArea().toDouble() + MixedShapes.of(doc, list).area()
+        } else 0.0
+
+        return SketchParseResult(
+            csvText = csvText,
+            triangleCount = rows.triangles,
+            totalArea = totalArea,
+            issues = issues,
+            rectangleCount = rows.rectangles,
+        )
+    }
+
+    /** 親の辺に沿って進む道 (交差する別の路線) の四角は、幅と延長を入れ替える。向きが書いてなければ形から推測する。 */
+    private fun turnCrossings(csv: String, roadway: Map<Int, String>): String {
+        if (roadway.isEmpty()) return csv
+        var doc = CsvCodec.parse(csv)
+        val list = CsvCodec.build(doc)
+        var turned = false
+        for ((row, way) in roadway) {
+            val listed = CsvCodec.figurePositions(doc).take(row).count { it.second == null }
+            val number = list.size() + listed
+            val shape = MixedShapes.of(doc, list).numbered(number) ?: continue
+            if (way == "縦" || (way != "横" && !MixedEdit.looksTurned(shape))) continue
+            doc = MixedEdit.turn(doc, list, number).doc ?: continue
+            turned = true
+        }
+        return if (turned) CsvCodec.serialize(doc) else csv
+    }
+
+    private fun resolveConnection(
+        lineNo: Int,
+        raw: String,
+        shapeLabel: String,
+        lenA: Double,
+        parentToken: String,
+        parentEdge: String,
+        align: String,
+        lastWidth: ShapeEdge?,
+        lastWidthFwd: Double,
+        shapeMap: Map<String, Map<String, ShapeEdge>>,
+        issues: MutableList<SketchIssue>,
+    ): Attachment? {
+        val lcr = when (align) {
+            "左" -> 0
+            "右" -> 2
+            "中", "-" -> 1
+            else -> {
+                issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "$shapeLabel の寄せ指定が不正です ($align)", raw))
+                return null
+            }
+        }
+        return when (parentToken) {
+            "-" -> Attachment(null)
+            "幅" -> {
+                if (lastWidth == null) {
+                    issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "$shapeLabel の接続先の幅員区間がありません", raw))
+                    return null
+                }
+                if (align == "-" && abs(lenA - lastWidthFwd) > 0.015 && abs(lenA - lastWidth.length) > 0.015) {
+                    issues.add(
+                        SketchIssue(
+                            lineNo,
+                            SketchIssueSeverity.ERROR,
+                            "$shapeLabel の辺A (${fmt(lenA)}) が幅員 (${fmt(lastWidthFwd)}) と長さが合いません",
+                            raw,
+                        ),
+                    )
+                    return null
+                }
+                val shared = abs(lenA - lastWidth.length) <= 0.001
+                if (!shared && align == "-") {
+                    issues.add(
+                        SketchIssue(
+                            lineNo,
+                            SketchIssueSeverity.WARNING,
+                            "$shapeLabel の寄せが分からないため、幅員 ${fmt(lastWidth.length)} と ${fmt(lenA)} を中央でそろえました",
+                            raw,
+                        ),
+                    )
+                }
+                Attachment(lastWidth, shared, lcr)
+            }
+            else -> {
+                val p = shapeMap[parentToken]
+                if (p == null) {
+                    issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "$shapeLabel の親 '$parentToken' が見つかりません", raw))
+                    return null
+                }
+                val edge = p[parentEdge]
+                if (edge == null) {
+                    issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "$shapeLabel の親の辺 '$parentEdge' が不正です (${p.keys.joinToString()} のどれか)", raw))
+                    return null
+                }
+                val targetLen = edge.length
+                if (align == "-" && abs(lenA - targetLen) > 0.015) {
+                    issues.add(
+                        SketchIssue(
+                            lineNo,
+                            SketchIssueSeverity.ERROR,
+                            "$shapeLabel の辺A (${fmt(lenA)}) が親$parentToken の辺$parentEdge (${fmt(targetLen)}) と長さが合いません",
+                            raw,
+                        ),
+                    )
+                    return null
+                }
+                Attachment(edge, abs(lenA - targetLen) <= 0.001, lcr)
+            }
+        }
+    }
+
+    private fun extractActiveLines(input: String): List<Pair<Int, String>> {
+        val all = input.lines()
+        val fenceIndices = all.mapIndexedNotNull { idx, s -> if (s.trim().startsWith("```")) idx else null }
+        if (fenceIndices.size >= 2) {
+            val start = fenceIndices[0] + 1
+            val end = fenceIndices[1]
+            return (start until end).map { idx -> (idx + 1) to all[idx] }
+        }
+        return all.mapIndexed { idx, s -> (idx + 1) to s }
+    }
+
+    private fun normalizeLine(line: String): String {
+        val sb = StringBuilder(line.length)
+        for (ch in line) {
+            val mapped = when (ch) {
+                in '０'..'９' -> ('0'.code + (ch.code - '０'.code)).toChar()
+                in 'Ａ'..'Ｚ' -> ('A'.code + (ch.code - 'Ａ'.code)).toChar()
+                in 'ａ'..'ｚ' -> ('a'.code + (ch.code - 'ａ'.code)).toChar()
+                '．' -> '.'
+                '，', '、' -> ','
+                '＋' -> '+'
+                '－', 'ー', '−', '―' -> '-'
+                '　' -> ' '
+                else -> ch
+            }
+            sb.append(mapped)
+        }
+        return sb.toString().trim()
+    }
+
+    internal fun parseStationDistance(station: String): Double? {
+        val s = normalizeLine(station).replace(" ", "")
+        val m = Regex("^No\\.(\\d+)(?:\\+(\\d+(?:\\.\\d+)?))?$", RegexOption.IGNORE_CASE).matchEntire(s)
+            ?: return null
+        val no = m.groupValues[1].toDoubleOrNull() ?: return null
+        val plus = if (m.groupValues[2].isEmpty()) 0.0 else m.groupValues[2].toDoubleOrNull() ?: return null
+        return no * 20.0 + plus
+    }
+
+    private fun fmt(v: Double): String {
+        val r = round(v * 1000.0) / 1000.0
+        val s = r.toString()
+        return if (s.endsWith(".0")) s else s
+    }
+}

@@ -2,6 +2,8 @@ package com.jpaver.trianglelist.datamanager
 
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.EditList
+import com.jpaver.trianglelist.editmodel.Rectangle
+import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import org.apache.poi.common.usermodel.HyperlinkType
 import org.apache.poi.ss.usermodel.*
@@ -94,15 +96,17 @@ class XlsxWriter() {
 
     }
 
-    fun writeBody(rownum: Int, list: TriangleList){
-        for( i in 0 until list.size() ){
+    fun writeBody(rownum: Int, list: TriangleList) = writeBody( rownum, (1..list.size()).map { list.get(it) } )
+
+    private fun writeBody(rownum: Int, list: List<Triangle>){
+        for( i in list.indices ){
             val rowBody = sheet.createRow(rownum + i )
             rowBody.heightInPoints  = rowHeader.heightInPoints * rowsizer
             val rn = rownum + 1 + i
             val lsum = "(0.5*(C" + rn + "+D" + rn + "+E" + rn + "))"
-            val lenAround = Math.round( list.get(i+1).lengthA.toDouble() * 100 ) * 0.01
-            val lenBround = Math.round( list.get(i+1).lengthB.toDouble() * 100 ) * 0.01
-            val lenCround = Math.round( list.get(i+1).lengthC.toDouble() * 100 ) * 0.01
+            val lenAround = Math.round( list[i].lengthA.toDouble() * 100 ) * 0.01
+            val lenBround = Math.round( list[i].lengthB.toDouble() * 100 ) * 0.01
+            val lenCround = Math.round( list[i].lengthC.toDouble() * 100 ) * 0.01
             val cells = arrayOf(
                 rowBody.createCell(1),
                 rowBody.createCell(2),
@@ -110,7 +114,7 @@ class XlsxWriter() {
                 rowBody.createCell(4),
                 rowBody.createCell(5)
             )
-            cells[0].setCellValue( list.get(i+1).mynumber.toDouble() )
+            cells[0].setCellValue( list[i].mynumber.toDouble() )
             cells[1].setCellValue( lenAround )
             cells[2].setCellValue( lenBround )
             cells[3].setCellValue( lenCround )
@@ -160,6 +164,53 @@ class XlsxWriter() {
         }
     }
 
+    /** 台形の行。面積は (下底 + 上底) × 高さ ÷ 2。 */
+    private fun writeRectangles(rownum: Int, list: List<Rectangle>){
+        list.forEachIndexed { i, rect ->
+            val row = sheet.createRow( rownum + i )
+            row.heightInPoints = rowHeader.heightInPoints * rowsizer
+            val rn = rownum + 1 + i
+            row.createCell(1).apply { setCellValue( rect.mynumber.toDouble() ); setCellStyle(styleC) }
+            listOf( rect.widthA, rect.widthB, rect.height ).forEachIndexed { c, length ->
+                row.createCell(2 + c).apply { setCellValue( Math.round( length * 100 ) * 0.01 ); setCellStyle(styleDigit) }
+            }
+            row.createCell(5).apply { setCellFormula( "ROUND((C$rn+D$rn)*E$rn/2,2)" ); setCellStyle(styleDigit) }
+        }
+    }
+
+    private fun writeSum(rownum: Int, title: String, formula: String, style: CellStyle){
+        val row = sheet.createRow( rownum )
+        row.heightInPoints = rowHeader.heightInPoints * rowsizer
+        createCellValues(row, intArrayOf(1,2,3,4), arrayOf(title,"","",""), style)
+        row.createCell(5).apply { setCellFormula( formula ); setCellStyle(style) }
+    }
+
+    /**
+     * 台形のある図面の表。三角形・台形・台形から先の三角形・控除の順に、あるものだけを見出しと小計付きで並べ、
+     * 最後に小計を足した合計を書く。合計の行番号 (0 から) を返す。
+     */
+    private fun writeMixed(trilist: TriangleList, mixed: MixedShapes, dedlist: DeductionList): Int {
+        val subtotals = mutableListOf<Int>()
+        var row = 3
+        fun section(size: Int, header: Array<String>, style: CellStyle, body: (Int) -> Unit) {
+            if (size == 0) return
+            writeRow( row, style, *header )
+            body( row + 1 )
+            val sum = row + 1 + size
+            writeSum( sum, "小計(${subtotals.size + 1})", "SUM(F${row + 2}:F$sum)", if (style === styleCRed) styleDigitRed else styleDigit )
+            subtotals += sum
+            row = sum + 1
+        }
+        val sides = arrayOf("番号","辺長A","辺長B","辺長C","面積")
+        section( trilist.size(), sides, styleC ) { writeBody( it, trilist ) }
+        section( mixed.rectangles.size, arrayOf("番号","下底","上底","高さ","面積"), styleC ) { writeRectangles( it, mixed.rectangles ) }
+        section( mixed.triangles.size, sides, styleC ) { writeBody( it, mixed.triangles ) }
+        if (dedlist.size() > 0) writeRow( row++, "面積控除", styleCRed )
+        section( dedlist.size(), arrayOf("名称","寸法１","寸法２","形状","面積"), styleCRed ) { writeBody( it, dedlist ) }
+        writeSum( row, "合計" + subtotals.indices.joinToString("+") { "(${it + 1})" }, subtotals.joinToString("+") { "F${it + 1}" }, styleDigit )
+        return row
+    }
+
     fun writeGoukei(rownum: Int, list: EditList<*>, string: String, formulaid: Int, style: CellStyle ){
         val sumstart = rownum + 1
         val sumend = rownum + list.size()
@@ -204,21 +255,22 @@ class XlsxWriter() {
 
     }
 
-    fun write(content: OutputStream, trilist: TriangleList, dedlist: DeductionList, rosenmei: String ){
+    fun write(content: OutputStream, trilist: TriangleList, dedlist: DeductionList, rosenmei: String, mixed: MixedShapes = MixedShapes.EMPTY ){
         try {
             writeRow( 1, "面 積 計 算 書", styleTitle )
             writeRow( 2, rosenmei, styleTitle )
-            writeRow( 3, styleC, "番号","辺長A","辺長B","辺長C","面積" )
+            val endrow = if (mixed.isEmpty) {
+                writeRow( 3, styleC, "番号","辺長A","辺長B","辺長C","面積" )
 
-            writeBody( 4, trilist )
-            writeGoukei( 4, trilist, "小計(1)", 0, styleC )
+                writeBody( 4, trilist )
+                writeGoukei( 4, trilist, "小計(1)", 0, styleC )
 
-            if(dedlist.size()>0) writeDedList(4 + trilist.size() + 1, dedlist )
-
+                if(dedlist.size()>0) writeDedList(4 + trilist.size() + 1, dedlist )
+                4 + trilist.size() + 1 + dedlist.size() + 4
+            } else writeMixed( trilist, mixed, dedlist ) + 1
 
             val ch = wb.getCreationHelper()
             val link = ch.createHyperlink(HyperlinkType.URL)
-            val endrow = 4 + trilist.size() + 1 + dedlist.size() + 4
             link.setAddress("http://poi.apache.org")
             writeRow( endrow + 1,"( This .xlsx file was exported by Apache POI )", styleTitle )
             writeRow( endrow + 2,"( http://poi.apache.org )", styleTitle, link )

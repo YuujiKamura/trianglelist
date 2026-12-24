@@ -1,8 +1,11 @@
 package com.jpaver.trianglelist.datamanager
 
 import com.example.trilib.PointXY
+import com.jpaver.trianglelist.editmodel.CycleShape
 import com.jpaver.trianglelist.editmodel.DeductionList
 import com.jpaver.trianglelist.editmodel.DimAligns
+import com.jpaver.trianglelist.editmodel.EditList
+import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.label.LabelArrangeReset
@@ -189,14 +192,33 @@ class PaperLayout(
             return counts.maxByOrNull { it.value }?.key?.toDouble()
         }
 
+        private fun mixedKey(mixed: MixedShapes): String {
+            val shapes = EditList<CycleShape>()
+            mixed.rectangles.forEach { shapes.add(it) }
+            mixed.triangles.forEach { shapes.add(it.clone()) }
+            LabelArrangeReset.reset(shapes)
+            return (1..shapes.size()).joinToString("") { i ->
+                val s = shapes.get(i)
+                val own = when (s) {
+                    is Rectangle -> listOf("Rectangle", s.height, s.widthA, s.widthB, s.alignment, s.cParam_.side, s.cParam_.type, s.cParam_.lcr, s.ownSide)
+                    is Triangle -> listOf("Triangle", s.lengthA, s.lengthB, s.lengthC, s.connectionSide, s.cParam_.type,
+                        s.pointnumber.takeIf { _ -> s.pointNumber.flag.isMovedByUser }?.let { p -> "${p.x},${p.y}" })
+                    else -> emptyList()
+                }
+                val place = s.vertices().joinToString(" ") { "${it.x},${it.y}" }
+                (own + listOf(s.name, s.mycolor, s.dimHorizontal, s.dimVertical, place)).joinToString("|", postfix = "\n")
+            }
+        }
+
         /**
          * 結果を左右する入力の鍵。図形・控除・手で動かした配置と [params] (名前・文字サイズ・割り付けの条件など) を含み、
          * 自動の配置は含めない (自動の配置は書き出しで巻き戻して置き直すので結果に効かない)。
+         * [mixed] は台形と、台形から先の三角形。無ければ鍵は三角形だけの時と同じ。
          */
-        fun keyOf(list: TriangleList, deductions: DeductionList, params: String): String {
+        fun keyOf(list: TriangleList, deductions: DeductionList, params: String, mixed: MixedShapes = MixedShapes.EMPTY): String {
             val normalized = list.clone().also { LabelArrangeReset.reset(it) }
             val doc = CsvCodec.bakeDeductions(deductions, CsvCodec.bake(normalized, CsvCodec.parse("")), 1f)
-            return params + "\n" + CsvCodec.serialize(doc)
+            return params + "\n" + CsvCodec.serialize(doc) + mixedKey(mixed)
         }
     }
 }

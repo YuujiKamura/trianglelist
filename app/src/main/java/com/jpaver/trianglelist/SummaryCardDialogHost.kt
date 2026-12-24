@@ -54,8 +54,11 @@ internal fun MainActivity.showSummaryCardDialog(paperState: PaperOutputState) {
         )
     }
 
-    val totalArea = trianglelist.getArea().toDouble()
-    val count = trianglelist.size()
+    val mixed = mixedShapes()
+    mixed.all.forEach { s -> cardTris.add(SummaryCardTri(s.mynumber, s.vertices().map { it.x to it.y })) }
+
+    val totalArea = trianglelist.getArea().toDouble() + mixed.area()
+    val count = trianglelist.size() + mixed.size
     val spec = SummaryCardSpec(
         title = title,
         date = today,
@@ -87,7 +90,12 @@ internal fun MainActivity.showSummaryCardDialog(paperState: PaperOutputState) {
             }
             startActivity(Intent.createChooser(shareIntent, "SNS / LINE カードを共有"))
         },
-        onShareLink = { anonymize ->
+        onShareLink = share@{ anonymize ->
+            // 共有ページは三角形しか描けない。台形を抜いて送ると面積と図が食い違う
+            if (!mixed.isEmpty) {
+                showToast(getString(R.string.trapezoid_no_link))
+                return@share
+            }
             val payload = ShareCardPayload(
                 v = 1,
                 anon = anonymize,

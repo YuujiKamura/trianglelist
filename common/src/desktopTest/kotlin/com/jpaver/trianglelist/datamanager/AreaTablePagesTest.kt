@@ -69,7 +69,8 @@ class AreaTablePagesTest {
 
             // 番号は書いた順に全部出る
             val list = CsvCodec.build(CsvCodec.parse(csv))
-            val first = if (reverse) 1 else start // 逆順は開始番号を使わない
+            // 逆順は開始番号を使わない。台形があれば台形も入れた全部を逆に振るので、一覧の三角形は台形の数の次から
+            val first = if (reverse) 1 + (if (case == "trapezoid") 1 else 0) else start
             val numbers = (first until first + list.size()).map { "$it" }
             val cells = tables.flatMap { t -> t.parts.filter { it.kind == PaperPart.Kind.SIGN }.flatMap { it.prims }.filterIsInstance<DrawPrim.Text>() }.map { it.text }
             val rowNumbers = cells.filter { it.toIntOrNull() != null }

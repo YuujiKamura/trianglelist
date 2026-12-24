@@ -225,7 +225,7 @@ object DimensionPlacer {
             } else {
                 val stay = Pair<PointXY, DoubleArray?>(t.pointnumber, null) to
                     LabelPlacer.Candidate(LabelBox(t.pointnumber, radius * 2, radius * 2), emptyList(), 0.0)
-                val nudges = insideOptions(t, radius).take(3).map { p ->
+                val nudges = insideOptions(t, radius, limit = 3).map { p ->
                     Pair<PointXY, DoubleArray?>(p, null) to
                         LabelPlacer.Candidate(LabelBox(p, radius * 2, radius * 2), emptyList(), 0.8)
                 }
@@ -289,27 +289,54 @@ object DimensionPlacer {
      * 丸がまるごと三角形の内側に入る位置 (辺との余白が大きい順に数点)。入れば引出線が要らないので好む。
      * 重心から少しずらすと入る三角形がある (D 路線 320 は重心から約 0.21 で入る、2026-12-12 Codex 実測)。
      */
-    internal fun insideOptions(t: Triangle, radius: Double): List<PointXY> {
+    internal fun insideOptions(t: Triangle, radius: Double, limit: Int = 6): List<PointXY> {
         val minClearance = radius * SolverProfilePolicy.active.minInsideClearanceRatio
         val edges = t.edges().map { it.left to it.right }
         fun clearance(p: PointXY) = edges.minOf { (a, b) -> segmentDistance(p, a, b) } - radius
+        // 内接円の中心がいちばん余白が大きい。そこで足りなければ、どこに置いても入らない
+        val center = incenter(t)
+        val centerClearance = center?.let(::clearance)
+        if (centerClearance != null && centerClearance < minClearance - radius * 1e-6) return emptyList()
         val pc = t.pointcenter
         val span = edges.maxOf { (a, b) -> a.lengthTo(b) } / 2
         val step = radius * 0.2
         val n = (span / step).toInt().coerceIn(1, 40)
-        val fits = mutableListOf<Pair<PointXY, Double>>()
-        for (ix in -n..n) for (iy in -n..n) {
-            val p = PointXY(pc.x + ix * step, pc.y + iy * step)
-            if (!t.containsPoint(p)) continue
-            val c = clearance(p)
-            if (c >= minClearance) fits += p to c
+        val fits = mutableListOf<PointXY>()
+        val clearances = mutableListOf<Double>()
+        val slack = radius * 1e-6
+        val minX = edges.minOf { it.first.x } - slack; val maxX = edges.maxOf { it.first.x } + slack
+        val minY = edges.minOf { it.first.y } - slack; val maxY = edges.maxOf { it.first.y } + slack
+        for (ix in -n..n) {
+            val x = pc.x + ix * step
+            if (x < minX || x > maxX) continue
+            for (iy in -n..n) {
+                val y = pc.y + iy * step
+                if (y < minY || y > maxY) continue
+                val p = PointXY(x, y)
+                var nearest = Double.POSITIVE_INFINITY
+                for (e in edges) {
+                    nearest = minOf(nearest, segmentDistance(p, e.first, e.second))
+                    if (nearest - radius < minClearance) break
+                }
+                val c = nearest - radius
+                if (c >= minClearance && t.containsPoint(p)) { fits += p; clearances += c }
+            }
         }
-        // 内接円の中心がいちばん余白が大きい。格子に乗らない細い三角形でも、内接円の半径が足りれば入る
-        incenter(t)?.let { p -> val c = clearance(p); if (c >= minClearance && t.containsPoint(p)) fits += p to c + 1e-9 }
+        // 格子に乗らない細い三角形でも、内接円の半径が足りれば入る
+        if (center != null && centerClearance != null && centerClearance >= minClearance && t.containsPoint(center)) {
+            fits += center; clearances += centerClearance + 1e-9
+        }
         val picked = mutableListOf<PointXY>()
-        for ((p, _) in fits.sortedByDescending { it.second }) {
-            if (picked.size >= 6) break
-            if (picked.none { it.lengthTo(p) < radius }) picked += p
+        val open = BooleanArray(fits.size) { true }
+        while (picked.size < limit) {
+            // 余白が同じなら先に見つけた方
+            var best = -1
+            for (k in fits.indices) if (open[k] && (best < 0 || clearances[k] > clearances[best])) best = k
+            if (best < 0) break
+            val at = fits[best]
+            picked += at
+            open[best] = false
+            for (k in fits.indices) if (open[k] && at.lengthTo(fits[k]) < radius) open[k] = false
         }
         return picked
     }
