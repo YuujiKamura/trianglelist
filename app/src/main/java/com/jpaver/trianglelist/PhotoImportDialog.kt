@@ -1,6 +1,7 @@
 package com.jpaver.trianglelist
 
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -30,13 +31,19 @@ import com.jpaver.trianglelist.preview.createPhotoImportView
 import java.io.File
 import kotlin.concurrent.thread
 
-internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = PhotoImportState()): AlertDialog {
+internal fun MainActivity.openPhotoImport(
+    initialState: PhotoImportState = PhotoImportState(),
+    photoUri: () -> Uri = ::cameraPhotoUri,
+): AlertDialog {
     val state = initialState
     val strings = PhotoImportStrings(
         title = getString(R.string.photo_import_title),
-        sendToAi = getString(R.string.photo_import_send_to_ai),
+        takePhoto = getString(R.string.photo_import_take_photo),
+        pickPhoto = getString(R.string.photo_import_pick_image),
+        howItWorks = getString(R.string.photo_import_how_it_works),
+        afterSending = getString(R.string.photo_import_after_sending),
+        anotherPhoto = getString(R.string.photo_import_another_photo),
         pasteAnswer = getString(R.string.photo_import_paste_answer),
-        previewPlaceholder = getString(R.string.photo_import_preview_placeholder),
         clipboardEmpty = getString(R.string.photo_import_clipboard_empty),
         notAnAnswer = getString(R.string.photo_import_not_an_answer),
         trapezoidCountLabel = getString(R.string.photo_import_trapezoid_count),
@@ -50,7 +57,14 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = Photo
         context = this,
         state = state,
         strings = strings,
-        onSendPhotoToAi = { showPhotoSourceChooser() },
+        onTakePhoto = {
+            try {
+                takePhotoForAiLauncher.launch(photoUri())
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, R.string.photo_import_no_camera, Toast.LENGTH_LONG).show()
+            }
+        },
+        onPickPhoto = { pickImageForAiLauncher.launch("image/*") },
         onPasteAnswer = {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
@@ -77,24 +91,8 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = Photo
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
     )
+    photoImport = dialog to state
     return dialog
-}
-
-internal fun MainActivity.showPhotoSourceChooser() {
-    val items = arrayOf(
-        getString(R.string.photo_import_take_photo),
-        getString(R.string.photo_import_pick_image),
-    )
-    AlertDialog.Builder(this)
-        .setTitle(R.string.photo_import_send_to_ai)
-        .setItems(items) { _, which ->
-            if (which == 0) {
-                takePhotoForAiLauncher.launch(cameraPhotoUri())
-            } else {
-                pickImageForAiLauncher.launch("image/*")
-            }
-        }
-        .show()
 }
 
 /** 撮った写真の置き場所。毎回同じなので、撮影中にアプリが閉じられても戻ってから渡せる。 */
@@ -114,10 +112,17 @@ internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri) {
             if (shared == null) {
                 Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
             } else {
+                waitForAnswer()
                 startActivity(photoShareIntent(shared))
             }
         }
     }
+}
+
+/** 戻った時に「答えを貼り付け」が出ているようにする。撮影中に画面が作り直されていたら開き直す。 */
+internal fun MainActivity.waitForAnswer() {
+    val open = photoImport?.takeIf { it.first.isShowing }
+    if (open == null) openPhotoImport(PhotoImportState(photoSent = true)) else open.second.photoSent = true
 }
 
 internal fun MainActivity.photoShareIntent(uri: Uri): Intent {

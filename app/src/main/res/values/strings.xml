@@ -221,9 +221,12 @@
     <string name="photo_import_title">写真から作る</string>
     <string name="photo_import_send_to_ai">写真を AI に渡す</string>
     <string name="photo_import_take_photo">カメラで撮影</string>
-    <string name="photo_import_pick_image">画像を選択</string>
+    <string name="photo_import_pick_image">写真を選ぶ</string>
+    <string name="photo_import_how_it_works">手書きの展開図の写真を、Gemini などの AI アプリに渡して読み取ります。</string>
+    <string name="photo_import_after_sending">AI の答えをコピーして戻ったら、下のボタンを押してください。</string>
+    <string name="photo_import_another_photo">やり直す</string>
+    <string name="photo_import_no_camera">カメラのアプリが見つかりません</string>
     <string name="photo_import_paste_answer">答えを貼り付け</string>
-    <string name="photo_import_preview_placeholder">「答えを貼り付け」を押すと下見を表示します</string>
     <string name="photo_import_clipboard_empty">クリップボードが空です</string>
     <string name="photo_import_trapezoid_count">台形</string>
     <string name="photo_import_triangle_count">三角形</string>

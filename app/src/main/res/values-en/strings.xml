@@ -87,9 +87,12 @@
     <string name="photo_import_title">Create from Photo</string>
     <string name="photo_import_send_to_ai">Send Photo to AI</string>
     <string name="photo_import_take_photo">Take Photo</string>
-    <string name="photo_import_pick_image">Choose Image</string>
+    <string name="photo_import_pick_image">Choose photo</string>
+    <string name="photo_import_how_it_works">The photo of your hand-drawn plan is read by an AI app such as Gemini.</string>
+    <string name="photo_import_after_sending">Copy the answer from the AI, come back, and press the button below.</string>
+    <string name="photo_import_another_photo">Start over</string>
+    <string name="photo_import_no_camera">No camera app found</string>
     <string name="photo_import_paste_answer">Paste Answer</string>
-    <string name="photo_import_preview_placeholder">Tap Paste Answer to preview triangles</string>
     <string name="photo_import_clipboard_empty">Clipboard is empty</string>
     <string name="photo_import_trapezoid_count">Trapezoids</string>
     <string name="photo_import_triangle_count">Triangles</string>

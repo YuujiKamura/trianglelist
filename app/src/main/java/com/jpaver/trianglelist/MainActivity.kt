@@ -237,6 +237,8 @@ class MainActivity : AppCompatActivity(),
     internal var gyousyaname = ""
     internal var zumennum = "1/1"
     internal lateinit var takePhotoForAiLauncher: androidx.activity.result.ActivityResultLauncher<Uri>
+    /** 開いている「写真から作る」。AI アプリから戻った時に次の手順を出すために持つ。 */
+    internal var photoImport: Pair<android.app.AlertDialog, com.jpaver.trianglelist.preview.PhotoImportState>? = null
     internal lateinit var pickImageForAiLauncher: androidx.activity.result.ActivityResultLauncher<String>
 
     // B07/B09: CsvDoc が唯一のファイル状態 SoT。parseCSV 時に更新、writeCSV 時に bake して更新。

@@ -8,12 +8,13 @@ fun createPhotoImportView(
     context: Context,
     state: PhotoImportState,
     strings: PhotoImportStrings,
-    onSendPhotoToAi: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickPhoto: () -> Unit,
     onPasteAnswer: () -> Unit,
     onReplace: () -> Unit,
     onClose: () -> Unit,
 ): View = ComposeView(context).apply {
     setContent {
-        PhotoImportScreen(state, strings, onSendPhotoToAi, onPasteAnswer, onReplace, onClose)
+        PhotoImportScreen(state, strings, onTakePhoto, onPickPhoto, onPasteAnswer, onReplace, onClose)
     }
 }

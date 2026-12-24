@@ -75,9 +75,71 @@ class PhotoImportDialogTest {
             scenario.onActivity { assertTrue(button.performClick()) }
             shadowOf(Looper.getMainLooper()).idle()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("写真を AI に渡す").assertIsEnabled()
+            composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
+            composeRule.onNodeWithText("写真を選ぶ").assertIsEnabled()
+        }
+    }
+
+    /** 開いたらカメラか写真かの二択で、押すとそのまま起動する。渡した後は答えの貼り付けが次の手順になる。 */
+    @Test
+    fun theFirstChoiceIsTheCameraOrAPhoto() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            fun settle() { shadowOf(Looper.getMainLooper()).idle(); composeRule.waitForIdle() }
+            settle()
+            val state = PhotoImportState()
+            // FileProvider は Windows のテストではパスを引けないので、置き場所だけ渡す (実機は cameraPhotoUri)
+            val target = Uri.parse("content://test/photo_import_capture.jpg")
+            lateinit var dialog: android.app.AlertDialog
+            scenario.onActivity { dialog = act.openPhotoImport(state) { target } }
+            settle()
+            composeRule.onNodeWithText("置き換える").assertDoesNotExist()
+            save(dialog, "photo-import-1-choice.png")
+
+            composeRule.onNodeWithText("カメラで撮影").performClick()
+            settle()
+            val camera = shadowOf(act).nextStartedActivityForResult.intent
+            assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, camera.action)
+            @Suppress("DEPRECATION")
+            assertEquals(target, camera.getParcelableExtra<Uri>(android.provider.MediaStore.EXTRA_OUTPUT))
+            composeRule.onNodeWithText("写真を選ぶ").performClick()
+            settle()
+            val picker = shadowOf(act).nextStartedActivityForResult.intent
+            assertEquals(Intent.ACTION_GET_CONTENT to "image/*", picker.action to picker.type)
+
+            // 撮らずに戻っただけなら二択のまま
+            composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
+            scenario.onActivity { act.waitForAnswer() }
+            settle()
+            composeRule.onNodeWithText("カメラで撮影").assertDoesNotExist()
+            composeRule.onNodeWithText("答えを貼り付け").assertIsEnabled()
+            save(dialog, "photo-import-2-sent.png")
+            composeRule.onNodeWithText("やり直す").performClick()
+            settle()
+            composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
+
+            // 撮影中に閉じられていたら、貼り付けの段階で開き直す
+            scenario.onActivity { dialog.dismiss() }
+            settle()
+            scenario.onActivity { act.waitForAnswer() }
+            settle()
+            assertTrue(act.photoImport!!.first.isShowing && act.photoImport!!.second.photoSent)
             composeRule.onNodeWithText("答えを貼り付け").assertIsEnabled()
         }
+    }
+
+    private fun save(dialog: android.app.AlertDialog, name: String) {
+        val decor = dialog.window!!.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.AT_MOST),
+        )
+        decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+        val bmp = Bitmap.createBitmap(decor.measuredWidth, decor.measuredHeight, Bitmap.Config.ARGB_8888)
+        decor.draw(Canvas(bmp))
+        val file = File("build/reports", name).apply { parentFile?.mkdirs() }
+        FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test
@@ -117,7 +179,7 @@ class PhotoImportDialogTest {
 
             // 開いた直後はクリップボードを読んでいない
             assertNull(state.result)
-            composeRule.onNodeWithText("置き換える").assertIsNotEnabled()
+            composeRule.onNodeWithText("置き換える").assertDoesNotExist()
 
             // 「答えを貼り付け」を押す
             composeRule.onNodeWithText("答えを貼り付け").performClick()
@@ -129,19 +191,7 @@ class PhotoImportDialogTest {
             composeRule.onNodeWithText("置き換える").assertIsEnabled()
 
             // 画面画像を保存して目視確認できるようにする
-            val decor = dialog.window!!.decorView
-            decor.measure(
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.AT_MOST),
-            )
-            decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
-            val bmp = Bitmap.createBitmap(decor.measuredWidth.coerceAtLeast(1), decor.measuredHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            decor.draw(canvas)
-            val outFile = File("build/reports/photo-import-screen.png")
-            outFile.parentFile?.mkdirs()
-            FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            assertTrue(outFile.exists() && outFile.length() > 0)
+            save(dialog, "photo-import-screen.png")
 
             // 「置き換える」を押す -> 台形 9 と三角形 2 / 284.06 m2 に置き換わり、題名は消えない
             composeRule.onNodeWithText("置き換える").performClick()

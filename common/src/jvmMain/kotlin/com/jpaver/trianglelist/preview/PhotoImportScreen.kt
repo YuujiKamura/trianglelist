@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,9 +45,12 @@ data class PhotoPreviewTri(val pts: List<Pair<Float, Float>>)
 
 data class PhotoImportStrings(
     val title: String = "写真から作る",
-    val sendToAi: String = "写真を AI に渡す",
+    val takePhoto: String = "カメラで撮影",
+    val pickPhoto: String = "写真を選ぶ",
+    val howItWorks: String = "手書きの展開図の写真を、Gemini などの AI アプリに渡して読み取ります。",
+    val afterSending: String = "AI の答えをコピーして戻ったら、下のボタンを押してください。",
+    val anotherPhoto: String = "やり直す",
     val pasteAnswer: String = "答えを貼り付け",
-    val previewPlaceholder: String = "「答えを貼り付け」を押すと下見を表示します",
     val clipboardEmpty: String = "クリップボードが空です",
     val notAnAnswer: String = "AI の答えが見つかりません。答えをコピーしてから、もう一度押してください",
     val trapezoidCountLabel: String = "台形",
@@ -58,11 +60,22 @@ data class PhotoImportStrings(
     val close: String = "閉じる",
 )
 
-class PhotoImportState {
+class PhotoImportState(photoSent: Boolean = false) {
+    /** 写真を AI アプリに渡した後。次にすることは答えの貼り付け。 */
+    var photoSent by mutableStateOf(photoSent)
     var result by mutableStateOf<SketchParseResult?>(null)
     var previewTris by mutableStateOf<List<PhotoPreviewTri>>(emptyList())
     var pastedEmpty by mutableStateOf(false)
     var pastedOther by mutableStateOf(false)
+
+    /** 写真を選ぶ所まで戻る。 */
+    fun startOver() {
+        photoSent = false
+        result = null
+        previewTris = emptyList()
+        pastedEmpty = false
+        pastedOther = false
+    }
 
     fun applyPastedText(
         raw: String,
@@ -97,7 +110,8 @@ class PhotoImportState {
 fun PhotoImportScreen(
     state: PhotoImportState,
     strings: PhotoImportStrings,
-    onSendPhotoToAi: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickPhoto: () -> Unit,
     onPasteAnswer: () -> Unit,
     onReplace: () -> Unit,
     onClose: () -> Unit,
@@ -123,46 +137,26 @@ fun PhotoImportScreen(
                     fontWeight = FontWeight.Bold,
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onSendPhotoToAi,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                if (res == null && !state.photoSent) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(strings.sendToAi, fontSize = 13.sp, maxLines = 1)
+                        SourceButton("\uD83D\uDCF7", strings.takePhoto, onTakePhoto, Modifier.weight(1f))
+                        SourceButton("\uD83D\uDDBC\uFE0F", strings.pickPhoto, onPickPhoto, Modifier.weight(1f))
                     }
-                    Button(
-                        onClick = onPasteAnswer,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    Text(strings.howItWorks, color = Color(0xFF666666), style = MaterialTheme.typography.bodyMedium)
+                } else if (res == null) {
+                    Text(strings.afterSending, style = MaterialTheme.typography.bodyLarge)
+                    Button(onClick = onPasteAnswer, modifier = Modifier.fillMaxWidth()) { Text(strings.pasteAnswer) }
+                } else if (state.previewTris.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)
+                            .background(Color(0xFFF7F7F7), RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp)),
                     ) {
-                        Text(strings.pasteAnswer, fontSize = 13.sp, maxLines = 1)
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp)
-                        .background(Color(0xFFF7F7F7), RoundedCornerShape(8.dp))
-                        .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (state.previewTris.isEmpty()) {
-                        Text(
-                            text = when {
-                                state.pastedEmpty -> strings.clipboardEmpty
-                                state.pastedOther -> strings.notAnAnswer
-                                else -> strings.previewPlaceholder
-                            },
-                            modifier = Modifier.padding(12.dp),
-                            color = Color(0xFF666666),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    } else {
                         PhotoSketchPreviewCanvas(
                             tris = state.previewTris,
                             modifier = Modifier
@@ -170,6 +164,14 @@ fun PhotoImportScreen(
                                 .padding(12.dp),
                         )
                     }
+                }
+
+                if (state.pastedEmpty || state.pastedOther) {
+                    Text(
+                        text = if (state.pastedEmpty) strings.clipboardEmpty else strings.notAnAnswer,
+                        color = Color(0xFFD32F2F),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
 
                 if (res != null) {
@@ -200,19 +202,40 @@ fun PhotoImportScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (res != null || state.photoSent) {
+                        TextButton(onClick = state::startOver) { Text(strings.anotherPhoto) }
+                    } else {
+                        TextButton(onClick = onPasteAnswer) { Text(strings.pasteAnswer) }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
                     TextButton(onClick = onClose) {
                         Text(strings.close)
                     }
-                    Button(
+                    if (res != null) Button(
                         onClick = onReplace,
                         enabled = canReplace,
                     ) {
-                        Text(strings.replace)
+                        Text(strings.replace, maxLines = 1)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SourceButton(icon: String, label: String, onClick: () -> Unit, modifier: Modifier) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(112.dp),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(8.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(icon, fontSize = 32.sp)
+            Text(label, fontSize = 16.sp, maxLines = 1)
         }
     }
 }
