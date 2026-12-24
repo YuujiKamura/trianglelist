@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -49,8 +52,13 @@ data class PhotoImportStrings(
     val title: String = "写真から作る",
     val takePhoto: String = "カメラで撮影",
     val pickPhoto: String = "写真を選ぶ",
-    val howItWorks: String = "手書きの展開図の写真を、Gemini などの AI アプリに渡して読み取ります。",
-    val afterSending: String = "AI の答えをコピーして戻ったら、下のボタンを押してください。",
+    val steps: List<String> = listOf(
+        "手書きの展開図を撮る",
+        "Gemini などの AI アプリを選んで、そのまま送信",
+        "AI の答えをコピーして、この画面に戻る",
+        "「答えを貼り付け」を押すと、図になる",
+    ),
+    val photoTip: String = "真上から、数字が読めるように撮ってください。AI への指示文は写真に自動で書き込みます。写真は選んだアプリに送られます。",
     val anotherPhoto: String = "やり直す",
     val pasteAnswer: String = "答えを貼り付け",
     val clipboardEmpty: String = "クリップボードが空です",
@@ -160,9 +168,10 @@ fun PhotoImportScreen(
                     ) {
                         Text("\uD83D\uDDBC\uFE0F  " + strings.pickPhoto, fontSize = 16.sp, maxLines = 1)
                     }
-                    Text(strings.howItWorks, color = Color(0xFF666666), style = MaterialTheme.typography.bodyMedium)
+                    Steps(strings.steps, current = 0)
+                    Text(strings.photoTip, color = Color(0xFF666666), style = MaterialTheme.typography.bodySmall)
                 } else if (res == null) {
-                    Text(strings.afterSending, style = MaterialTheme.typography.bodyLarge)
+                    Steps(strings.steps, current = 1)
                     Button(onClick = onPasteAnswer, modifier = Modifier.fillMaxWidth()) { Text(strings.pasteAnswer) }
                 } else if (state.previewTris.isNotEmpty()) {
                     Box(
@@ -235,6 +244,34 @@ fun PhotoImportScreen(
                         Text(strings.replace, maxLines = 1)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 手順。済んだ所は ✓、次にする所は太字。写真を渡した後は AI アプリの中のことなので、残り全部を太字にする。 */
+@Composable
+private fun Steps(steps: List<String>, current: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        steps.forEachIndexed { i, step ->
+            val done = i < current
+            val now = if (current == 0) i == 0 else !done
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .background(if (now) Color(0xFF333333) else Color(0xFFE0E0E0), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (done) "✓" else "${i + 1}", color = if (now) Color.White else Color(0xFF555555), fontSize = 13.sp)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = step,
+                    color = if (done) Color(0xFF888888) else Color(0xFF1A1A1A),
+                    fontWeight = if (now) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 15.sp,
+                )
             }
         }
     }

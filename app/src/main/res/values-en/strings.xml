@@ -88,8 +88,13 @@
     <string name="photo_import_send_to_ai">Send Photo to AI</string>
     <string name="photo_import_take_photo">Take Photo</string>
     <string name="photo_import_pick_image">Choose photo</string>
-    <string name="photo_import_how_it_works">The photo of your hand-drawn plan is read by an AI app such as Gemini.</string>
-    <string name="photo_import_after_sending">Copy the answer from the AI, come back, and press the button below.</string>
+    <string-array name="photo_import_steps">
+        <item>Photograph your hand-drawn plan</item>
+        <item>Choose an AI app such as Gemini and send</item>
+        <item>Copy the answer and come back here</item>
+        <item>Press Paste Answer to get the drawing</item>
+    </string-array>
+    <string name="photo_import_tip">Shoot from straight above so the numbers are readable. Instructions for the AI are written onto the photo for you. The photo is sent to the app you choose.</string>
     <string name="photo_import_another_photo">Start over</string>
     <string name="photo_import_no_camera">No camera app found</string>
     <string name="photo_import_paste_answer">Paste Answer</string>

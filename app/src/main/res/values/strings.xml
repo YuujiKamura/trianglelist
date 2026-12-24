@@ -222,8 +222,13 @@
     <string name="photo_import_send_to_ai">写真を AI に渡す</string>
     <string name="photo_import_take_photo">カメラで撮影</string>
     <string name="photo_import_pick_image">写真を選ぶ</string>
-    <string name="photo_import_how_it_works">手書きの展開図の写真を、Gemini などの AI アプリに渡して読み取ります。</string>
-    <string name="photo_import_after_sending">AI の答えをコピーして戻ったら、下のボタンを押してください。</string>
+    <string-array name="photo_import_steps">
+        <item>手書きの展開図を撮る</item>
+        <item>Gemini などの AI アプリを選んで、そのまま送信</item>
+        <item>AI の答えをコピーして、この画面に戻る</item>
+        <item>「答えを貼り付け」を押すと、図になる</item>
+    </string-array>
+    <string name="photo_import_tip">真上から、数字が読めるように撮ってください。AI への指示文は写真に自動で書き込みます。写真は選んだアプリに送られます。</string>
     <string name="photo_import_another_photo">やり直す</string>
     <string name="photo_import_no_camera">カメラのアプリが見つかりません</string>
     <string name="photo_import_paste_answer">答えを貼り付け</string>

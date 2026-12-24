@@ -96,6 +96,10 @@ class PhotoImportDialogTest {
             scenario.onActivity { dialog = act.openPhotoImport(state) { target } }
             settle()
             composeRule.onNodeWithText("置き換える").assertDoesNotExist()
+            val steps = act.resources.getStringArray(R.array.photo_import_steps)
+            assertEquals(4, steps.size)
+            steps.forEach { composeRule.onNodeWithText(it).assertExists() }
+            composeRule.onNodeWithText("✓").assertDoesNotExist()
             save(dialog, "photo-import-1-choice.png")
 
             composeRule.onNodeWithText("カメラで撮影").performClick()
@@ -115,6 +119,8 @@ class PhotoImportDialogTest {
             settle()
             composeRule.onNodeWithText("カメラで撮影").assertDoesNotExist()
             composeRule.onNodeWithText("答えを貼り付け").assertIsEnabled()
+            composeRule.onNodeWithText("✓").assertExists()
+            composeRule.onNodeWithText(steps[2]).assertExists()
             save(dialog, "photo-import-2-sent.png")
             composeRule.onNodeWithText("やり直す").performClick()
             settle()
