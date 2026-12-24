@@ -257,11 +257,16 @@ class Triangle : CycleShape, Cloneable<Triangle> {
     }
 
     /**
+     * A 辺の寸法を自分で書くか (画面・図面・配置の判定が共有する)。親の辺をそのまま使う三角形は、親の側に寸法があるので書かない。
+     * 親の有無は parentnumber と connectionSide で見る。mynumber は図面で開始番号・逆順の数字に変わる。node.a は、親が台形だと clone で落ち、
+     * 逆順にした一覧の先頭には前の親が残り、A 辺に台形が付いた三角形では子を指す。
+     * 段差は connectionSide (コード 3-10) か、列 17-19 で読んだ cParam_.type のどちらかに入る。
+     */
+    val showsSideA: Boolean get() = parentnumber < 1 || connectionSide !in 1..2 || cParam_.type != 0
+
+    /**
      * SoT 一本化 段3 寸法多態 (2026-06-15): 既存 WebPrimitiveRenderer.render(trilist) の三角形
      * 寸法ループを移植したもの。図形種別に依らない単一 emit ループを上位 (renderer) に許す。
-     * A 辺は親と共有していない時 (nodeA == null && node.a == null) または再接続 (connectionSide > 2)
-     * のとき出す。Triangle 子接続は Triangle 独自フィールド nodeA に親を保持し、Rectangle 親 trapTri は
-     * CycleShape 基底の node.a に親を保持する (継ぎ目が違う)。両方 null = 親共有なし → A 辺寸法 emit。
      * sokutenListVector はリスト全体の回転方向で、測点の角度計算に使用する。
      */
     /**
@@ -352,14 +357,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
         val placeC = dimensionPlacement(2)
         this.setLengthStr()
         val specs = mutableListOf<DimensionSpec>()
-        // connectionSide (コード 3-10) だけでなく connectionType_ (ConnParam.type) も見る:
-        // CSV ロード経路 (ConnParam コンストラクタ、Triangle.kt:383) は connectionSide に
-        // cParam.side (1 or 2 のみ) を入れ、type/lcr は connectionType_/connectionLCR_ に
-        // 別で持つ。connectionSide だけで判定すると二重断面/フロート接続の A 辺が
-        // 「未接続」扱いになり、寸法が消える (TriangleList.setDimsUnconnectedSideToOuter:338-341
-        // が既に同じ理由で connectionType_ も見る修正済み、emitA だけ漏れていた)。
-        val emitA = (nodeA == null && node.a == null) || connectionSide > 2 || connectionType_ > 0
-        if (emitA) specs.add(sideADimensionSpec())
+        if (showsSideA) specs.add(sideADimensionSpec())
         specs.add(DimensionSpec(1, strLengthB, placeB, placeB.angle, dim.horizontal.b, dim.vertical.b, dim.horizontal.b > 2))
         specs.add(DimensionSpec(2, strLengthC, placeC, placeC.angle, dim.horizontal.c, dim.vertical.c, dim.horizontal.c > 2))
 

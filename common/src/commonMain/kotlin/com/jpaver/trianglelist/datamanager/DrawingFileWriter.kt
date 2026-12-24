@@ -227,7 +227,7 @@ open class DrawingFileWriter {
      * 親が別の帯・別の用紙に載る時は、その帯だけで寸法が読めるように、これを足す。
      */
     protected fun buildSuppressedSideAPrims(tri: Triangle): List<DrawPrim> {
-        if (tri.mynumber == 1 || tri.connectionSide > 2) return emptyList()
+        if (tri.showsSideA) return emptyList()
         val (pca, pab, _) = xyPointXYTriple(tri)
         val (placeA, _, _) = layoutTriple(tri)
         val (la, _, _) = stringTriple(tri)
@@ -239,9 +239,6 @@ open class DrawingFileWriter {
      * 自動割り付けは区間ごとに、その区間を左から右へ置いたときの右向きを入れて図形を組む。
      */
     protected var viewRight: com.example.trilib.PointXY? = null
-
-    /** A 辺の寸法を書くか。親の辺をそのまま使う三角形は、親の側に寸法があるので書かない。 */
-    protected open fun showsSideA(tri: Triangle): Boolean = tri.mynumber == 1 || tri.connectionSide > 2
 
     protected open fun buildTrianglePrims(tri: Triangle): List<DrawPrim> {
         val (pca, pab, pbc) = xyPointXYTriple(tri)
@@ -261,7 +258,7 @@ open class DrawingFileWriter {
         }
 
         // 寸法値
-        if (showsSideA(tri))
+        if (tri.showsSideA)
             prims += dimTextPrim(placeA.verticalDxf, la, placeA.dimpoint, placeA.angle)
         prims += dimTextPrim(placeB.verticalDxf, lb, placeB.dimpoint, placeB.angle)
         prims += dimTextPrim(placeC.verticalDxf, lc, placeC.dimpoint, placeC.angle)

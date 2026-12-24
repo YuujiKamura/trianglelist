@@ -13,15 +13,12 @@ object MixedShapeInk {
         override var BLUE = 5 // 画面の番号丸の青 (MyView が色番号 5 を青で描く)
         override fun writeLine(p1: PointXY, p2: PointXY, color: Int, scale: Float) = Unit
 
-        /** 必ず親があるので、付け根の寸法は親の辺と違う時だけ書く (DxfFileWriter と同じ)。 */
-        override fun showsSideA(tri: Triangle) = tri.connectionSide > 2 || tri.cParam_.type != 0
-
         /**
          * 段差で付いた三角形の付け根の数字は、親の幅の数字と同じ線に並ぶ。親の側に出すと 1 つの数字に見えるので、
          * 自分の図形の中で、辺と番号丸に掛からない所へ置く。手で動かした数字はそのまま。置き方は図形に残さない (保存に入れない)。
          */
         private fun stepPrims(tri: Triangle): List<DrawPrim> {
-            if (!showsSideA(tri) || tri.dim.flag[0].isMovedByUser || tri.dim.horizontal.a > 2) return buildTrianglePrims(tri)
+            if (!tri.showsSideA || tri.dim.flag[0].isMovedByUser || tri.dim.horizontal.a > 2) return buildTrianglePrims(tri)
             val (vertical, slide) = tri.dimVertical to tri.dimSlide
             try {
                 val best = listOf(1, 3).flatMap { v -> (-8..8).map { v to it } }.minBy { (v, s) ->

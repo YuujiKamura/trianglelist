@@ -263,7 +263,7 @@ internal fun changedLabels(before: TriangleList, after: TriangleList): Map<Int, 
         compare(t.dimLift, old.dimLift)
         if (t.pointnumber.lengthTo(old.pointnumber) > 0.5 ||
             !t.pointNumberLeaderTip.contentEquals(old.pointNumberLeaderTip)) changed.add(-1)
-        if (t.mynumber != 1 && t.connectionSide <= 2 && t.cParam_.type == 0) changed.remove(0)
+        if (!t.showsSideA) changed.remove(0)
         if (changed.isNotEmpty()) put(t.mynumber, changed)
     }
 }

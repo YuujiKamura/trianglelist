@@ -351,11 +351,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
     private var prepared: Prepared? = null
 
-    /** 台形から先の三角形の写し。必ず親があるので、番号が 1 (逆順) でも A 辺の寸法は段差の時だけ書く。 */
+    /** 台形から先の三角形の写し。 */
     private var mixedChildren: List<Triangle> = emptyList()
-
-    override fun showsSideA(tri: Triangle) =
-        if (mixedChildren.any { it === tri }) tri.connectionSide > 2 || tri.cParam_.type != 0 else super.showsSideA(tri)
 
     /** 帯に切らない台形の図を紙面で回す角度 (度)。台形が無いか、三角形の路線として切る時は null。 */
     private var mixedTwist: Double? = null

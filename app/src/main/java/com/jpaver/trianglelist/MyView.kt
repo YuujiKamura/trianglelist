@@ -959,7 +959,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
         paintDim.color = if (changed?.contains(0) == true) previewGreen else normal
 
         // 寸法
-        if(tri.mynumber == 1 || tri.connectionSide > 2 || tri.cParam_.type != 0 )
+        if(tri.showsSideA)
             drawDigits( canvas, la, makePath(placeA), placeA.offsetH, placeA.offsetV, paintDim, margin )
         paintDim.color = if (changed?.contains(1) == true) previewGreen else normal
         drawDigits( canvas, lb, makePath(placeB), placeB.offsetH, placeB.offsetV, paintDim, margin )
