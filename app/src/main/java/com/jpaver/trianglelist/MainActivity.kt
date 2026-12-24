@@ -160,6 +160,8 @@ class MainActivity : AppCompatActivity(),
     val PRIVATE_FILENAME_DXF = "privateTrilist.dxf"
 
     var isViewAttached = false
+    private var isWindowReady = false
+    private var pendingIncomingIntent: Intent? = null
 
     var isCSVsavedToPrivate = false
 
@@ -651,8 +653,14 @@ class MainActivity : AppCompatActivity(),
                 android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         }
 
-        // 共有インテントからのCSV受信を処理
-        handleIncomingIntent(intent)
+        // 新規起動時の共有インテントからのCSV受信は、View・タイトル・スピナー初期化後の onAttachedToWindow で処理する。
+        // 画面再生成 (savedInstanceState != null) や履歴からの再起動では同じ intent が再配達されるため無視する。
+        if (savedInstanceState == null &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 &&
+            extractIncomingCsvUri(intent) != null
+        ) {
+            pendingIncomingIntent = intent
+        }
         Log.d("MainActivityLifeCycle", "setContentView")
 
         myview = findViewById(R.id.my_view)//bMyView.myView
@@ -697,7 +705,13 @@ class MainActivity : AppCompatActivity(),
         loadTitleParameters()
 
         initSpinner(connectionChoices()) // 選択肢を入れ直すと選択が消えるので、図面を読む前に
-        resumeCSV()
+        val openedFromIntent = pendingIncomingIntent?.let { incoming ->
+            pendingIncomingIntent = null
+            handleIncomingIntent(incoming)
+        } == true
+        if (!openedFromIntent) {
+            resumeCSV()
+        }
         setTitles()
 
         pendingSaveAfterRestore?.let { (uri, format) ->
@@ -712,6 +726,7 @@ class MainActivity : AppCompatActivity(),
         setEditNameAdapter(sNumberList)
         setEditorTableTextWatcher()
 
+        isWindowReady = true
         isViewAttached = true
         Log.d("MainActivity", "OnAttachedToWindow Process Done.")
 
@@ -4038,6 +4053,8 @@ class MainActivity : AppCompatActivity(),
         val dedlist = CsvCodec.buildDeductions(doc, viewscale)
 
         if (!restoring) {
+            // 置き換え前に現在の図面（未保存の編集を含む）を控えへ退避する
+            if (session.isRestored) flushAutosave()
             CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
         }
 
@@ -4056,6 +4073,8 @@ class MainActivity : AppCompatActivity(),
         }
         // 読み込み直後に 1 回書いて基準 (lastSavedCsv) を確定させる。
         // これが無いと最初の requestAutosave で必ず「変わった」と判定される。
+        session.isRestored = true
+        session.protectOriginalCsv = false
         isCSVsavedToPrivate = false
         flushAutosave()
         return true
@@ -4230,41 +4249,51 @@ class MainActivity : AppCompatActivity(),
 
     // ---------------------------------------------
     // Share / View インテントで渡された CSV の読み込み処理
-    private fun handleIncomingIntent(incoming: Intent?) {
-        incoming ?: return
-        when (incoming.action) {
-            Intent.ACTION_SEND -> {
-                val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                }
-                uri?.let { processCsvUri(it) }
+    private fun extractIncomingCsvUri(incoming: Intent?): Uri? {
+        incoming ?: return null
+        return when (incoming.action) {
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             }
-            Intent.ACTION_VIEW -> {
-                incoming.data?.let { processCsvUri(it) }
-            }
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> incoming.data
+            else -> null
         }
     }
 
-    private fun processCsvUri(uri: Uri) {
+    private fun handleIncomingIntent(incoming: Intent?): Boolean {
+        val uri = extractIncomingCsvUri(incoming) ?: return false
+        return processCsvUri(uri)
+    }
+
+    private fun processCsvUri(uri: Uri): Boolean {
         // CSV ファイル以外は無視
         val fileName = getFileName(uri)
-        if (!fileName.endsWith(".csv", ignoreCase = true)) return
+        if (!fileName.endsWith(".csv", ignoreCase = true)) return false
+        var loaded = false
         try {
             loadFileWithEncoding(uri) { reader ->
-                parseCSV(reader)
-                setTitles()
+                if (parseCSV(reader)) {
+                    setTitles()
+                    loaded = true
+                }
             }
         } catch (e: IOException) {
             e.printStackTrace()
         }
+        return loaded
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIncomingIntent(intent)
+        setIntent(intent)
+        if (isWindowReady) {
+            handleIncomingIntent(intent)
+        } else if (extractIncomingCsvUri(intent) != null) {
+            pendingIncomingIntent = intent
+        }
     }
     // ---------------------------------------------
 

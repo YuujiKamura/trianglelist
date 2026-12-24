@@ -38,6 +38,7 @@
         <activity
             android:name="com.jpaver.trianglelist.MainActivity"
             android:configChanges="orientation|screenSize"
+            android:launchMode="singleTask"
             android:exported="true">
             <!-- Main launcher intent filter -->
             <intent-filter>
