@@ -6,7 +6,6 @@ import com.jpaver.trianglelist.viewmodel.formattedString
 import com.jpaver.trianglelist.viewmodel.InputParameter
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.roundToInt
 
 class Rectangle(
     height: Double,  // 垂線方向の延長 (旧 length)
@@ -364,10 +363,7 @@ class Rectangle(
         )
     }
 
-    override fun getArea(): Float {
-        val area = kotlin.math.abs(signedArea()).toFloat()
-        return (area * 100f).roundToInt() / 100f
-    }
+    override fun getArea(): Float = trapezoidArea(widthA, widthB, height)
 
     fun rotateBy(center: PointXY, degrees: Float) {
         if (nodeA != null) return
