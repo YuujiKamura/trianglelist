@@ -554,16 +554,37 @@ class MainActivityDesktopJourneyTest {
                         if (isNumericKbVisible(dialog)) {
                             canvas.drawRect(0f, 1423f, actDecor.width.toFloat(), 2205f, kbBgPaint)
                             canvas.drawRect(0f, 1423f, actDecor.width.toFloat(), 1513f, kbBarPaint)
-                            // Top Gboard-style icon strip (grid, clipboard, palette, settings, mic)
+                            // Top Gboard-style icon strip: 4 rounded squares, clipboard, translate, gear, mic with slash
+                            val topCy = 1468f
                             for (r in 0..1) {
                                 for (c in 0..1) {
-                                    canvas.drawCircle(68f + c * 16f, 1460f + r * 16f, 4f, kbIconPaint)
+                                    val rx = 74f + c * 18f
+                                    val ry = topCy - 16f + r * 18f
+                                    canvas.drawRoundRect(android.graphics.RectF(rx, ry, rx + 13f, ry + 13f), 3.5f, 3.5f, kbIconPaint)
                                 }
                             }
-                            canvas.drawRect(290f, 1452f, 318f, 1484f, kbIconPaint)
-                            canvas.drawCircle(520f, 1468f, 15f, kbIconPaint)
-                            canvas.drawCircle(736f, 1468f, 14f, kbIconPaint)
-                            canvas.drawRoundRect(android.graphics.RectF(980f, 1450f, 996f, 1474f), 8f, 8f, kbIconPaint)
+                            // Clipboard
+                            canvas.drawRoundRect(android.graphics.RectF(286f, topCy - 14f, 316f, topCy + 18f), 4f, 4f, kbIconPaint)
+                            canvas.drawRoundRect(android.graphics.RectF(295f, topCy - 19f, 307f, topCy - 11f), 2f, 2f, kbIconPaint)
+                            // Translate (two overlapping rounded squares)
+                            canvas.drawRoundRect(android.graphics.RectF(492f, topCy - 16f, 514f, topCy + 6f), 4f, 4f, kbIconPaint)
+                            canvas.drawRoundRect(android.graphics.RectF(508f, topCy - 4f, 530f, topCy + 18f), 4f, 4f, kbIconPaint)
+                            // Gear (circle + 8 radial teeth)
+                            val gearCx = 720f
+                            canvas.drawCircle(gearCx, topCy, 9f, kbIconPaint)
+                            for (i in 0 until 8) {
+                                val ang = i * Math.PI / 4.0
+                                val cos = kotlin.math.cos(ang).toFloat()
+                                val sin = kotlin.math.sin(ang).toFloat()
+                                canvas.drawLine(gearCx + cos * 11f, topCy + sin * 11f, gearCx + cos * 16f, topCy + sin * 16f, kbIconPaint)
+                            }
+                            // Mic with diagonal slash
+                            val micCx = 990f
+                            canvas.drawRoundRect(android.graphics.RectF(micCx - 7f, topCy - 18f, micCx + 7f, topCy + 2f), 7f, 7f, kbIconPaint)
+                            canvas.drawArc(android.graphics.RectF(micCx - 13f, topCy - 6f, micCx + 13f, topCy + 10f), 0f, 180f, false, kbIconPaint)
+                            canvas.drawLine(micCx, topCy + 10f, micCx, topCy + 18f, kbIconPaint)
+                            canvas.drawLine(micCx - 16f, topCy - 16f, micCx + 16f, topCy + 16f, kbIconPaint)
+
                             val padX = 14f
                             val padY = 12f
                             val cellW = actDecor.width / 4f
@@ -582,7 +603,18 @@ class MainActivityDesktopJourneyTest {
                                 }
                             }
                             canvas.drawText("⌄", 110f, 2170f, kbTextPaint)
-                            canvas.drawRect(950f, 2145f, 996f, 2175f, kbIconPaint)
+                            // Bottom-right small keyboard icon
+                            val kbIx = 954f
+                            val kbIy = 2144f
+                            canvas.drawRoundRect(android.graphics.RectF(kbIx, kbIy, kbIx + 46f, kbIy + 32f), 5f, 5f, kbIconPaint)
+                            for (kr in 0..1) {
+                                for (kc in 0..3) {
+                                    val kx = kbIx + 7f + kc * 9f
+                                    val ky = kbIy + 7f + kr * 8f
+                                    canvas.drawRect(kx, ky, kx + 5f, ky + 4f, kbIconPaint)
+                                }
+                            }
+                            canvas.drawLine(kbIx + 11f, kbIy + 25f, kbIx + 35f, kbIy + 25f, kbIconPaint)
                         }
                         val tDiff0 = System.nanoTime()
                         lastDrawNs = tDiff0 - tDraw0
@@ -718,19 +750,18 @@ class MainActivityDesktopJourneyTest {
                                     dialog?.dismiss()
                                     imm.hideSoftInputFromWindow((dialog?.window?.decorView ?: activity.window.decorView).windowToken, 0)
                                     activity.window.decorView.clearFocus()
-                                    org.robolectric.shadows.ShadowChoreographer.setPaused(false)
-                                    val recreated = runCatching {
-                                        scenario.recreate()
-                                        scenario.onActivity { act ->
-                                            liveActivity = act
-                                            applySysInsets(act)
-                                        }
-                                    }.isSuccess
-                                    if (!recreated) {
-                                        activity.onDialogNegativeClick(null)
+                                    if (activity.deductionMode) {
+                                        activity.fab_deduction.performClick()
                                     }
+                                    val mv = activity.findViewById<MyView>(R.id.my_view)
+                                    if (mv != null && mv.isDebug_) {
+                                        activity.findViewById<android.view.View>(R.id.fab_debug)?.performClick()
+                                    }
+                                    activity.onDialogNegativeClick(null)
+                                    activity.fab_undo.backgroundTintList = activity.getColorStateList(R.color.colorAccent)
+                                    activity.findViewById<android.widget.Spinner>(R.id.editParentConnect2)?.setSelection(0)
+                                    activity.findViewById<android.widget.Spinner>(R.id.editParentConnect1)?.setSelection(0)
                                     looper.idleFor(50, TimeUnit.MILLISECONDS)
-                                    org.robolectric.shadows.ShadowChoreographer.setPaused(true)
                                 }
                                 WindowAction.Enter -> {
                                     val focused = (dialog?.currentFocus ?: activity.currentFocus)
@@ -1074,6 +1105,59 @@ class MainActivityDesktopJourneyTest {
                     activity.findViewById<MyView>(R.id.my_view).trianglelist.size())
             }
             onView(isRoot()).captureRoboImage(File(artifacts, "05-recreated.png").path)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "ja-rJP-w384dp-h832dp-notround-night-450dpi")
+    fun resetRestoresInitialStateAndButtonsRemainResponsive() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val looper = shadowOf(Looper.getMainLooper())
+            lateinit var act: MainActivity
+            scenario.onActivity {
+                act = it
+                val sysInsets = android.view.WindowInsets.Builder()
+                    .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, 89, 0, 0))
+                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, 135))
+                    .build()
+                act.window.decorView.dispatchApplyWindowInsets(sysInsets)
+                act.window.decorView.requestLayout()
+            }
+            looper.idleFor(50, TimeUnit.MILLISECONDS)
+
+            // Dirty state: add triangle, rotate, enable debug, toggle deduction
+            UiOperationScore.play(act, UiOperationScore.parse("add 1 B 6.0 6.0")) {}
+            act.fab_rot_l.performClick()
+            act.findViewById<android.view.View>(R.id.fab_debug).performClick()
+            act.fab_deduction.performClick()
+            looper.idleFor(50, TimeUnit.MILLISECONDS)
+
+            // Reset to clean state without scenario.recreate()
+            val mv = act.findViewById<MyView>(R.id.my_view)
+            if (act.deductionMode) act.fab_deduction.performClick()
+            if (mv != null && mv.isDebug_) act.findViewById<android.view.View>(R.id.fab_debug).performClick()
+            act.onDialogNegativeClick(null)
+            act.fab_undo.backgroundTintList = act.getColorStateList(R.color.colorAccent)
+            act.findViewById<android.widget.Spinner>(R.id.editParentConnect2)?.setSelection(0)
+            act.findViewById<android.widget.Spinner>(R.id.editParentConnect1)?.setSelection(0)
+            looper.idleFor(50, TimeUnit.MILLISECONDS)
+
+            assertEquals(1, act.trianglelist.size())
+            assertEquals(0, act.findViewById<android.widget.Spinner>(R.id.editParentConnect2).selectedItemPosition)
+            assertEquals(act.getColorStateList(R.color.colorAccent), act.fab_undo.backgroundTintList)
+
+            // Verify buttons still respond after reset
+            val angleBefore = act.trianglelist.getBy(1).angle
+            act.fab_rot_l.performClick()
+            assertTrue("rot_l should work after reset", act.trianglelist.getBy(1).angle != angleBefore)
+            act.findViewById<android.view.View>(R.id.fab_debug).performClick()
+            assertTrue("debug should toggle on after reset", mv.isDebug_)
+            act.fab_deduction.performClick()
+            assertTrue("deduction should toggle on after reset", act.deductionMode)
+            act.findViewById<android.view.View>(R.id.fab_output).performClick()
+            looper.idleFor(50, TimeUnit.MILLISECONDS)
+            assertTrue("output dialog should open after reset", ShadowAlertDialog.getLatestDialog()?.isShowing == true)
+            ShadowAlertDialog.getLatestDialog()?.dismiss()
         }
     }
 
