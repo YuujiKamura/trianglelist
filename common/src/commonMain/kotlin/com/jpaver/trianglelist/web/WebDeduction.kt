@@ -2,7 +2,10 @@ package com.jpaver.trianglelist.web
 
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.datamanager.CsvCodec
+import com.jpaver.trianglelist.datamanager.MixedShapes
 import com.jpaver.trianglelist.editmodel.Deduction
+import com.jpaver.trianglelist.editmodel.flagOn
+import com.jpaver.trianglelist.editmodel.under
 import com.jpaver.trianglelist.viewmodel.InputParameter
 
 /**
@@ -11,7 +14,7 @@ import com.jpaver.trianglelist.viewmodel.InputParameter
  *
  * 正はアプリの実コード:
  * - 配置: MainActivity.addDeductionBy:1752 → flagDeduction:1773-1820
- *   (タップ位置がカーソル / 形状自動判定 b>0→Box / 親 = trilist.isCollide / ded.flag(parent))
+ *   (タップ位置がカーソル / 形状自動判定 b>0→Box / 親 = 乗っている図形 (under) / ded.flagOn(parent))
  * - 検証: MainActivity.validDeduction:1190-1202 (名前非空、a>=0.1、Box は b>=0.1)
  * - CSV 書式: MainActivity.writeCSV:2790-2797 の 13 列。point/pointFlag は
  *   `scale(1/viewscale, -1/viewscale)` で Y 反転して書く (web は viewscale=1)
@@ -34,19 +37,20 @@ object WebDeduction {
         // flagDeduction:1775 — (0,0) は「先に位置をタップしてから」の拒否
         if (x == 0f && y == 0f) return ""
 
-        val trilist = WebCsvReader.read(csv)
+        val doc = CsvCodec.parse(csv)
+        val trilist = CsvCodec.build(doc)
         // 形状の自動判定 (1778-1779)
         val type = if (lenY > 0f) "Box" else "Circle"
         // アプリの ded はビュー空間 (y 下向き)。モデル座標 → ビュー座標 (viewscale=1)
         val pointView = PointXY(x, -y)
-        // 親三角形の判定 (1782-1789): isCollide はモデル座標 = point.scale(1,-1)
-        val pn = trilist.isCollide(PointXY(x, y))
+        // 乗っている図形。台形と、台形から先の三角形も見る
+        val parent = (trilist.trilist + MixedShapes.of(doc, trilist).all).under(PointXY(x, y))
 
         val ded = Deduction(
-            InputParameter(name, type, num, lenX, lenY, 0f, pn, CsvCodec.typeToInt(type), pointView, PointXY(0f, 0f))
+            InputParameter(name, type, num, lenX, lenY, 0f, parent?.mynumber ?: 0, CsvCodec.typeToInt(type), pointView, PointXY(0f, 0f))
         )
         // 旗揚げ位置と角度 (1793-1805): 親の未接続辺上の点 + その辺の角度
-        if (pn != 0) ded.flag(trilist.getBy(pn))
+        parent?.let { ded.flagOn(it, 1f) }
 
         return serializeDeduction(ded)
     }

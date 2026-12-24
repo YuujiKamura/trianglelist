@@ -66,10 +66,8 @@ class DeductionList : EditList<Deduction>() {
         }
     }
 
-    override fun getArea(): Float {
-        return dedlist_.filter { it.overlap_to != 0 }
-            .map { it.getArea() }.sum()
-    }
+    /** 引く面積。表に載る控除は全部引く (図形の外に置いたものも。計算書・題名・図面で同じ)。 */
+    override fun getArea(): Float = dedlist_.sumOf { it.getArea().toDouble() }.toFloat()
 
     override fun addCurrent(num: Int): Int {
         current = current + num

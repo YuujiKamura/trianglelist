@@ -67,6 +67,9 @@ import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
+import com.jpaver.trianglelist.editmodel.flagOn
+import com.jpaver.trianglelist.editmodel.placeInModel
+import com.jpaver.trianglelist.editmodel.under
 import com.jpaver.trianglelist.fragment.MyDialogFragment
 import com.jpaver.trianglelist.viewmodel.CustomTextWatcher
 import com.jpaver.trianglelist.viewmodel.DeductionNameTextWatcher
@@ -2761,13 +2764,11 @@ class MainActivity : AppCompatActivity(),
             return false
         }
 
-        // 所属する三角形の判定処理
         val ded = flagDeduction(params)
         if( ded == null ) return false
         myDeductionList.add( ded.clone() )
 
         myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
-        myview.trianglelist.dedmapping(myDeductionList, -1)
         refreshPaperPlacementIfVisible()
         lastParams = params
 
@@ -2784,42 +2785,12 @@ class MainActivity : AppCompatActivity(),
         if( params.b > 0f ) params.type = "Box"
         else params.type = "Circle"
 
-        // 所属する三角形の判定処理
-        params.pn = myview.trianglelist.isCollide(
-            params.point.scale(
-                PointXY(
-                    1f,
-                    -1f
-                )
-            )
-        )
+        // 乗っている図形。台形と、台形から先の三角形も見る
+        val parent = (trianglelist.trilist + mixedShapes().all).under(Deduction(params).placeInModel(viewscale))
+        params.pn = parent?.mynumber ?: 0
 
         val ded = Deduction(params)
-
-        if (params.pn != 0) {
-            Log.d(
-                "Deduction",
-                "ptri dedcount" + myview.trianglelist.get(params.pn).dedcount
-            )
-
-            val trilistinview = myview.trianglelist
-            val parent = trilistinview.get(params.pn)
-            Log.d("Deduction", "parent:" + parent.toString() )
-            Log.d("Deduction", "params.point:  " + params.point.x + ", " + params.point.y)
-            Log.d("Deduction", "params.pointF: " + params.pointflag.x + ", " + params.pointflag.y)
-
-            ded.flag(parent)
-
-            //ビュー空間からモデル空間にする際にY軸を反転する。そこからビュー空間に戻すためにさらにもう一度Y軸反転をかけている。
-            //これいらないのでは・・Deductionの管理をビュー空間ベースからモデル空間にすれば
-/*                params.ptF = parent.pointUnconnectedSide(
-                params.pt.scale(1f,-1f),
-                1f,
-                -1f,
-                PointXY(0f, 0f),
-                0.9f
-            )*/
-        }
+        parent?.let { ded.flagOn(it, viewscale) }
 
         return ded
         //return params
@@ -2859,7 +2830,6 @@ class MainActivity : AppCompatActivity(),
                 //return false
             }
         }
-        myview.trianglelist.dedmapping(myDeductionList, -1)
         return true
     }
 

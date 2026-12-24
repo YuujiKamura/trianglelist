@@ -2,7 +2,6 @@ package com.jpaver.trianglelist.editmodel
 
 import com.jpaver.trianglelist.Bounds
 import com.jpaver.trianglelist.viewmodel.TextScaleCalculator
-import com.jpaver.trianglelist.angleUnconnectedSide
 import com.jpaver.trianglelist.getChainedLengthOrZero
 import com.jpaver.trianglelist.getTapLength
 import com.jpaver.trianglelist.myName_
@@ -967,33 +966,6 @@ open class TriangleList : EditList<Triangle> {
             if (trilist[i].isCollide(tapP)) return i + 1.also { lastTapCollideNum_ = it }
         }
         return 0
-    }
-
-    fun dedmapping(dedlist: DeductionList, axisY: Int) {
-        // トライアングルリストのdedcountをリセット
-        trilist.forEach { it.dedcount = 0f }
-
-        // Deductionオブジェクトごとに処理
-        dedlist.dedlist_.forEachIndexed { _, deduction ->
-            processDeduction(deduction, axisY)
-        }
-    }
-
-    private fun processDeduction(deduction: Deduction, axisY: Int) {
-        trilist.forEach { tri ->
-            // スケールされた点での衝突判定
-            val isCol = tri.isCollide(deduction.point.scale(
-                com.example.trilib.PointXY(
-                    1f,
-                    axisY.toFloat()
-                )
-            ))
-            if (isCol) {
-                tri.dedcount++
-                deduction.overlap_to = tri.mynumber
-                deduction.shapeAngle = tri.angleUnconnectedSide().toDouble()
-            }
-        }
     }
 
     fun getTapIndexArray(tapP: com.example.trilib.PointXY): IntArray {

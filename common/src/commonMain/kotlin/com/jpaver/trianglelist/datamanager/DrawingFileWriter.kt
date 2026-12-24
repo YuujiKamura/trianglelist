@@ -14,6 +14,8 @@ import com.jpaver.trianglelist.label.DimensionPlacement
 import com.jpaver.trianglelist.viewmodel.TitleParamStr
 import com.jpaver.trianglelist.viewmodel.formattedString
 import com.jpaver.trianglelist.editmodel.isCollide
+import com.jpaver.trianglelist.editmodel.ownerOf
+import com.jpaver.trianglelist.editmodel.placeInModel
 import com.jpaver.trianglelist.sharedSideInside
 
 open class DrawingFileWriter {
@@ -651,23 +653,20 @@ open class DrawingFileWriter {
         return prims
     }
 
-    fun calculateAndSetZumenAreaText(shapes: List<CycleShape>, deductions: List<Deduction>) {
-        val shapeMap = shapes.associateBy { it.mynumber }
+    /** [deductions] は [viewscale] 倍・下向き、[shapes] は実寸。 */
+    fun calculateAndSetZumenAreaText(shapes: List<CycleShape>, deductions: DeductionList, viewscale: Float) {
         val colorNetAreas = FloatArray(5) { 0f }
         for (shape in shapes) {
             val color = shape.mycolor.coerceIn(0, 4)
             colorNetAreas[color] += shape.getArea()
         }
-        for (ded in deductions) {
-            if (ded.overlap_to != 0) {
-                val parentShape = shapeMap[ded.overlap_to]
-                val color = parentShape?.mycolor?.coerceIn(0, 4) ?: 4
-                colorNetAreas[color] -= ded.getArea()
-            }
+        for (ded in deductions.dedlist_) {
+            val color = shapes.ownerOf(ded.placeInModel(viewscale))?.mycolor?.coerceIn(0, 4) ?: 4
+            colorNetAreas[color] -= ded.getArea()
         }
         
-        val totalArea = shapes.sumOf { it.getArea().toDouble() } - deductions.filter { it.overlap_to != 0 }.sumOf { it.getArea().toDouble() }
-        val totalAreaFloat = maxOf(0f, totalArea.toFloat())
+        val totalArea = shapes.sumOf { it.getArea().toDouble() } - deductions.getArea()
+        val totalAreaFloat = totalArea.toFloat()
         
         val colorOrder = listOf(0, 3, 2, 4, 1)
         val colorAbstractCodes = mapOf(
@@ -695,13 +694,13 @@ open class DrawingFileWriter {
         
         zumenAreaSegments.clear()
         
-        val activeColors = colorOrder.filter { colorNetAreas[it] > 0f }
+        val activeColors = colorOrder.filter { kotlin.math.abs(colorNetAreas[it]) >= 0.005f }
         if (activeColors.size <= 1) {
             zumenAreaSegments.add(AreaSegment("面積: A=${formatArea(totalAreaFloat)}㎡", WHITE))
         } else {
             zumenAreaSegments.add(AreaSegment("面積: A=${formatArea(totalAreaFloat)}㎡ (", WHITE))
             for ((idx, c) in activeColors.withIndex()) {
-                val area = maxOf(0f, colorNetAreas[c])
+                val area = colorNetAreas[c]
                 val colorCode = colorAbstractCodes[c] ?: WHITE
                 zumenAreaSegments.add(AreaSegment("■:", colorCode))
                 val suffix = if (idx == activeColors.lastIndex) "${formatArea(area)}㎡)" else "${formatArea(area)}㎡, "
@@ -964,7 +963,7 @@ open class DrawingFileWriter {
             com.example.trilib.PointXY(baseX, mutable_baseY), WHITE, textsize, 1, 1, 0.0, scale)
 
         val totalArea = trilist_.getArea() + traps_.sumOf { it.getArea().toDouble() } + trapTris_.sumOf { it.getArea().toDouble() } - dedlist_.getArea()
-        val totalAreaFloat = maxOf(0.0, totalArea).toFloat()
+        val totalAreaFloat = totalArea.toFloat()
 
         writeTextHV(
             totalAreaFloat.formattedString(2),

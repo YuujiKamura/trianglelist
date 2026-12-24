@@ -126,7 +126,6 @@ class Triangle : CycleShape, Cloneable<Triangle> {
      * TriangleList.recoverState がこの差分を復元に使う。
      */
     var restoredAngleInLocal_: Float? = null
-    var dedcount = 0f
     var strLengthA = ""
     var strLengthB = ""
     var strLengthC = ""

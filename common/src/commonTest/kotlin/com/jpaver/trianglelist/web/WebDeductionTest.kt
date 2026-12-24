@@ -37,7 +37,7 @@ class WebDeductionTest {
         assertEquals("Deduction", c[0])
         assertEquals("1", c[1])
         assertEquals("仕切弁", c[2])
-        assertEquals("1", c[5]) // pn = isCollide → 三角形 1
+        assertEquals("1", c[5]) // 乗っている図形 = 三角形 1
         assertEquals("Circle", c[6]) // 寸法2 = 0 → 円 (MainActivity:1778-1779)
         // 位置はクリック点そのまま (モデル座標で書き戻る = Y 反転が往復で消える)
         assertEquals(cx.toDouble(), c[8].toDouble(), 1e-4)

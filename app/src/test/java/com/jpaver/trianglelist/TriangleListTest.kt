@@ -12,6 +12,8 @@ import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.control_rotate
 import com.jpaver.trianglelist.editmodel.hasChildIn
 import com.jpaver.trianglelist.editmodel.isCollide
+import com.jpaver.trianglelist.editmodel.placeInModel
+import com.jpaver.trianglelist.editmodel.under
 import com.jpaver.trianglelist.editmodel.reset
 import com.jpaver.trianglelist.editmodel.resetByParent
 import com.jpaver.trianglelist.editmodel.resetElegant
@@ -103,9 +105,8 @@ class TriangleListTest {
             PointXY(0f, 0f)
         ) )
 
-        trilist.dedmapping(dedlist, -1)
-        assertEquals( 1, dedlist[1].overlap_to )
-        assertEquals( 2, dedlist[2].overlap_to )
+        assertEquals( 1, trilist.trilist.under( dedlist[1].placeInModel(1f) )?.mynumber )
+        assertEquals( 2, trilist.trilist.under( dedlist[2].placeInModel(1f) )?.mynumber )
 
     }
 

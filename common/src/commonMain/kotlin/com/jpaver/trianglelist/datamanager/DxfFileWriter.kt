@@ -201,8 +201,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         work.add(ExportWork.COPY, copied)
 
         val shapes = trilist_.trilist + traps_ + trapTris_
-        val deductions = dedlist_.dedlist_
-        work.time(ExportWork.AREA) { calculateAndSetZumenAreaText(shapes, deductions) }
+        work.time(ExportWork.AREA) { calculateAndSetZumenAreaText(shapes, dedlist_, viewscale_) }
 
         val children = trapTris_.mapIndexed { i, t -> t.clone().also { it.mynumber = trilistNumbered.size() + traps_.size + i + 1 } }
         mixedChildren = children
@@ -1057,7 +1056,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         fun sum(label: String, area: Float) = listOf(label, "", "", "", number(area))
         val sections = parts.mapIndexed { i, part ->
             val subtotal = sum("${zumeninfo.mSyoukei_.trim().ifEmpty { "小計" }}(${i + 1})", part.area)
-            val grand = sum(zumeninfo.mGoukei_.trim().ifEmpty { "合計" }, maxOf(0.0, total).toFloat())
+            val grand = sum(zumeninfo.mGoukei_.trim().ifEmpty { "合計" }, total.toFloat())
             AreaTable.Section(part.header, part.rows, subtotal, part.color, grand.takeIf { i == parts.lastIndex })
         }
         return AreaTable.paginate(sections, grid.columns.map { it.capacity }).map { AreaTable.prims(it, grid) }
@@ -2499,8 +2498,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         dxfEntity.setActiveLayer(activeLayer)
 
         val shapes = trilist_.trilist + traps_ + trapTris_
-        val deductions = dedlist_.dedlist_
-        calculateAndSetZumenAreaText(shapes, deductions)
+        calculateAndSetZumenAreaText(shapes, dedlist_, viewscale_)
 
         writeDrawingFrame(textsize = textscale_)
         writeTopTitle(textsize = textscale_)
