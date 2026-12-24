@@ -39,9 +39,13 @@ data class PaperOutputForm(
         }
 
     companion object {
+        /** CAD 製図基準 (国土交通省 令和7年12月) 1-5-11 の文字の高さ (紙面 mm)。 */
+        val standardTextSizes: List<Float> =
+            listOf(DrawingConventions().minimumDimensionTextMm) + TextSizePolicy.PAPER_MM_LADDER
+
         /** 寸法文字の選択肢: 自動 (null)、書き出しの下限から用紙向けの段。 */
         val textSizeChoices: List<Float?> =
-            listOf<Float?>(null) + (listOf(DrawingConventions().minimumDimensionTextMm) + TextSizePolicy.PAPER_MM_LADDER)
+            listOf<Float?>(null) + standardTextSizes
                 .distinct().sorted()
 
         /**
@@ -49,10 +53,14 @@ data class PaperOutputForm(
          * 段は CAD 製図基準 (国土交通省 令和7年12月) 1-5-11 の 1.8〜20 mm。段に無い値からは隣の段へ寄せる。
          */
         fun stepTextSizeMm(currentMm: Float, increase: Boolean): Float? {
-            val sizes = textSizeChoices.filterNotNull()
+            val sizes = standardTextSizes
             return if (increase) sizes.firstOrNull { it > currentMm + 0.001f }
             else sizes.lastOrNull { it < currentMm - 0.001f }
         }
+
+        /** [mm] 以上でいちばん小さい段。最大の段を超えるなら最大の段。自動の寸法文字の大きさに使う。 */
+        fun roundUpTextSizeMm(mm: Float): Float =
+            standardTextSizes.firstOrNull { it >= mm - 0.01f } ?: standardTextSizes.last()
 
         /** 縮尺の選択肢: 自動 (null) + 標準縮尺分母。 */
         val scaleChoices: List<Double?> = listOf<Double?>(null) + PaperLayoutPlanner.STANDARD_SCALES

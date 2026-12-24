@@ -68,6 +68,16 @@ class PaperOutputFormTest {
         assertNull(PaperOutputForm.stepTextSizeMm(30f, increase = true))
     }
 
+    /** 自動で多段にする時に詳細帯で試す文字高も CAD 製図基準の段だけを使う。大きい順、通常の文字高より大きいものだけ。 */
+    @Test
+    fun detailBandTextSizes_areStandardSizes() {
+        val c = DrawingConventions()
+        assertEquals(listOf(3.5f, 2.5f), c.detailBandTextSizesMm(1.8f))
+        assertEquals(listOf(3.5f), c.detailBandTextSizesMm(2.5f))
+        assertEquals(emptyList(), c.detailBandTextSizesMm(3.5f))
+        assertEquals(emptyList(), c.copy(preferredDetailBandTextMm = null).detailBandTextSizesMm(1.8f))
+    }
+
     /** 選択肢にない値 (CSV で指定した 3.0 mm など) を持つ図面は、その値も選べるようにする。 */
     @Test
     fun textSizeChoices_includeTheCurrentValue() {

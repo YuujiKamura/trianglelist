@@ -216,7 +216,13 @@ internal object RouteSimpleLayout {
         gapMm: Double,
         scales: List<Double>,
     ): List<List<Pair<Band, Double>>> {
-        val cuts = (1 until vertices.size).map { split ->
+        // 帯の両端の距離が、いちばん小さい縮尺でも用紙の対角線を超える切れ目は、どの向きでも収まらない。
+        // 全頂点を回す前に除く (残すと三角形の数の二乗で伸びる)。
+        val reach = kotlin.math.hypot(area.right - area.left, area.top - area.bottom) * (scales.maxOrNull() ?: return emptyList()) / 1000
+        fun tooLong(range: IntRange) = vertices[range.first][0].lengthTo(vertices[range.last][0]) > reach
+        val cuts = (1 until vertices.size).filterNot {
+            tooLong(0 until it) || tooLong(it until vertices.size)
+        }.map { split ->
             listOf(0 until split, split until vertices.size).map { range ->
                 val band = Band(range, bandAngle(vertices, range))
                 band to rotateBounds(range.flatMap { vertices[it] }, band.angle)

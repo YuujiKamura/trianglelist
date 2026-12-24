@@ -2,6 +2,7 @@ package com.jpaver.trianglelist
 
 import com.jpaver.trianglelist.datamanager.DrawingFileWriter
 import com.jpaver.trianglelist.datamanager.DxfFileWriter
+import com.jpaver.trianglelist.datamanager.PaperOutputForm
 import com.jpaver.trianglelist.datamanager.SfcWriter
 import com.jpaver.trianglelist.datamanager.saveTo
 import com.jpaver.trianglelist.editmodel.DeductionList
@@ -20,6 +21,7 @@ internal data class PaperTextSizeInfo(
 /**
  * 紙面上の寸法文字サイズ (mm) と、未指定時に仮定した縮尺分母を返す。
  * 指定済みならその値をそのまま使い、縮尺は仮定しない ([assumedScaleDenominator] = null)。
+ * 未指定なら画面の文字の大きさから求め、CAD 製図基準の段へ切り上げる。
  */
 internal fun resolvePaperTextSize(
     specifiedMm: Float?,
@@ -40,7 +42,7 @@ internal fun resolvePaperTextSize(
     if (mm <= 0f || !mm.isFinite()) {
         return PaperTextSizeInfo(0f, assumedScaleDenominator = null)
     }
-    return PaperTextSizeInfo(mm, assumedScaleDenominator = denominator.roundToInt().coerceAtLeast(1))
+    return PaperTextSizeInfo(PaperOutputForm.roundUpTextSizeMm(mm), assumedScaleDenominator = denominator.roundToInt().coerceAtLeast(1))
 }
 
 internal class DrawingFormat<W : DrawingFileWriter>(
@@ -80,8 +82,13 @@ internal class DrawingFormat<W : DrawingFileWriter>(
 
         val SFC = DrawingFormat("SFC", { drawing ->
             // 編集中の図面に配置結果を書き戻さない。
-            drawing.triangles.arrangeLabelsForDrawing(drawing.textScale)
+            // 寸法文字は DXF・PDF と同じ紙面の大きさで書き、配置もその大きさで決める。
+            val textSize = TextSizePolicy.paperMmToModelSize(
+                drawing.paperTextMm, drawing.triangles.getPrintScale(1f) * 100f,
+            )
+            drawing.triangles.arrangeLabelsForDrawing(textSize)
             SfcWriter(drawing.triangles, drawing.deductions, drawing.filename, drawing.startNumber, 47.6f)
+                .apply { textscale_ = textSize }
         }, { writer, out ->
             val buffer = out.buffered()
             writer.saveTo(buffer)

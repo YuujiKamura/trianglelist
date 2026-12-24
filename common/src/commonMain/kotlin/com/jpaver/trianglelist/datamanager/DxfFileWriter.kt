@@ -1443,9 +1443,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                         prepareScale(baseDen)
                     }
                 }
-                val preferred = conventions.preferredDetailBandTextMm
-                    ?.takeIf { requestedDen == null && it.isFinite() && it > textMm } ?: return baseline
-                val heights = listOf(preferred, 2.8f).distinct().filter { it <= preferred && it > textMm }
+                if (requestedDen != null) return baseline
+                val heights = conventions.detailBandTextSizesMm(textMm.toFloat()).ifEmpty { return baseline }
                 val rows = baseline.plan.sheets.map { it.bands.size }
                 var result = baseline
                 var first = 0

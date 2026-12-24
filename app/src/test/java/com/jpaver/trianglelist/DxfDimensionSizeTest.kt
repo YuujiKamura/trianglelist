@@ -15,7 +15,8 @@ class DxfDimensionSizeTest {
         val triangles = CsvCodec.build(CsvCodec.parse(
             "koujiname, t\nrosenname, r\ngyousyaname, g\nzumennum, 1\n1, 5.0, 5.0, 5.0, -1, -1\n"
         ))
-        for ((overrideMm, expected) in listOf(null to 11.2, 3.5f to 3.5)) {
+        // 画面から求めた 11.2 mm は、CAD 製図基準の次の段 14 mm になる
+        for ((overrideMm, expected) in listOf(null to 14.0, 3.5f to 3.5)) {
             val snapshot = DrawingSnapshot(triangles, DeductionList(), ZumenInfo(), TitleParamStr(),
                 TitleParamStr(), "", "", "", "1", 1, false, "case", 0.56f, overrideMm, false)
             val writer = snapshot.writer(DrawingFormat.DXF)

@@ -1081,10 +1081,8 @@ class MainActivity : AppCompatActivity(),
         val form = currentPaperOutputForm()
         val fallback = if (myview.paperTextSizeMm == null && form.textSizeMm == null) resolvePaperParams(form) else null
         val current = myview.paperTextSizeMm ?: form.textSizeMm ?: fallback?.textSizeMm ?: return
-        val autoUpper = com.jpaver.trianglelist.datamanager.DrawingConventions.STANDARD.preferredDetailBandTextMm
-        val upper = if (form.textSizeMm == null) maxOf(current, autoUpper ?: current) else current
         val next = com.jpaver.trianglelist.datamanager.PaperOutputForm
-            .stepTextSizeMm(if (increase) upper else current, increase) ?: return
+            .stepTextSizeMm(current, increase) ?: return
         applyPaperOutputForm(form.copy(textSizeMm = next))
         setTitles()
         myview.previewPaperTextSize(current, next)

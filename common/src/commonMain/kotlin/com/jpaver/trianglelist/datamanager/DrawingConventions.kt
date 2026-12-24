@@ -44,11 +44,17 @@ data class DrawingConventions(
     // SIMPLE で三角形の頂点の外形に足す、寸法・番号丸・旗の張り出し (寸法文字の紙面の高さ × 係数)。
     val routeInkMarginFactor: Double = 8.0,
     // 余裕のある詳細帯で試す文字高。null なら指定された文字高だけを使う。
-    val preferredDetailBandTextMm: Float? = 3.0f,
+    val preferredDetailBandTextMm: Float? = 3.5f,
     // ユーザー指定の縮尺分母範囲 (null は自動)。最小分母 = 最大縮尺、最大分母 = 最小縮尺。
     val scaleMinDen: Double? = null,
     val scaleMaxDen: Double? = null,
 ) {
+    /** 余裕のある詳細帯で試す文字高 (紙面 mm)。[baseMm] より大きい CAD 製図基準の段を大きい順に返す。 */
+    fun detailBandTextSizesMm(baseMm: Float): List<Float> {
+        val preferred = preferredDetailBandTextMm?.takeIf { it.isFinite() } ?: return emptyList()
+        return PaperOutputForm.standardTextSizes.filter { it <= preferred && it > baseMm }.reversed()
+    }
+
     fun effectiveScaleMinDen(): Double {
         val rawMin = scaleMinDen ?: PaperLayoutPlanner.STANDARD_SCALES.first()
         val rawMax = scaleMaxDen ?: maxOf(routeScaleLimit, rawMin)

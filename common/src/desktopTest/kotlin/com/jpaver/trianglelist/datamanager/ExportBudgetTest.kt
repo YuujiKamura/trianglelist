@@ -23,7 +23,7 @@ class ExportBudgetTest {
         ExportWork.allocatedBytes = { threads.getThreadAllocatedBytes(Thread.currentThread().id) }
     }
 
-    internal class Measure(val n: Int, val bands: Int, val work: ExportWork, val allocated: Long, val ms: Long)
+    internal class Measure(val n: Int, val bands: Int, val work: ExportWork, val allocated: Long, val ms: Long, val sheets: Int)
 
     /** 中心線に沿って幅 3 m、歩幅 2 m で三角形を敷き、10 個に 1 つ控除を置いた路線の CSV。 */
     fun syntheticCsv(kind: Kind, count: Int): String {
@@ -93,7 +93,7 @@ class ExportBudgetTest {
         val doc = CsvCodec.parse(csv)
         val trilist = CsvCodec.build(doc)
         val writer = DxfFileWriter(trilist.clone(), conventions = DrawingConventions(routePacking = packing))
-        writer.writer = StringBuilder()
+        writer.writer = Discard
         writer.arrangeLabels = arrange
         writer.drawingLength = trilist.measureMostLongLine()
         writer.dedlist_ = CsvCodec.buildDeductions(doc, writer.viewscale_).clone()
@@ -106,7 +106,14 @@ class ExportBudgetTest {
         val ms = (System.nanoTime() - start) / 1_000_000
         val allocated = threads.getThreadAllocatedBytes(thread) - before
         val bands = writer.lastLayoutPlan!!.sheets.sumOf { it.bands.size }
-        return Measure(trilist.size(), bands, writer.exportWork.copy(), allocated, ms)
+        return Measure(trilist.size(), bands, writer.exportWork.copy(), allocated, ms, writer.lastLayoutPlan!!.sheets.size)
+    }
+
+    /** 書いた文字を捨てる。StringBuilder だと、ためる側の配列の倍々の拡張まで書き出しの割り当てに数えてしまう。 */
+    private object Discard : Appendable {
+        override fun append(csq: CharSequence?) = this
+        override fun append(csq: CharSequence?, start: Int, end: Int) = this
+        override fun append(c: Char) = this
     }
 
     private fun row(kind: Kind, packing: RoutePacking, m: Measure) =
@@ -163,7 +170,12 @@ class ExportBudgetTest {
             val (work, memory) = worstGrowth(measures)
             text.append("$kind SIMPLE 伸び: 仕事量 ${"%.2f".format(work)} 倍、割り当て ${"%.2f".format(memory)} 倍 (n を 2 倍にしたとき)\n")
             if (work > LINEAR_GROWTH) failures += "$kind 仕事量が ${"%.2f".format(work)} 倍"
-            if (memory > LINEAR_GROWTH) failures += "$kind 割り当てが ${"%.2f".format(memory)} 倍"
+            measures.zipWithNext { a, b ->
+                val growth = b.allocated.toDouble() / a.allocated
+                // 1 枚から複数枚になる所だけ、複数枚で初めて描く位置図の分が 1 回加わる
+                val budget = if (a.sheets == 1 && b.sheets > 1) FIRST_EXTRA_SHEET_GROWTH else LINEAR_GROWTH
+                if (growth > budget) failures += "$kind n=${a.n}→${b.n} 割り当てが ${"%.2f".format(growth)} 倍 (上限 $budget)"
+            }
         }
         report("export-budget-simple.txt", text.toString())
         assertTrue(failures.isEmpty(), failures.joinToString("\n") + "\n" + text)
@@ -222,6 +234,7 @@ class ExportBudgetTest {
     companion object {
         /** n を 2 倍にしたときに許す仕事量と割り当ての伸び。比例なら 2、帯の端数のぶれを 0.3 だけ許す。 */
         const val LINEAR_GROWTH = 2.3
+        const val FIRST_EXTRA_SHEET_GROWTH = 2.4
         val SIZES = listOf(50, 100, 200, 400, 800)
         /** PACKED は遅い (n=200 で約 20 秒) ので 100 まで。50→100 で既に 8 倍を超える。 */
         val PACKED_SIZES = listOf(50, 100)

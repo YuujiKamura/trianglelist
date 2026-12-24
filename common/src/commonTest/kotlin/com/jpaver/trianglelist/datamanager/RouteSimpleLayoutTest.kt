@@ -382,4 +382,35 @@ class RouteSimpleLayoutTest {
         assertEquals(2, groups.size)
         assertTrue(groups.all { (band, den) -> band.indices.count() >= 2 && den <= 150.0 })
     }
+
+    /** 二帯の候補は、入らない切れ目を先に除いても、全部の切れ目を試した時と同じになる。 */
+    @Test
+    fun twoBandCandidates_matchTryingEveryCut() {
+        val area = PaperLayoutPlanner.PaperRect(0.0, 390.0, 0.0, 250.0)
+        val scales = listOf(100.0, 150.0)
+        var found = 0
+        for (count in listOf(2, 7, 20, 40, 60, 90, 130)) for (bend in listOf(0.0, 6.0, 15.0)) {
+            fun center(i: Int) = PointXY(i * 1.0, bend * kotlin.math.sin(i / 12.0))
+            val vertices = (0 until count).map { i ->
+                val side = if (i % 2 == 0) 1.5 else -1.5
+                listOf(center(i), center(i + 2), PointXY(center(i + 1).x, center(i + 1).y + side))
+            }
+            val expected = scales.flatMap { upper ->
+                scales.mapNotNull { lower ->
+                    (1 until count).mapNotNull { split ->
+                        val entries = listOf((0 until split) to upper, (split until count) to lower).map { (range, den) ->
+                            val band = RouteSimpleLayout.Band(range, RouteSimpleLayout.bandAngle(vertices, range))
+                            Triple(band, den, RouteSimpleLayout.bandPaperSize(
+                                RouteSimpleLayout.rotateBounds(range.flatMap { vertices[it] }, band.angle), den))
+                        }
+                        if (entries.any { it.third.first > 390.0 } || entries.sumOf { it.third.second } + 4.0 > 250.0) null
+                        else kotlin.math.abs(entries[0].third.first - entries[1].third.first) to entries.map { it.first to it.second }
+                    }.minByOrNull { it.first }?.second
+                }
+            }
+            assertEquals(expected, RouteSimpleLayout.twoBandCandidates(vertices, area, 4.0, scales), "$count 個 曲がり $bend")
+            found += expected.size
+        }
+        assertTrue(found > 10, "候補のある路線が少なすぎる: $found")
+    }
 }

@@ -33,7 +33,9 @@ class TitleTextSizeHeaderTest {
 
             val mv = act.findViewById<MyView>(R.id.my_view)
             val expectedScale = (act.trianglelist.getPrintScale(1f) * 100f).toInt()
-            val expectedMm = TextSizePolicy.modelSizeToPaperMm(mv.drawingTextScale(), expectedScale.toFloat())
+            // 画面から求めた 9.6 mm は、CAD 製図基準の次の段 10 mm になる
+            assertEquals(9.6f, TextSizePolicy.modelSizeToPaperMm(mv.drawingTextScale(), expectedScale.toFloat()), 0.01f)
+            val expectedMm = 10f
             val title = act.title.toString()
 
             assertTrue("Should contain area: $title", title.startsWith("面積: 10.83 m^2"))
@@ -220,6 +222,48 @@ class TitleTextSizeHeaderTest {
             act.setTitles()
             val narrowTitle = act.title.toString()
             assertEquals(areaStr, narrowTitle)
+        }
+    }
+
+    /** 自動 (指定なし) の寸法文字も CAD 製図基準の段から選ぶ。画面の大きさから求めた値を 1 つ上の段へ切り上げる。 */
+    @Test
+    fun automaticSizeIsRoundedUpToAStandardHeight() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            val list = act.trianglelist
+            val den = list.getPrintScale(1f) * 100f
+            fun auto(rawMm: Float) = resolvePaperTextSize(null, TextSizePolicy.paperMmToModelSize(rawMm, den), list).mm
+
+            val ladder = listOf(1.8f, 2.5f, 3.5f, 5f, 7f, 10f, 14f, 20f)
+            for (mm in ladder) assertEquals(mm, auto(mm), 0f)
+            for ((low, high) in ladder.zipWithNext()) {
+                assertEquals(high, auto(low + 0.05f), 0f)
+                assertEquals(high, auto((low + high) / 2), 0f)
+                assertEquals(high, auto(high - 0.05f), 0f)
+            }
+            assertEquals(1.8f, auto(0.56f), 0f)
+            assertEquals(2.5f, auto(1.92f), 0f)
+            assertEquals(20f, auto(35f), 0f)
+        }
+    }
+
+    /** SFC の寸法文字も図面出力で決めた紙面の大きさで書く (以前は独自の表で決め、1/250 では 1.4 mm だった)。 */
+    @Test
+    fun sfcWritesDimensionsInTheChosenPaperSize() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            val den = act.trianglelist.getPrintScale(1f) * 100f
+            for (mm in listOf(null, 1.8f, 2.5f, 3.5f, 5f)) {
+                val snapshot = act.drawingSnapshot(PaperGateParams(1, false, mm, false))
+                val out = java.io.ByteArrayOutputStream()
+                DrawingFormat.SFC.write(snapshot.writer(DrawingFormat.SFC), out)
+                val dims = Regex("text_string_feature\\('[^']*','[^']*','[^']*','\\s*5\\.0+\\s*','[^']*','[^']*','([^']*)'")
+                    .findAll(out.toString("windows-31j")).map { it.groupValues[1].toFloat() / den }.toList()
+                assertTrue("寸法 5.00 が無い", dims.isNotEmpty())
+                for (d in dims) assertEquals(mm ?: snapshot.paperTextMm, d, 0.01f)
+            }
         }
     }
 }
