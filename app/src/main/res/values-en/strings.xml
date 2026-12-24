@@ -91,7 +91,7 @@
     <string-array name="photo_import_steps">
         <item>Take or choose a photo of your hand-drawn plan</item>
         <item>Choose an AI app such as Gemini and send</item>
-        <item>Copy the answer and come back here</item>
+        <item>Copy the answer (takes 2-3 minutes) and come back here</item>
         <item>Press Paste Answer to get the drawing</item>
     </string-array>
     <string name="photo_import_tip">Shoot from straight above so the numbers are readable. Instructions for the AI are written onto the photo for you. The photo is sent to the app you choose.</string>

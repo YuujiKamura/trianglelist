@@ -364,4 +364,64 @@ class SketchTextTest {
             assertEquals(0.45 - left, road.minOf { (it - rightEnd).length() }, 0.01, "$align の右端")
         }
     }
+
+    /**
+     * AI (とそのモデル) ごとの書き方の癖。中身が同じなら、同じ図になること。
+     * 空欄は 2026-12-24 に実機の Gemini が混雑で別のモデルに替わった時に出た形。
+     */
+    @Test
+    fun theSameAnswerInAnotherStyleGivesTheSameDrawing() {
+        val lines = listOf(
+            "幅,No.0,7.90,7.90", "幅,No.0+2.4,3.50,3.25", "幅,No.3,3.30,3.30", "幅,No.3+9.1,3.20,3.65",
+            "三角,1,3.65,6.40,3.00,幅,-,左", "三角,2,6.40,6.63,8.0,1,B,-", "四角,3,8.80,3.4,8.80,2,C,右,横",
+            "三角,4,8.80,5,6,3,D,-",
+        )
+        val want = SketchText.parseToCsv(lines.joinToString("\n"))
+        assertTrue(want.canReplace, "${want.issues}")
+        val dashes = mapOf<String, (String) -> String>(
+            "-" to { it },
+            "空欄" to { l -> l.split(",").joinToString(",") { if (it == "-") "" else it } },
+            "なし" to { l -> l.split(",").joinToString(",") { if (it == "-") "なし" else it } },
+            "–" to { l -> l.split(",").joinToString(",") { if (it == "-") "–" else it } },
+            "—" to { l -> l.split(",").joinToString(",") { if (it == "-") "—" else it } },
+            "‐" to { l -> l.split(",").joinToString(",") { if (it == "-") "‐" else it } },
+            "末尾を省く" to { l -> l.removeSuffix(",-") },
+        )
+        val rows = mapOf<String, (String) -> String>(
+            "そのまま" to { it },
+            "カンマの後に空白" to { it.replace(",", ", ") },
+            "箇条書き" to { "- $it" },
+            "黒丸" to { "・$it" },
+            "番号付き" to { "1. $it" },
+            "バッククォート" to { "`$it`" },
+            "行末のカンマ" to { "$it," },
+            "全角カンマ" to { it.replace(",", "，") },
+        )
+        val blocks = mapOf<String, (String) -> String>(
+            "囲みなし" to { it },
+            "囲み" to { "```\n$it\n```" },
+            "csv の囲み" to { "```csv\n$it\n```" },
+            "前後に文" to { "読み取りました。\n```\n$it\n```\n以上です。" },
+            "閉じ忘れ" to { "```\n$it" },
+        )
+        for ((d, dash) in dashes) for ((r, row) in rows) for ((b, block) in blocks) {
+            val got = SketchText.parseToCsv(block(lines.joinToString("\n") { row(dash(it)) }))
+            assertEquals(emptyList(), got.errors, "$d / $r / $b")
+            assertEquals(want.csvText, got.csvText, "$d / $r / $b")
+        }
+    }
+
+    /** 空欄を勝手に良い方へ取らない。図が変わる所は止めるか、知らせる。 */
+    @Test
+    fun aBlankThatWouldChangeTheDrawingIsReported() {
+        val width = "幅,No.0,3,3\n幅,No.1,3,3\n"
+        val noParent = SketchText.parseToCsv(width + "三角,1,3,4,5,,,")
+        assertTrue(noParent.errors.any { "親" in it.message }, "${noParent.issues}")
+        val noEdge = SketchText.parseToCsv("三角,1,6,5,4,-,-,-\n三角,2,5,4,3,1,,")
+        assertTrue(noEdge.errors.any { "親の辺" in it.message }, "${noEdge.issues}")
+        val differentLength = SketchText.parseToCsv("三角,1,6,5,4,-,-,-\n三角,2,3,4,4,1,B,")
+        assertTrue(differentLength.errors.any { "長さが合いません" in it.message }, "${differentLength.issues}")
+        val alone = SketchText.parseToCsv("三角,1,6,5,4,,,")
+        assertTrue(alone.canReplace, "最初の図形は親が無くてよい: ${alone.issues}")
+    }
 }

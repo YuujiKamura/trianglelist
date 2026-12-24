@@ -225,7 +225,7 @@
     <string-array name="photo_import_steps">
         <item>手書きの展開図を撮るか、写真を選ぶ</item>
         <item>Gemini などの AI アプリを選んで、そのまま送信</item>
-        <item>AI の答えをコピーして、この画面に戻る</item>
+        <item>答えが出たら（2〜3分）コピーして、この画面に戻る</item>
         <item>「答えを貼り付け」を押すと、図になる</item>
     </string-array>
     <string name="photo_import_tip">真上から、数字が読めるように撮ってください。AI への指示文は写真に自動で書き込みます。写真は選んだアプリに送られます。</string>

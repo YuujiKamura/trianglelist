@@ -118,7 +118,7 @@ object SketchText {
 
     /** 読める行が 1 つでもあるか。無ければ AI の答えではない文 (指示文そのものなど) を貼っている。 */
     fun looksLikeAnswer(input: String): Boolean = input.lines().any { line ->
-        val parts = normalizeLine(line).split(",").map { it.trim() }
+        val parts = fields(normalizeLine(line))
         parts.first() in setOf("幅", "三角", "四角") && parts.drop(2).any { it.toDoubleOrNull() != null }
     }
 
@@ -156,7 +156,7 @@ object SketchText {
         for ((lineNo, raw) in activeLines) {
             val norm = normalizeLine(raw)
             if (norm.isEmpty()) continue
-            val parts = norm.split(",").map { it.trim() }
+            val parts = fields(norm)
             when (parts.firstOrNull()) {
                 "幅" -> {
                     if (parts.size < 4) {
@@ -199,9 +199,9 @@ object SketchText {
                     val a = parts[2].toDoubleOrNull()
                     val b = parts[3].toDoubleOrNull()
                     val c = parts[4].toDoubleOrNull()
-                    val parentToken = parts[5]
+                    val parentToken = parts[5].ifEmpty { if (rows.all.isEmpty()) "-" else "" }
                     val parentEdge = parts[6].uppercase()
-                    val align = parts[7]
+                    val align = parts[7].ifEmpty { "-" }
                     if (a == null || b == null || c == null || a <= 0.0 || b <= 0.0 || c <= 0.0) {
                         issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "三角$id の辺の長さが不正です", raw))
                         continue
@@ -250,9 +250,9 @@ object SketchText {
                     val a = parts[2].toDoubleOrNull()
                     val depth = parts[3].toDoubleOrNull()
                     val opp = parts[4].toDoubleOrNull()
-                    val parentToken = parts[5]
+                    val parentToken = parts[5].ifEmpty { if (rows.all.isEmpty()) "-" else "" }
                     val parentEdge = parts[6].uppercase()
-                    val align = parts[7]
+                    val align = parts[7].ifEmpty { "-" }
                     if (a == null || depth == null || opp == null || a <= 0.0 || depth <= 0.0 || opp <= 0.0) {
                         issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "四角$id の数値が不正です", raw))
                         continue
@@ -387,6 +387,10 @@ object SketchText {
                 }
                 Attachment(lastWidth, shared, lcr)
             }
+            "" -> {
+                issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "$shapeLabel の親が書いてありません", raw))
+                null
+            }
             else -> {
                 val p = shapeMap[parentToken]
                 if (p == null) {
@@ -423,7 +427,16 @@ object SketchText {
             val end = fenceIndices[1]
             return (start until end).map { idx -> (idx + 1) to all[idx] }
         }
-        return all.mapIndexed { idx, s -> (idx + 1) to s }
+        return all.mapIndexed { idx, s -> (idx + 1) to s }.filterNot { (_, s) -> s.trim().startsWith("```") }
+    }
+
+    private val LIST_MARK = Regex("^(?:[-*・•]|\\d+[.)])\\s*(?=(?:幅|三角|四角|不明)\\s*,)")
+
+    /** 1 行を欄に分ける。箇条書きの印や `…` で囲む癖を外し、省いた末尾の欄は「-」で補う。 */
+    private fun fields(norm: String): List<String> {
+        val parts = norm.trim('`', ' ').replace(LIST_MARK, "").trim('`', ' ').split(",").map { it.trim() }
+        if (parts.first() != "三角" && parts.first() != "四角") return parts
+        return parts.map { if (it == "なし" || it == "無し") "-" else it }.let { if (it.size == 7) it + "-" else it }
     }
 
     private fun normalizeLine(line: String): String {
@@ -436,7 +449,7 @@ object SketchText {
                 '．' -> '.'
                 '，', '、' -> ','
                 '＋' -> '+'
-                '－', 'ー', '−', '―' -> '-'
+                '－', 'ー', '−', '―', '–', '—', '‐', '‑' -> '-'
                 '　' -> ' '
                 else -> ch
             }

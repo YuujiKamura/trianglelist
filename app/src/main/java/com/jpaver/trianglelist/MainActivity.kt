@@ -237,6 +237,10 @@ class MainActivity : AppCompatActivity(),
     internal var gyousyaname = ""
     internal var zumennum = "1/1"
     internal lateinit var takePhotoForAiLauncher: androidx.activity.result.ActivityResultLauncher<Uri>
+    /** ほかのアプリに渡せる置き場所。FileProvider は Windows のテストではパスを引けないので差し替えられるようにする。 */
+    internal var shareableUri: (java.io.File) -> android.net.Uri =
+        { getUriForFile(this, "$packageName.fileprovider", it) }
+
     /** 開いている「写真から作る」。AI アプリから戻った時に次の手順を出すために持つ。 */
     internal var photoImport: Pair<android.app.AlertDialog, com.jpaver.trianglelist.preview.PhotoImportState>? = null
     internal lateinit var pickImageForAiLauncher: androidx.activity.result.ActivityResultLauncher<String>

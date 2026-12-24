@@ -18,7 +18,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.ViewGroup
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.jpaver.trianglelist.datamanager.CsvCodec
@@ -31,10 +30,7 @@ import com.jpaver.trianglelist.preview.createPhotoImportView
 import java.io.File
 import kotlin.concurrent.thread
 
-internal fun MainActivity.openPhotoImport(
-    initialState: PhotoImportState = PhotoImportState(),
-    photoUri: () -> Uri = ::cameraPhotoUri,
-): AlertDialog {
+internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = PhotoImportState()): AlertDialog {
     val state = initialState
     val strings = PhotoImportStrings(
         title = getString(R.string.photo_import_title),
@@ -59,7 +55,7 @@ internal fun MainActivity.openPhotoImport(
         strings = strings,
         onTakePhoto = {
             try {
-                takePhotoForAiLauncher.launch(photoUri())
+                takePhotoForAiLauncher.launch(cameraPhotoUri())
             } catch (_: ActivityNotFoundException) {
                 Toast.makeText(this, R.string.photo_import_no_camera, Toast.LENGTH_LONG).show()
             }
@@ -97,13 +93,13 @@ internal fun MainActivity.openPhotoImport(
 
 /** 撮った写真の置き場所。毎回同じなので、撮影中にアプリが閉じられても戻ってから渡せる。 */
 internal fun MainActivity.cameraPhotoUri(): Uri =
-    FileProvider.getUriForFile(this, "$packageName.fileprovider", File(filesDir, "photo_import_capture.jpg"))
+    shareableUri(File(filesDir, "photo_import_capture.jpg"))
 
 /** 写真に指示文を書き込み、AI アプリを選ぶ画面を出す。 */
 internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri) {
     thread(name = "photo-import") {
         val shared = runCatching {
-            FileProvider.getUriForFile(this, "$packageName.fileprovider", writePhotoWithPrompt(photoUri))
+            shareableUri(writePhotoWithPrompt(photoUri))
         }
             .onFailure { android.util.Log.w("PhotoImport", "could not prepare the photo", it) }
             .getOrNull()

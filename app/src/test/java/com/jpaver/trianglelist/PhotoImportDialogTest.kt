@@ -90,10 +90,9 @@ class PhotoImportDialogTest {
             fun settle() { shadowOf(Looper.getMainLooper()).idle(); composeRule.waitForIdle() }
             settle()
             val state = PhotoImportState()
-            // FileProvider は Windows のテストではパスを引けないので、置き場所だけ渡す (実機は cameraPhotoUri)
             val target = Uri.parse("content://test/photo_import_capture.jpg")
             lateinit var dialog: android.app.AlertDialog
-            scenario.onActivity { dialog = act.openPhotoImport(state) { target } }
+            scenario.onActivity { act.shareableUri = { target }; dialog = act.openPhotoImport(state) }
             settle()
             composeRule.onNodeWithText("置き換える").assertDoesNotExist()
             val steps = act.resources.getStringArray(R.array.photo_import_steps)
