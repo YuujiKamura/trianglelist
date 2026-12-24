@@ -93,13 +93,29 @@ class MixedShapeInkTest {
     }
 
     @Test
-    fun onlyTheNumberCirclesAreBlueLikeTheTrianglesOnScreen() {
+    fun numbersAndStationNamesStayWhiteOnScreen() {
         val doc = CsvCodec.parse("Rectangle, 1, 10.0, 4.0, 4.0, -1, 0, 1, 0, 0, No.0\n2, 4.0, 3.0, 3.0, 1, 2, No.1\n")
         val ink = MixedShapeInk.of(MixedShapes.of(doc, CsvCodec.build(doc)), 0.4f)
 
         assertTrue(ink.any { it is DrawPrim.Text && it.text == "No.1" })
         assertEquals(setOf(8), ink.filterIsInstance<DrawPrim.Text>().map { it.color }.toSet())
-        assertEquals(setOf(8), ink.filterIsInstance<DrawPrim.Line>().map { it.color }.toSet())
+        assertEquals(setOf(8), ink.filterIsInstance<DrawPrim.Line>().filter { it.annotation }.map { it.color }.toSet())
         assertEquals(setOf(5), ink.filterIsInstance<DrawPrim.Circle>().map { it.color }.toSet())
+    }
+
+    /** 青い線は中心線と直角の印だけ。辺・測点の旗は白のまま。寄せ 0 は垂線が辺そのものなので青い線は無い。 */
+    @Test
+    fun onlyTheCentrelineIsBlue() {
+        for (align in 0..2) for ((a, b) in listOf(5.0 to 5.0, 5.0 to 3.0)) {
+            val doc = CsvCodec.parse("Rectangle,1,10,$a,$b,-1,0,$align,0,0,No.0\n2,$b,4,4,1,2,No.1\n")
+            val shapes = MixedShapes.of(doc, CsvCodec.build(doc))
+            val spine = shapes.rectangles.single().getSpine()
+            val blue = MixedShapeInk.of(shapes, 0.5f).filterIsInstance<DrawPrim.Line>().filter { it.color == 5 }
+            if (align == 0) assertEquals(0, blue.size)
+            else {
+                assertEquals(3, blue.size, "揃え$align")
+                assertEquals(1, blue.count { it.p1.lengthTo(spine.left) < 1e-6 && it.p2.lengthTo(spine.right) < 1e-6 })
+            }
+        }
     }
 }

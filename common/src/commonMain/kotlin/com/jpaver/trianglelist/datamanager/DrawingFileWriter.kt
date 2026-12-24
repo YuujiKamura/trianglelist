@@ -153,11 +153,14 @@ open class DrawingFileWriter {
         prims += DrawPrim.Line(tr, tl, WHITE)
         prims += DrawPrim.Line(tl, bl, WHITE)
         for (side in rectangleDimSides(rect)) prims += rectangleDimPrims(rect, side, rectangleDims[rect]?.get(side) ?: RectangleDim.of(rect, side))
-        rect.getGuideLine()?.let { prims += DrawPrim.Line(it.left, it.right, WHITE) }
+        // 中心線 (寄せの時は延長の垂線) は図形の辺ではないので、直角の印ごと辺と違う色にする (2026-12-24 ユーザー)
+        val guide = rect.getGuideLine()
+        guide?.let { prims += DrawPrim.Line(it.left, it.right, BLUE) }
+        val markColor = if (guide != null) BLUE else WHITE
         // 直角マーカー (web の getRightAngleMark と同じ 2 本、yuuji 2026-06-18「邪魔かは見ないと分からない」)。
         val ram = rect.getRightAngleMark()
-        prims += DrawPrim.Line(ram.a.left, ram.a.right, WHITE)
-        prims += DrawPrim.Line(ram.b.left, ram.b.right, WHITE)
+        prims += DrawPrim.Line(ram.a.left, ram.a.right, markColor)
+        prims += DrawPrim.Line(ram.b.left, ram.b.right, markColor)
         // 番号サークル + 番号
         val center = rect.pointNumberAnchor()
         prims += DrawPrim.Circle(center, ts * 0.85f, BLUE, 1f, triangle = number)

@@ -12,10 +12,10 @@ object MixedShapeInk {
         override var BLUE = 5 // 画面の番号丸の青 (MyView が色番号 5 を青で描く)
         override fun writeLine(p1: PointXY, p2: PointXY, color: Int, scale: Float) = Unit
 
-        /** 画面の三角形と同じ色にする。青いのは番号の丸だけで、測点名や数字は白 (図面の色分けとは別)。 */
+        /** 画面の三角形と同じ色にする。青いのは番号の丸と中心線だけで、測点名 (旗の線は annotation) や数字は白 (図面の色分けとは別)。 */
         private fun onScreen(prim: DrawPrim): DrawPrim = when (prim) {
             is DrawPrim.Text -> prim.copy(color = WHITE)
-            is DrawPrim.Line -> prim.copy(color = WHITE)
+            is DrawPrim.Line -> if (prim.annotation) prim.copy(color = WHITE) else prim
             else -> prim
         }
 
