@@ -60,7 +60,7 @@ object SketchText {
             "   - `<寄せ>`: 辺Aの長さが親の接続辺と違う時だけ、親の辺から外側を見て `左`/`中`/`右`、同じ長さなら `-`。親が `幅` の時は、最後の測点の手前側の幅と比べる（`a / b` と2つ書いてあれば長さは違う）。絵の中で2本の端がそろっている側を選ぶ（長い方は反対側へはみ出す。短い方の終わりに目印の線があることもある）。長さが違う時は `-` にせず必ずどれかを選び、迷ったら `不明` 行にも書く。\n\n" +
             "3. 四角形（番号は三角と通しの連番）:\n" +
             "   `四角,<番号>,<辺A>,<奥行>,<向かいの辺>,<親>,<親の辺>,<寄せ>,<道の向き>`\n" +
-            "   - `<辺A>`: 親に接続する辺の長さ。\n" +
+            "   - `<辺A>`: 親に接続する辺の長さ。親が無ければ、道を横切る側の辺（幅）の長さ。\n" +
             "   - `<奥行>`: 奥行。\n" +
             "   - `<向かいの辺>`: 辺Aの向かい側の辺の長さ。\n" +
             "   - `<親>`, `<親の辺>`, `<寄せ>`: 三角形と同じ規則（親の辺から外側を見て `左`/`中`/`右`）。\n" +
@@ -223,6 +223,9 @@ object SketchText {
         val shapeMap = mutableMapOf<String, Map<String, ShapeEdge>>()
         val seenIds = mutableSetOf<String>()
         val roadway = mutableMapOf<Int, String>() // 四角の行 → 道の向き
+        // 先の図形が付いている (親の番号, 辺)
+        val usedEdges = activeLines.map { (_, s) -> fields(normalizeLine(s)) }.filter { it.first() == "三角" || it.first() == "四角" }
+            .map { it.getOrElse(5) { "" } to it.getOrElse(6) { "" }.uppercase() }.toSet()
 
         var lastWidthFwd = Double.NaN
         var lastWidth: ShapeEdge? = null
@@ -379,7 +382,16 @@ object SketchText {
                         lastStationName
                     } else ""
 
-                    roadway[rows.all.size + 1] = parts.getOrElse(8) { "-" }
+                    val way = parts.getOrElse(8) { "-" }
+                    val used = setOf("B", "C").filter { id to it in usedEdges }
+                    if (resolved.parent == null && way == "横" && a == opp && used.size < 2) {
+                        // 親が無い四角が横へ進む: 幅と延長が逆に書いてある。先の図形が付いていない側の端を起点にする
+                        val no = rows.addRectangle(a, depth, depth, resolved, name)
+                        shapeMap[id] = if ("B" in used) mapOf("B" to ShapeEdge(no, 2, depth), "D" to ShapeEdge(no, 3, a))
+                        else mapOf("C" to ShapeEdge(no, 2, depth), "D" to ShapeEdge(no, 1, a))
+                        continue
+                    }
+                    roadway[rows.all.size + 1] = way
                     val leg = hypot((a - opp) / 2.0, depth)
                     val no = rows.addRectangle(depth, a, opp, resolved, name)
                     shapeMap[id] = mapOf("B" to ShapeEdge(no, 1, leg), "C" to ShapeEdge(no, 3, leg), "D" to ShapeEdge(no, 2, opp))

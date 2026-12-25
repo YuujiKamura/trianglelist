@@ -665,6 +665,32 @@ class SketchTextTest {
         }
     }
 
+    /**
+     * 親の無い四角を「横」で書いた答え (同じ写真の 2 回目の答えがこの形)。幅と延長を入れ替えても、
+     * 先に付いた図形ごと、絵の形は「縦」のまま読んだ時と同じ。
+     */
+    @Test
+    fun aSidewaysRectangleWithoutAParentIsTurnedWithItsChildren() {
+        fun sides(csv: String) = CsvCodec.buildAll(CsvCodec.parse(csv)).get(1).let { it as com.jpaver.trianglelist.editmodel.Rectangle }
+        // 向きに依らない比べ方: 全部の頂点どうしの距離
+        fun shape(csv: String) = shapes(csv).flatten().let { p ->
+            p.flatMap { a -> p.map { b -> kotlin.math.round(hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) * 100) / 100 } }.sorted()
+        }
+        val children = mapOf("B" to "三角,2,1,1.2,0.8,1,B,-", "C" to "三角,3,1,0.9,1.3,1,C,-", "D" to "三角,4,30,20,25,1,D,左")
+        for (mask in 0..7) {
+            val used = children.entries.filterIndexed { i, _ -> mask shr i and 1 == 1 }
+            fun read(way: String) = SketchText.parseToCsv((listOf("四角,1,43,1,43,-,-,-,$way") + used.map { it.value }).joinToString("\n"))
+            val name = used.joinToString { it.key }
+            val got = read("横")
+            assertEquals(emptyList(), got.issues, name)
+            assertEquals(read("縦").totalArea, got.totalArea, 0.01, name)
+            assertEquals(shape(read("縦").csvText), shape(got.csvText), name)
+            // 両脇に図形がある時だけは、起点にできる端が無いので書いてあるまま
+            val both = used.map { it.key }.containsAll(listOf("B", "C"))
+            assertEquals(if (both) 43.0 to 1.0 else 1.0 to 43.0, sides(got.csvText).let { it.widthA to it.height }, name)
+        }
+    }
+
     @Test
     fun aNumberIsNotARouteName() {
         for (n in listOf("①", "2", "（3）", "No.4", "図5", "⑳", "")) assertEquals("", SketchText.routeNameOf(n), n)
