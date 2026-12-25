@@ -286,7 +286,8 @@ private class Editing(private val old: Drawing) {
         fun put(shape: Shape, joint: Joint) = figures.with(f.copy(shape = shape, joint = joint, turn = turn))
         if (j.fit != Joint.Fit.Shared) return put(shape, j)
 
-        val same = abs(length - edge) < SAME
+        // 親か辺だけを替えて長さを打ち替えていない時は、動かした図形の方を新しい辺に合わせる
+        val same = abs(length - edge) < SAME || (moved && was != null && abs(length - attached(was.shape!!)) < SAME)
         val triangles = shape is Shape.Triangle && parent.shape is Shape.Triangle
         // 台形が絡む所で長さが違えば段差になる。真ん中でそろえる
         if (!same && !triangles) return put(shape, j.copy(fit = Joint.Fit.Stepped, place = 1))

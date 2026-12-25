@@ -335,6 +335,74 @@ class EditTest {
         assertTrue(n > 10000, "$n")
     }
 
+    /** 親か辺だけを替えて長さを打ち替えなければ、親の辺は変えずに、動かした図形が新しい辺に合う。打ち替えた時は今の動き。 */
+    @Test
+    fun movingToAnotherEdgeFitsThatEdge() {
+        var n = 0
+        for (root in roots) for (from in 1..(if (root is Triangle) 2 else 3)) for (to in 1..(if (root is Triangle) 2 else 3)) for (fit in Fit.entries)
+            for (kind in kinds) for (other in listOf(false, true)) for (typed in listOf(0f, 0.004f, 0.3f)) {
+                val a = if (fit == Fit.Shared) edgeOf(root, from) else 3.5f
+                // 2 番は別の親にする三角形
+                var d = Drawing(angle = 20f).doing(Edit.AddFigure(root)).doing(Edit.AddFigure(Triangle(2.5f, 4.2f, 3.7f), "", Joint(ROOT, if (from == 1) 2 else 1, Fit.Stepped)))
+                d = d.doing(Edit.AddFigure(attachedShape(kind, a), "", Joint(ROOT, from, fit)))
+                val id = ItemId(3)
+                val parent = if (other) TARGET else ROOT
+                if (!other && from == to || other && to == 3) continue
+                val joint = Joint(parent, to)
+                val shape = attachedShape(kind, a + typed)
+                val name = "$root $from → $parent $to $fit $kind $typed"
+                val edge = edgeOf(d.figure(parent).shape!!, to)
+                val now = check(d, changeOf(d, id, shape, joint), name).drawing
+                val f = now.figure(id)
+                if (typed < 0.006f || abs(a + typed - edge) < 0.006f) {
+                    val fitted = when (shape) {
+                        is Triangle -> shape.copy(a = edge)
+                        is Trapezoid -> if (shape.ownSide == 0) shape.copy(near = edge) else shape.copy(length = edge)
+                    }
+                    assertEquals(joint to fitted, f.joint to f.shape, name)
+                    assertEquals(d.figure(parent), now.figure(parent), name)
+                } else if (kind == "三角形" && d.figure(parent).shape is Triangle) {
+                    assertEquals(joint to shape, f.joint to f.shape, name)
+                    assertEquals(a + typed, edgeOf(now.figure(parent).shape!!, to), name)
+                } else assertEquals(Joint(parent, to, Fit.Stepped, 1) to shape, f.joint to f.shape, name)
+                n++
+            }
+        assertTrue(n > 500, "$n")
+        // 合わせると閉じなくなる時は断る
+        val d = Drawing().doing(Edit.AddFigure(Triangle(6f, 5f, 2f))).doing(Edit.AddFigure(Triangle(2f, 1.5f, 1.5f), "", Joint(ROOT, 2)))
+        refused(d, changeOf(d, TARGET, joint = Joint(ROOT, 1)), Refusal.NotATriangle, "")
+    }
+
+    /** 左右の横腹から同じ距離に置いた控除の自動の旗は、図面をどう回しても、図形の中の同じ場所にある。 */
+    @Test
+    fun theFlagStaysOnTheSameSideAllTheWayRound() {
+        for (far in listOf(4f, 3f, 5.5f)) for (hung in listOf(false, true)) for (along in listOf(0.25, 0.5, 0.8)) for (aside in listOf(0.0, 0.0004, -0.0004, 0.3, -0.3)) {
+            var d = Drawing().doing(Edit.AddFigure(Trapezoid(4f, 4f, 6f)))
+            if (hung) d = d.doing(Edit.AddFigure(Trapezoid(4f, far, 5f), "", Joint(ROOT, 2)))
+            else d = d.doing(changeOf(d, ROOT, Trapezoid(4f, far, 5f)))
+            val s = solve(d).shapes.getValue(d.figures.last().id)
+            val (a, c) = s.getLine(0) to s.getLine(2)
+            val from = a.left.calcMidPoint(a.right)
+            val to = c.left.calcMidPoint(c.right)
+            val across = a.left.vectorTo(a.right).normalize().scale(aside)
+            val at = PointXY(from.x + (to.x - from.x) * along + across.x, from.y + (to.y - from.y) * along + across.y)
+            d = d.doing(Edit.AddDeduction("桝", Hole.Box(0.4f, 0.3f), Point(at.x, at.y)))
+            val id = d.deductions.single().id
+            fun flag(x: Drawing) = placeOf(x, id).third.let { solve(x).frameOf(d.deductions.single().seat.on).toLocal(Point(it.x, -it.y)) }
+            val first = flag(d)
+            if (abs(aside) < 0.001) {
+                val leg = s.getLine(1)
+                val old = PointXY(at.x, at.y).mirroredAndScaledPoint(leg.left, leg.right, 1.0)
+                assertTrue(near(old, placeOf(d, id).third.let { PointXY(it.x, -it.y) }), "番号の小さい辺 $far $hung $along $aside")
+            }
+            for (k in 1..72) {
+                d = d.doing(Edit.TurnAll(5f))
+                val now = flag(d)
+                assertTrue(abs(now.x - first.x) < 2e-3 && abs(now.y - first.y) < 2e-3, "$far $hung $along $aside ${k * 5} 度 $first $now")
+            }
+        }
+    }
+
     @Test
     fun onlyFiguresWithoutFollowersCanBeRemoved() {
         for (c in cases) {
