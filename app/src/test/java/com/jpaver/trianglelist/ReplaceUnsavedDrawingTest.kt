@@ -112,10 +112,10 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
                 if (answer == PICKER_CLOSED) null else Intent().setData(FakeDocuments.uri),
             )
             val end = System.nanoTime() + 20_000_000_000
-            while (act.pendingReplacement != null && System.nanoTime() < end) { idle(); Thread.sleep(10) }
+            while ((act.pendingReplacement ?: act.replacementBeingSaved) != null && System.nanoTime() < end) { idle(); Thread.sleep(10) }
             idle()
 
-            assertNull(act.pendingReplacement)
+            assertNull(act.pendingReplacement ?: act.replacementBeingSaved)
             if (answer != SAVED) return assertEquals("保存できていないのに置き換えた", listOf("直前の編集"), names())
             assertTrue("直前の編集" in FakeDocuments.file.readText(sjis))
             assertReplaced()

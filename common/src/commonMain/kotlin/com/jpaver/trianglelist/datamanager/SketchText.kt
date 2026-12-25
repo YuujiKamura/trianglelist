@@ -164,7 +164,7 @@ object SketchText {
         for (line in lines.dropLast(notes.size)) {
             val parts = fields(normalizeLine(line.second))
             if (parts.first() == "図") {
-                sections += parts.drop(2).joinToString(",").takeIf { it != "-" }.orEmpty() to mutableListOf()
+                sections += figureName(line.second) to mutableListOf()
             } else sections.last().second += line
         }
         val parts = sections.flatMap { (name, lines) -> splitByRoot(lines).map { name to it } }
@@ -177,16 +177,26 @@ object SketchText {
         }
     }
 
+    /** `図,<番号>,<名前>` の名前。書いてあるままにする (数字用の置き換えを掛けると「センター」の「ー」が「-」になる)。 */
+    private fun figureName(line: String): String =
+        line.split(',', '，', '、', limit = 3).getOrElse(2) { "" }.trim { it.isWhitespace() || it in "`,，、" }
+            .takeIf { normalizeLine(it) !in setOf("-", "なし", "無し") }.orEmpty()
+
+    /** NaN や Infinity も数字として読めてしまうので、長さには使わない。 */
+    private fun length(field: String): Double? = field.toDoubleOrNull()?.takeIf { it.isFinite() }
+
     /** 同じ路線名になる図には、図に書いてある番号 (揃っていなければ順番) を後ろに付けて区別する。 */
     private fun numberedRoutes(names: List<String>, current: String): List<String> {
         val bases = names.map { routeNameOf(it).ifEmpty { current } }
+        val used = bases.toMutableSet() // 「中央1」と「中央」2 つが並んでも、番号を付けた名前がぶつからないようにする
         return names.indices.map { i ->
             val same = names.indices.filter { bases[it] == bases[i] }
             if (same.size == 1 || bases[i].isEmpty()) return@map routeNameOf(names[i])
             val written = same.map { figureNumber(names[it]) }
-            val number = if (null !in written && written.distinct().size == same.size) written[same.indexOf(i)] else same.indexOf(i) + 1
+            val number = if (null !in written && written.distinct().size == same.size) written[same.indexOf(i)]!! else same.indexOf(i) + 1
             // 「5号線」は 5号線1、「市道5」は 市道5-1 (市道51 と読ませない)
-            bases[i] + (if (bases[i].last().isDigit()) "-" else "") + number
+            val base = bases[i] + (if (bases[i].last().isDigit()) "-" else "")
+            generateSequence(number) { it + 1 }.map { base + it }.first(used::add)
         }
     }
 
@@ -196,7 +206,7 @@ object SketchText {
         else name.firstOrNull { it in '①'..'⑳' }?.let { it - '①' + 1 } ?: Regex("[0-9]+").find(normalizeLine(name))?.value?.toIntOrNull()
 
     internal fun routeNameOf(name: String): String =
-        if (name.replace(Regex("(?i)no|図"), "").any { it.isLetter() }) name else ""
+        if (normalizeLine(name).replace(Regex("(?i)no|図"), "").any { it.isLetter() }) name else ""
 
     private fun splitByRoot(lines: List<Pair<Int, String>>): List<List<Pair<Int, String>>> {
         val rows = lines.map { it to fields(normalizeLine(it.second)) }
@@ -286,8 +296,8 @@ object SketchText {
                     }
                     val stName = parts[1]
                     val dist = parseStationDistance(stName)
-                    val wBack = parts[2].toDoubleOrNull()
-                    val wFwd = parts[3].toDoubleOrNull()
+                    val wBack = length(parts[2])
+                    val wFwd = length(parts[3])
                     if (dist == null) {
                         issues.add(SketchIssue(lineNo, SketchIssueSeverity.ERROR, "測点 '$stName' を解釈できません", raw))
                         continue
@@ -321,9 +331,9 @@ object SketchText {
                         continue
                     }
                     val id = parts[1]
-                    val a = parts[2].toDoubleOrNull()
-                    val b = parts[3].toDoubleOrNull()
-                    val c = parts[4].toDoubleOrNull()
+                    val a = length(parts[2])
+                    val b = length(parts[3])
+                    val c = length(parts[4])
                     val parentToken = parts[5].ifEmpty { if (rows.all.isEmpty()) "-" else "" }
                     val parentEdge = parts[6].uppercase()
                     val align = parts[7].ifEmpty { "-" }
@@ -372,9 +382,9 @@ object SketchText {
                         continue
                     }
                     val id = parts[1]
-                    val a = parts[2].toDoubleOrNull()
-                    val depth = parts[3].toDoubleOrNull()
-                    val opp = parts[4].toDoubleOrNull()
+                    val a = length(parts[2])
+                    val depth = length(parts[3])
+                    val opp = length(parts[4])
                     val parentToken = parts[5].ifEmpty { if (rows.all.isEmpty()) "-" else "" }
                     val parentEdge = parts[6].uppercase()
                     val align = parts[7].ifEmpty { "-" }
@@ -417,7 +427,7 @@ object SketchText {
                 }
 
                 "不明" -> {
-                    val msg = parts.drop(1).joinToString(",").ifEmpty { "不明な項目" }
+                    val msg = raw.trim().trimEnd('`').split(',', '，', '、', limit = 2).getOrElse(1) { "" }.trim().ifEmpty { "不明な項目" }
                     issues.add(SketchIssue(lineNo, SketchIssueSeverity.WARNING, msg, raw))
                 }
 

@@ -107,6 +107,8 @@ class PhotoImportState(photoSent: Boolean = false) {
     var shown by mutableStateOf(0)
     val figure: PhotoFigure? get() = figures.getOrNull(shown)
     val result: SketchParseResult? get() = figure?.result
+    /** まだ画面に出していない、使える図の数。 */
+    val left: Int get() = figures.count { !it.applied && it.result.canReplace }
     /** 図の番号 → 紙面のページ。図面出力のプレビューと同じ絵。 */
     val pages = mutableStateMapOf<Int, List<ImageBitmap>>()
     /** 貼り付けた答え。続きを後でできるように残す。 */

@@ -708,6 +708,8 @@ class SketchTextTest {
             listOf("-", "本線") to listOf("", "本線"),
             listOf("本線") to listOf("本線"),
             listOf("①") to listOf(""),
+            listOf("中央1", "中央", "中央") to listOf("中央1", "中央2", "中央3"),
+            listOf("中央", "中央", "中央1") to listOf("中央2", "中央3", "中央1"),
         )) assertEquals(want, routes(*names.toTypedArray()), "$names")
         assertEquals(listOf("", ""), routes("-", "-", current = ""))
         assertEquals(listOf("路線5-1", "路線5-2"), routes("-", "-", current = "路線5"))
@@ -729,6 +731,24 @@ class SketchTextTest {
         val distances = points.flatMap { a -> points.map { b -> hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) } }
         for (want in listOf(14.5, 2.2, hypot(14.5, 3.2))) assertTrue(distances.any { kotlin.math.abs(it - want) < 0.01 }, "$want")
         assertEquals(hypot(14.5, 3.2), distances.max(), 0.01)
+    }
+
+    /** 名前と不明の文は書いてあるまま。数字の欄だけ、全角や長音の「ー」を数字用に直す。 */
+    @Test
+    fun namesKeepTheirLetters() {
+        for (name in listOf("センター通り", "Ａ路線", "中央　通り", "ローズ, バイパス", "一-二号線")) {
+            assertEquals(name, SketchText.parseFigures("図,1,$name\n三角,1,3,4,5,-,-,-").single().routeName)
+            assertEquals(name, SketchText.parseFigures("```図，１，$name\n三角,1,3,4,5,ー,ー,ー```").single().routeName)
+        }
+        for (none in listOf("-", "ー", "なし", "", "，")) assertEquals("", SketchText.parseFigures("図,1,$none\n三角,1,3,4,5,-,-,-").single().routeName)
+        assertEquals("センターのBが読めない、要確認", SketchText.parseToCsv("三角,1,3,4,5,-,-,-\n不明,センターのBが読めない、要確認").warnings.single().message)
+    }
+
+    @Test
+    fun notANumberIsAnError() {
+        for (bad in listOf("NaN", "Infinity")) for (line in listOf("三角,1,3,4,$bad,-,-,-", "四角,1,3,$bad,3,-,-,-,縦", "四角,1,$bad,3,$bad,-,-,-,横"))
+            assertTrue(!SketchText.parseToCsv(line).canReplace, line)
+        assertTrue(!SketchText.parseToCsv("幅,No.0,3,3\n幅,No.1,NaN,3").canReplace)
     }
 
     @Test

@@ -624,6 +624,10 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.let {
             pendingReplacement = it.getString("pendingReplacement")
             questionToRepeat = it.getString("replaceQuestion")
+            // 画面だけが作り直された時は図面を読み直さないので、表題もここで戻す
+            it.getStringArray("header")?.let { (project, route, contractor, number) ->
+                koujiname = project; rosenname = route; gyousyaname = contractor; zumennum = number
+            }
             if (it.containsKey("pendingDrawingFormat")) {
                 fileType = checkNotNull(it.getString("pendingDrawingFormat"))
                 filename = checkNotNull(it.getString("exportFilename"))
@@ -898,7 +902,7 @@ class MainActivity : AppCompatActivity() {
                 val isEnterKey = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
                     event.action == android.view.KeyEvent.ACTION_UP
                 if (actionId in imeActions || isEnterKey) {
-                    fabReplace()
+                    fabReplace(); requestAutosave()
                     true
                 } else false
             }
@@ -906,7 +910,7 @@ class MainActivity : AppCompatActivity() {
                 if (keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
                     event.action == android.view.KeyEvent.ACTION_UP
                 ) {
-                    fabReplace()
+                    fabReplace(); requestAutosave()
                     true
                 } else false
             }
@@ -1058,6 +1062,9 @@ class MainActivity : AppCompatActivity() {
     /** 答え待ちの問い。画面が作り直されたら、同じ問いを出し直す。 */
     private var replaceQuestion: Pair<String, androidx.appcompat.app.AlertDialog>? = null
     private var questionToRepeat: String? = null
+
+    /** 保存している最中の置き換え。書き終わる前に画面が作り直されたら実行せず、問いからやり直す。 */
+    internal var replacementBeingSaved: String? = null
 
     private fun csvFileBytes() = com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(bakeCsvText()).toByteArray(charset("windows-31j"))
 
@@ -2375,12 +2382,14 @@ class MainActivity : AppCompatActivity() {
                     myview.transOnce = false
                     myview.invalidate()
                 } else {
+                    // 回転は控えを取らない。戻る先と向きが違う分だけ、控除も一緒に戻す
+                    if (dedlistUndo == null) myDeductionList.rotate(PointXY(0f, 0f), trianglelist.angle - trilistUndo.angle)
                     trianglelist = trilistUndo.clone()
                     docUndo?.let { currentDoc = it }
                     dedlistUndo?.let {
                         myDeductionList = it
-                        myview.setDeductionList(it, viewscale)
                     }
+                    myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
                     myview.setTriangleList(trilistUndo, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
                     myview.resetViewToLastTapTriangle()
                 }
@@ -2909,7 +2918,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun trilistAdd(params: InputParameter, triList: TriangleList){
-        val newTri = createNewTriangle( params, triList.getBy(params.pn) )
+        val parent = triList.getBy(params.pn)
+        val newTri = createNewTriangle( params, parent )
+        newTri.angleInLocal_ = parent.angleInLocal_ // 離して置く図形は自分の値で向きを読み直す
         triList.add(newTri, true)
         triList.lastTapNumber = triList.size()
     }
@@ -3280,7 +3291,8 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pendingReplacement", pendingReplacement)
-        outState.putString("replaceQuestion", replaceQuestion?.first ?: questionToRepeat)
+        outState.putString("replaceQuestion", replaceQuestion?.first ?: questionToRepeat ?: replacementBeingSaved)
+        outState.putStringArray("header", arrayOf(koujiname, rosenname, gyousyaname, zumennum))
         if (fileType != "notyet") {
             outState.putString("pendingDrawingFormat", fileType)
             outState.putString("exportFilename", filename)
@@ -3338,6 +3350,10 @@ class MainActivity : AppCompatActivity() {
 
         val textSizeMm = pendingDxfTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm()
         val csv = if (format == "CSV") csvFileBytes() else null
+        // 置き換えはこの保存だけに付ける。残しておくと、後の別の保存で図面が入れ替わる
+        val replacement = pendingReplacement
+        pendingReplacement = null
+        replacementBeingSaved = replacement
         lifecycleScope.launch {
             val written = exportFormat(
                 format = format,
@@ -3362,7 +3378,8 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             // 保存できなかった時は、今の図面を残す
-            pendingReplacement?.also { pendingReplacement = null }?.takeIf { saved }?.let(::replaceDrawing)
+            replacementBeingSaved = null
+            if (saved) replacement?.let(::replaceDrawing)
             setTitles()
             // 図面出力で複数の形式を選んだ時は次の保存先を開く
             pendingSaves.removeFirstOrNull()?.let { (next, prefix) -> saveThroughPaperGate(next, prefix) }
@@ -3886,6 +3903,8 @@ class MainActivity : AppCompatActivity() {
         val tri = Triangle(5f, 5f, 5f,
             PointXY(0f, 0f), 0f)
 
+        // 個別の向きは、読み直した図面と同じ「一覧の角度 - 180」。0 のままだと、開き直した時に図形だけ半回転して控除が外れる
+        tri.angleInLocal_ = -180f
         val trilist = TriangleList(tri)
         trianglelist = trilist
         myDeductionList.clear()

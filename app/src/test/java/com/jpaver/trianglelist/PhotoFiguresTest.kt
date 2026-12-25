@@ -190,6 +190,21 @@ class PhotoFiguresTest {
         }
     }
 
+    /** 読めない図だけが残ったら、残りとして数えない (開いても出せないので)。 */
+    @Test
+    fun onlyUnreadableFiguresLeftIsNothingLeft() {
+        ActivityScenario.launch(MainActivity::class.java).use { s ->
+            s.attach()
+            s.open()
+            paste("図,1,本線\n三角,1,3,4,5,-,-,-\n図,2,支線\n三角,1,3,x,5,-,-,-")
+            org.robolectric.shadows.ShadowToast.reset()
+            press("置き換える")
+            answerAlert(DialogInterface.BUTTON_NEGATIVE)
+            assertEquals(null, org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertEquals(0, act.remainingPhotoFigures().figures.size)
+        }
+    }
+
     /** 残りがある時の「やり直す」は確かめてから。1 つだけの答えは今までどおり。 */
     @Test
     fun startingOverAsksWhenFiguresAreLeft() {

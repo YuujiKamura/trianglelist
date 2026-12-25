@@ -143,7 +143,7 @@ private const val PREF_APPLIED = "photo_figures_applied"
 
 /** まだ画面に出していない図があれば、答えごと残す。無ければ消す。 */
 internal fun MainActivity.keepPhotoFigures(state: PhotoImportState) {
-    val left = state.figures.any { !it.applied && it.result.canReplace }
+    val left = state.left > 0
     PreferenceManager.getDefaultSharedPreferences(this).edit {
         if (left) {
             putString(PREF_ANSWER, state.answer)
@@ -172,8 +172,7 @@ internal fun MainActivity.showPhotoFigure(no: Int) {
     state.markApplied(no)
     keepPhotoFigures(state)
     photoImport?.first?.dismiss()
-    val left = state.figures.count { !it.applied }
-    if (left > 0) Toast.makeText(this, getString(R.string.photo_import_figures_left, left), Toast.LENGTH_LONG).show()
+    if (state.left > 0) Toast.makeText(this, getString(R.string.photo_import_figures_left, state.left), Toast.LENGTH_LONG).show()
 }
 
 /** 図面出力と同じ紙面。まだ画面に出していない図なので、今の図面の紙面 (保持している 1 枚) には触らない。 */

@@ -39,17 +39,17 @@ data class WhatsNewFeature(
 
 data class WhatsNewContent(
     val versionName: String,
-    val headline: String = "図面の入力と出力が\nもっと速く、見やすくなりました",
+    val headline: String = "手書きの展開図を撮って\n図面にできるようになりました",
     val features: List<WhatsNewFeature> = defaultFeatures,
     val guideLabel: String = "操作ガイド",
     val closeLabel: String = "閉じる",
 ) {
     companion object {
         val defaultFeatures = listOf(
-            WhatsNewFeature("📐", "通常表示の寸法ラベル自動配置", "画面の文字サイズでも重なりを抑えて見やすく配置"),
-            WhatsNewFeature("⌨️", "C辺の「完了（✓）」キーで確定", "C辺を入力してキーボードの完了を押すだけで図形を追加・更新"),
-            WhatsNewFeature("📄", "図面出力＆現場設定が1画面に整理", "文字サイズと形式を上に配置。工事名・路線名の履歴辞書つき"),
-            WhatsNewFeature("🎨", "レイアウト表示のまま軽快に編集", "塗り色と選択ハイライトを保ってスムーズに追従"),
+            WhatsNewFeature("📷", "写真から作る（試作）", "GeminiなどのAIアプリが読んだ寸法を貼り付けて図面に。1枚の紙に図がいくつあっても、1つずつ選べます"),
+            WhatsNewFeature("🛣️", "台形で道を入力（試作）", "幅と延長で入力できます。メニューの「試作機能を使う」をオンにしてください"),
+            WhatsNewFeature("💾", "図面を置き換える前に確認", "新規作成やCSV読込の前に、今の図面を保存するか尋ねます"),
+            WhatsNewFeature("🔴", "控除の位置ずれを修正", "開き直した時や、回して戻した時に、控除が図形から離れないようにしました"),
         )
     }
 }
