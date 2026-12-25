@@ -45,6 +45,17 @@ internal fun MainActivity.showWhatsNewDialog(): Dialog? {
     }
     dialog.show()
     whatsNewDialog = dialog
+    val closeOnDestroy = object : androidx.lifecycle.DefaultLifecycleObserver {
+        override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) {
+            if (dialog.isShowing) dialog.dismiss()
+            if (whatsNewDialog === dialog) whatsNewDialog = null
+        }
+    }
+    lifecycle.addObserver(closeOnDestroy)
+    dialog.setOnDismissListener {
+        lifecycle.removeObserver(closeOnDestroy)
+        if (whatsNewDialog === dialog) whatsNewDialog = null
+    }
     dialog.window?.setLayout(
         (resources.displayMetrics.widthPixels * 0.92f).toInt(),
         ViewGroup.LayoutParams.WRAP_CONTENT,

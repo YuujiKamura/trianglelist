@@ -112,6 +112,8 @@ android {
                 // 後続の画面起動テストが連鎖して落ちる (2026-12-18 dev 版で再現)。
                 it.maxHeapSize = "2g"
                 it.minHeapSize = "128m" // 既定は物理メモリの 1/64 (64GB 機で 1GB) を起動時に予約する
+                // Compose ダイアログを含む画面起動テストが増えて単一 JVM で OOM するため、25 クラスごとに JVM を作り直す
+                it.forkEvery = 25L
                 // クラスごとに別の JVM へ振り分ける。CI の 4 コアでは 1 のまま。
                 it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
             }
