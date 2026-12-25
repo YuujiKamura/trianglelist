@@ -1989,6 +1989,7 @@ class MainActivity : AppCompatActivity() {
     private fun setDeductionList(){
         myDeductionList.current = myDeductionList.size()
         trianglelist.changeSelectedNumber(trianglelist.size())
+        myview.trianglelist.changeSelectedNumber(trianglelist.size())
     }
 
     private fun updateFabAppearance() {
@@ -3158,6 +3159,8 @@ class MainActivity : AppCompatActivity() {
                 getList(deductionMode), editorLine2, myELThird
             )
         }
+
+        if (myview.isPaperPlacementVisible) return
 
         // 三角形番号が押されたときはセンタリング
         val RANGE = 0.4f / zoomsize
