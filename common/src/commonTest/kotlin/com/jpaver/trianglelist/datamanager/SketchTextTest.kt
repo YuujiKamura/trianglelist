@@ -638,6 +638,39 @@ class SketchTextTest {
         assertFalse(SketchText.parseFigures("図,1\n三角,1,3,4,5,-,-,-\n図,2\n三角,2,4,5,3,1,B,-")[1].result.canReplace)
     }
 
+    /** 2026-12-25 に実機の Gemini が、離れた四角が 4 つある展開図を読んだ答え (不明の文は短くした)。 */
+    @Test
+    fun fourSeparateRectanglesReadByGemini() {
+        val got = SketchText.parseFigures("""
+            ```
+            図,1,①
+            四角,1,1.00,43.00,1.00,,,,縦
+            図,2,②
+            四角,1,3.70,2.00,3.70,,,,縦
+            図,3,③
+            四角,1,2.40,1.00,2.40,,,,縦
+            図,4,④
+            四角,1,2.40,1.00,2.40,,,,縦
+            不明,測点の記載がないため4つの図に分けました。
+            不明,向かい側に寸法表記がなく、長方形と解釈しました。
+            ```
+        """.trimIndent(), routeName = "今の路線")
+        assertEquals(listOf("43.0", "7.4", "2.4", "2.4"), got.map { "${kotlin.math.round(it.result.totalArea * 100) / 100}" })
+        assertEquals(listOf("①", "②", "③", "④"), got.map { it.name })
+        assertEquals(listOf("", "", "", ""), got.map { it.routeName }, "番号は路線名ではない")
+        for (f in got) {
+            assertTrue(f.result.canReplace)
+            assertEquals(2, f.result.warnings.size, "最後の不明はどの図にも出す")
+            assertTrue("rosenname, 今の路線" in f.result.csvText)
+        }
+    }
+
+    @Test
+    fun aNumberIsNotARouteName() {
+        for (n in listOf("①", "2", "（3）", "No.4", "図5", "⑳", "")) assertEquals("", SketchText.routeNameOf(n), n)
+        for (n in listOf("本線", "1号線", "中央橋 ①", "A", "北側（2）")) assertEquals(n, SketchText.routeNameOf(n))
+    }
+
     /** 離れた図を続けて書かれると、間も道になって面積が増える。黙って通さない。 */
     @Test
     fun aWideGapBetweenStationsIsReported() {

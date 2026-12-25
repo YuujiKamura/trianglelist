@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -49,8 +50,8 @@ class PhotoFiguresTest {
         三角,1,6.0,5.0,4.0,-,-,-
         三角,2,5.0,4.0,3.0,1,B,-
         図,3,-
-        三角,1,3.0,x,5.0,-,-,-
         不明,辺Bが読めない
+        三角,1,3.0,x,5.0,-,-,-
         ```
     """.trimIndent()
 
@@ -58,7 +59,10 @@ class PhotoFiguresTest {
         shadowOf(Looper.getMainLooper()).idle()
         composeRule.waitForIdle()
     }
-    private fun press(text: String) { composeRule.onNodeWithText(text).performScrollTo().performClick(); settle() }
+    private fun press(text: String) {
+        composeRule.onNodeWithText(text).run { if (text == "この図を捨てる") performScrollTo() else this }.performClick()
+        settle()
+    }
     private fun next() { composeRule.onNodeWithTag("photo_figure_next").performClick(); settle() }
     private fun answerAlert(which: Int) {
         when (val d = ShadowDialog.getLatestDialog()) {
@@ -116,6 +120,7 @@ class PhotoFiguresTest {
             composeRule.onNodeWithText("置き換える").assertIsNotEnabled()
             composeRule.onNodeWithTag("photo_figure_next").assertIsNotEnabled()
             save("photo-figures-3.png")
+            for (button in listOf("やり直す", "閉じる", "置き換える")) composeRule.onNodeWithText(button).assertIsDisplayed()
             assertEquals("見ただけでは変わらない", before, area(), 0f)
 
             // 読めなかった図を捨てる。間違えて押しても、やめれば残る

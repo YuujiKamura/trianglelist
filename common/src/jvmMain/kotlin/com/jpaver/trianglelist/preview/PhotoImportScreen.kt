@@ -185,11 +185,10 @@ fun PhotoImportScreen(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,
         ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            // 注意書きが長くても、下のボタンはいつも見える所に置く
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -230,7 +229,7 @@ fun PhotoImportScreen(
                         )
                         Text(strings.pageLabel(page + 1, pages.size), style = MaterialTheme.typography.bodySmall)
                     }
-                } else if (figure != null && figure.previewTris.isNotEmpty()) {
+                } else if (figure != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -283,7 +282,8 @@ fun PhotoImportScreen(
                     TextButton(onClick = onDiscard) { Text(strings.discard, color = Color(0xFFD32F2F)) }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+            }
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

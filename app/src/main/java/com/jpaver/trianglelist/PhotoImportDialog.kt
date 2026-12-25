@@ -119,6 +119,8 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
         decor.setViewTreeSavedStateRegistryOwner(this)
     }
     dialog.show()
+    // 図を切り替えて高さが変わっても、送りのボタンが動かないように上にそろえる
+    dialog.window?.setGravity(android.view.Gravity.TOP)
     dialog.window?.setLayout(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -164,7 +166,7 @@ internal fun MainActivity.remainingPhotoFigures(): PhotoImportState = PhotoImpor
 internal fun MainActivity.showPhotoFigure(no: Int) {
     val state = remainingPhotoFigures()
     val figure = state.figures.firstOrNull { it.no == no } ?: return
-    if (!replaceDrawingFromSketch(figure.result.csvText, figure.name)) return
+    if (!replaceDrawingFromSketch(figure.result.csvText, figure.source.routeName)) return
     state.markApplied(no)
     keepPhotoFigures(state)
     photoImport?.first?.dismiss()
@@ -178,7 +180,7 @@ private suspend fun MainActivity.photoFigurePages(figure: PhotoFigure): List<Bit
     val doc = CsvCodec.parse(figure.result.csvText)
     val list = CsvCodec.build(doc)
     if (list.size() == 0 && MixedShapes.of(doc, list).isEmpty) return emptyList()
-    val snap = drawingSnapshot(params, list, DeductionList(), figure.name.ifEmpty { rosenname }, doc.takeIf { it.hasRectangles })
+    val snap = drawingSnapshot(params, list, DeductionList(), figure.source.routeName.ifEmpty { rosenname }, doc.takeIf { it.hasRectangles })
     return withContext(Dispatchers.Default) {
         runCatching { renderLayout(PaperLayout.compute(snap.paperKey, snap.writer(DrawingFormat.DXF)))?.bitmaps }
             .onFailure { android.util.Log.w("PhotoImport", "could not draw the paper", it) }

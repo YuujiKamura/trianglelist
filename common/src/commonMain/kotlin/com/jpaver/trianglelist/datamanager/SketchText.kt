@@ -29,7 +29,10 @@ data class SketchParseResult(
 }
 
 /** 1 枚の写真に描いてあった、互いにつながっていない図の 1 つ。[no] は答えの中の順番 (1 から)。 */
-class SketchFigure(val no: Int, val name: String, val result: SketchParseResult)
+class SketchFigure(val no: Int, val name: String, val result: SketchParseResult) {
+    /** 路線名にする名前。① や No.2 のような番号だけなら、名前ではないので空。 */
+    val routeName: String get() = SketchText.routeNameOf(name)
+}
 
 object SketchText {
 
@@ -42,7 +45,7 @@ object SketchText {
             "- 写真が横向き・逆向きの場合は、文字が正立する向きに頭の中で回転して読んでください。\n" +
             "- 対角線や面積の計算はしないでください。図に書いてある数字だけを正確に写してください。\n" +
             "- 小数点の抜け（例: `350` → `3.50`）は補ってよいですが、補ったこと・迷う点・読めない数字は推測で確定せず、必ず `不明` 行に書いてください。\n" +
-            "- つながっていない図が2つ以上ある時は、図ごとに分けて書いてください。それぞれの図の行の前に `図,<番号>,<その図に書いてある名前（無ければ ->）>` を1行置き、三角・四角の番号は図ごとに1から数え直します。同じ路線でも、途中が離れていて線がつながっていなければ別の図です。図が1つだけなら `図` の行は書きません。\n\n" +
+            "- つながっていない図が2つ以上ある時は、図ごとに分けて書いてください。それぞれの図の行の前に `図,<番号>,<名前>` を1行置き、三角・四角の番号は図ごとに1から数え直します。同じ路線でも、途中が離れていて線がつながっていなければ別の図です。`<名前>` はその図の路線名や箇所名で、①などの番号は名前ではありません。図に無ければ紙全体の題名にある路線名や箇所名、それも無ければ `-` にします。図が1つだけなら `図` の行は書きません。\n\n" +
             "出力形式（1行1要素）:\n" +
             "1. 測点ごとの幅員（起点 No.0 から順に）:\n" +
             "   `幅,<測点>,<手前側の幅>,<先側の幅>`\n" +
@@ -155,7 +158,10 @@ object SketchText {
     ): List<SketchFigure> {
         val outside = mutableListOf<SketchIssue>()
         val sections = mutableListOf("" to mutableListOf<Pair<Int, String>>())
-        for (line in extractActiveLines(input, outside)) {
+        val lines = extractActiveLines(input, outside)
+        // 答えの最後にまとめて書いた不明は、どの図のことか決まっていないので全部の図に出す
+        val notes = lines.takeLastWhile { (_, s) -> s.isBlank() || s.trim() == "```" || fields(normalizeLine(s)).first() == "不明" }
+        for (line in lines.dropLast(notes.size)) {
             val parts = fields(normalizeLine(line.second))
             if (parts.first() == "図") {
                 sections += parts.drop(2).joinToString(",").takeIf { it != "-" }.orEmpty() to mutableListOf()
@@ -166,9 +172,12 @@ object SketchText {
             .ifEmpty { listOf("" to emptyList()) }
         return parts.mapIndexed { i, (name, lines) ->
             val issues = if (i == 0) outside.toMutableList() else mutableListOf()
-            SketchFigure(i + 1, name, parseLines(lines, issues, projectName, name.ifEmpty { routeName }, contractor, drawingNumber))
+            SketchFigure(i + 1, name, parseLines(lines + notes, issues, projectName, routeNameOf(name).ifEmpty { routeName }, contractor, drawingNumber))
         }
     }
+
+    internal fun routeNameOf(name: String): String =
+        if (name.replace(Regex("(?i)no|図"), "").any { it.isLetter() }) name else ""
 
     private fun splitByRoot(lines: List<Pair<Int, String>>): List<List<Pair<Int, String>>> {
         val rows = lines.map { it to fields(normalizeLine(it.second)) }
