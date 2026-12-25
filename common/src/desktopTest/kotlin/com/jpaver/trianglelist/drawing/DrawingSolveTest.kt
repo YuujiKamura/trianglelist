@@ -84,6 +84,9 @@ class DrawingSolveTest {
         val written = CsvCodec.parse(CsvCodec.serialize(DrawingFile.write(drawing)))
         val again = DrawingFile.read(written)
         if (again != drawing) add("読み直し: " + firstDifference(drawing, again))
+        // 書き戻す長さも変わらない (0 の A だけは親の辺で埋める)
+        fun lengths(d: CsvCodec.CsvDoc) = CsvCodec.figures(d).filter { it.drawn }.map { f -> (if (f.isRectangle) 2..4 else 1..3).map { f.row.chunks[it].toFloat() } }.sortedBy { "${it.drop(1)} ${it.first()}" }
+        for ((a, b) in lengths(doc).zip(lengths(written))) if (a.zip(b).withIndex().any { (i, v) -> abs(v.first - v.second) > 1e-4f && !(i == 0 && v.first == 0f) }) add("長さ $a → $b")
         val now = direct(written)
         if (numbers) difference(was.shapes, now.shapes, labels)?.let { add("今の版で開く: $it") }
         difference(drawing.solvedShapes(), now.shapes)?.let { add("書いた物と計算: $it") }
@@ -112,6 +115,9 @@ class DrawingSolveTest {
     @Test
     fun realDrawingsStayTheSame() {
         val bad = files().flatMap { f -> problems(read(f)).map { "${f.name}: $it" } }
+        for (f in files()) DrawingFile.read(CsvCodec.parse(read(f))).figures.let { all ->
+            println("${f.name} ${all.groupingBy { it.joint?.fit }.eachCount()} 使われない長さ ${all.mapNotNull { x -> (x.form as? Form.Shared)?.let { x.unread.filterKeys { k -> k in 1..3 }.values.firstOrNull() } }}")
+        }
         assertTrue(files().size >= 15, "${files().size}")
         assertTrue(bad.isEmpty(), bad.joinToString("\n"))
     }
@@ -271,7 +277,7 @@ class DrawingSolveTest {
     @Test
     fun anUnusableRowKeepsItsWords() {
         val drawing = DrawingFile.read(CsvCodec.parse("1,6.0,5.0,4.0,-1,-1\n2,x,,4.0,1,1,名前,,メモ\n3,5.0,4.0,3.0,1,1\n"))
-        assertNull(drawing.figures[1].shape)
+        assertNull(drawing.shapeOf(drawing.figures[1].id))
         assertEquals(listOf("2,x,,4.0,1,1,名前,,メモ"), DrawingFile.write(drawing).figureRows.map { it.chunks.joinToString(",") }.filter { "メモ" in it })
         assertEquals(2, solve(drawing).numberOf(drawing.figures[2].id))
         assertNull(solve(drawing).numberOf(drawing.figures[1].id))
@@ -358,7 +364,7 @@ class DrawingSolveTest {
         val rows = "1,6.0,5.0,4.0,-1,-1\n2,5.0,6.0,6.0,1,1\n"
         val c = direct(CsvCodec.parse(rows)).shapes[0].centroid()
         val before = DrawingFile.read(CsvCodec.parse(rows + "Deduction,1,桝,0.5,0.8,1,Box,0,${c.x},${c.y},9,9,20\n"))
-        val small = before.copy(figures = listOf(before.figures[0].copy(shape = Shape.Triangle(1f, 1f, 1f))))
+        val small = before.copy(figures = listOf(before.figures[0].copy(form = Form.Alone(Shape.Triangle(1f, 1f, 1f)))))
         val left = small.copy(deductions = small.deductions.map { reseat(solve(small), it) })
         assertEquals(before.deductions, left.deductions)
         assertEquals(left.deductions[0].seat, DrawingFile.read(CsvCodec.parse(CsvCodec.serialize(DrawingFile.write(left)))).deductions[0].seat)
@@ -451,22 +457,24 @@ class DrawingSolveTest {
             repeat(random.nextInt(1, 9)) { i ->
                 val now = solve(drawing)
                 val parent = drawing.figures.randomOrNull(random)?.takeIf { random.nextInt(5) > 0 }
-                val joint = parent?.let { Joint(it.id, random.nextInt(1, if (it.shape is Shape.Trapezoid) 4 else 3), Joint.Fit.entries.random(random), random.nextInt(3)) }
+                val joint = parent?.let { Joint(it.id, random.nextInt(1, if (it.isTrapezoid) 4 else 3), Joint.Fit.entries.random(random), random.nextInt(3)) }
                 val edge = joint?.takeIf { it.fit == Joint.Fit.Shared }?.let { now.shapes.getValue(it.parent).getLine(it.side).length.toFloat() }
                 val trapezoid = random.nextInt(3) == 0
                 val a = edge ?: length()
                 val shape = if (trapezoid) Shape.Trapezoid(a, length(), length(), random.nextInt(3), if (joint == null) 0 else listOf(0, 1, 3).random(random))
                 else Shape.Triangle(a, a, a * 0.9f)
+                // 斜めの分より短い親の辺には、横腹では載らない
+                val form = formOf(shape, joint).let { if (edge != null && shape.on(edge) == null) formOf(shape, joint!!.copy(fit = Joint.Fit.Stepped)) else it }
                 var root: Figure? = parent
-                while (root != null && root.shape !is Shape.Trapezoid && root.joint != null) { val up = root.joint!!.parent; root = drawing.figures.first { it.id == up } }
-                val listed = !trapezoid && root?.shape !is Shape.Trapezoid
+                while (root != null && !root.isTrapezoid && root.joint != null) { val up = root.joint!!.parent; root = drawing.figures.first { it.id == up } }
+                val listed = !trapezoid && root?.isTrapezoid != true
                 val free = listed && (joint == null || joint.fit == Joint.Fit.Apart)
                 val station = if (random.nextBoolean()) random.nextInt(4) else null
-                drawing = drawing.copy(nextId = i * 3 + 10, figures = drawing.figures + Figure(
-                    ItemId(i * 3 + 7), shape, joint, if (free && random.nextBoolean()) random.nextInt(-1800, 1800) / 10f else 0f, listOf("", "No.$i").random(random),
+                drawing = drawing.copy(nextId = i * 3 + 10, figures = (drawing.figures + Figure(
+                    ItemId(i * 3 + 7), form, if (free && random.nextBoolean()) random.nextInt(-1800, 1800) / 10f else 0f, listOf("", "No.$i").random(random),
                     listOf(null, 0, 4).random(random), if (trapezoid || random.nextBoolean()) null else Point(short(random.nextDouble()), short(random.nextDouble())),
                     if (trapezoid) Labels(station = station) else if (random.nextBoolean()) Labels(station = station) else Labels(three(), three(), random.nextBoolean(), random.nextBoolean(), station, random.nextBoolean()),
-                ))
+                )).joined())
             }
             val solved = solve(drawing)
             assertEquals(drawing.figures.size, solved.shapes.size)
@@ -481,7 +489,7 @@ class DrawingSolveTest {
             val again = DrawingFile.read(CsvCodec.parse(CsvCodec.serialize(DrawingFile.write(drawing))))
             val ids = (drawing.figures.map { it.id } + drawing.deductions.map { it.id }).withIndex().associate { (i, id) -> id to ItemId(i + 1) }
             val expected = drawing.copy(
-                figures = drawing.figures.map { f -> f.copy(id = ids.getValue(f.id), joint = f.joint?.let { it.copy(parent = ids.getValue(it.parent)) }) },
+                figures = drawing.figures.map { f -> f.copy(id = ids.getValue(f.id), form = f.form.under(ids)) },
                 deductions = drawing.deductions.map { d -> d.copy(id = ids.getValue(d.id), seat = d.seat.copy(on = d.seat.on?.let(ids::getValue))) },
                 nextId = ids.size + 1,
             )
@@ -500,9 +508,9 @@ class DrawingSolveTest {
             val shape = if (n % 3 == 0) Shape.Trapezoid(a, random.nextFloat() * 20 + 1, random.nextFloat() * 50 + 1, n % 9 / 3)
             else { val b = random.nextFloat() * 30 + 1; Shape.Triangle(a, b, abs(a - b) + (a + b - abs(a - b)) * (random.nextFloat() * 0.9f + 0.05f)) }
             val hole = if (n % 2 == 0) Hole.Circle(random.nextFloat() * 3) else Hole.Box(random.nextFloat() * 3, random.nextFloat() * 3)
-            val drawing = Drawing(figures = listOf(Figure(ItemId(1), shape)), deductions = listOf(Deduction(ItemId(2), "桝", hole, Seat(ItemId(1), Point(0.1, 0.1)))), nextId = 3)
+            val drawing = Drawing(figures = listOf(Figure(ItemId(1), formOf(shape, null))), deductions = listOf(Deduction(ItemId(2), "桝", hole, Seat(ItemId(1), Point(0.1, 0.1)))), nextId = 3)
             val again = DrawingFile.read(CsvCodec.parse(CsvCodec.serialize(DrawingFile.write(drawing))))
-            assertEquals(shape, again.figures[0].shape)
+            assertEquals(shape, again.shapeOf(ItemId(1)))
             assertEquals(hole, again.deductions[0].hole)
             val solved = solve(drawing)
             val (figures, holes) = workbook(solved.shapes.values.toList(), solved.deductions)

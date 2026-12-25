@@ -18,6 +18,14 @@ internal val ROOT = ItemId(1)
 internal val TARGET = ItemId(2)
 
 internal fun Drawing.doing(e: Edit, name: String = ""): Drawing = assertIs<EditResult.Done>(edit(this, e), "$name $e").drawing
+/** 親の印を [ids] で付け替えたもの。 */
+internal fun Form.under(ids: Map<ItemId, ItemId>): Form = when (this) {
+    is Form.Alone -> this
+    is Form.Shared -> copy(parent = ids.getValue(parent))
+    is Form.Own -> copy(parent = ids.getValue(parent))
+    is Form.Unusable -> copy(parent = parent?.let(ids::getValue))
+}
+
 internal fun Drawing.figure(id: ItemId) = figures.first { it.id == id }
 internal fun Drawing.deduction(id: ItemId) = deductions.first { it.id == id }
 
@@ -51,7 +59,7 @@ private fun build(): Sequence<Case> = sequence {
             val a = if (fit == Fit.Shared) edge else 3.5f
             var d = Drawing(angle = angle).doing(Edit.AddFigure(root, "親"))
             d = d.doing(Edit.AddFigure(attachedShape(kind, a), "本体", Joint(ROOT, side, fit, place)))
-            val target = d.figure(TARGET).shape!!
+            val target = d.shapeOf(TARGET)!!
             if (next != "無し") {
                 // どの向きの台形でも空いている、先の辺
                 val e = if (target is Triangle) target.c else (target as Trapezoid).far
@@ -116,7 +124,7 @@ class EditTest {
             if (j.fit != Fit.Shared) continue
             // 親の辺をそのまま使う図形は、いつも親の辺にぴったり載る
             val edge = s.shapes.getValue(j.parent).getLine(j.side)
-            val own = s.shapes.getValue(f.id).getLine((f.shape as? Trapezoid)?.ownSide ?: 0)
+            val own = s.shapes.getValue(f.id).getLine(f.ownSide)
             assertTrue(samePlace(listOf(edge.left, edge.right), listOf(own.left, own.right)), "${f.id} $label")
         }
         for (h in d.deductions) h.seat.on?.let { on -> assertTrue(d.figures.any { it.id == on }, label) }
@@ -129,7 +137,7 @@ class EditTest {
         val again = DrawingFile.read(CsvCodec.parse(CsvCodec.serialize(DrawingFile.write(d))))
         val ids = (d.figures.map { it.id } + d.deductions.map { it.id }).withIndex().associate { (i, id) -> id to ItemId(i + 1) }
         fun Point.same(o: Point?) = o != null && abs(x - o.x) < 1e-6 && abs(y - o.y) < 1e-6
-        assertEquals(d.figures.map { f -> f.copy(id = ids.getValue(f.id), joint = f.joint?.let { it.copy(parent = ids.getValue(it.parent)) }, number = null, turn = 0f) },
+        assertEquals(d.figures.map { f -> f.copy(id = ids.getValue(f.id), form = f.form.under(ids), number = null, turn = 0f) },
             again.figures.map { it.copy(number = null, turn = 0f) }, "開き直す $label")
         for ((a, b) in d.figures.zip(again.figures)) {
             assertTrue(a.number?.same(b.number) ?: (b.number == null) && abs(a.turn - b.turn) < 1e-3, "開き直す $a $b $label")
@@ -143,7 +151,7 @@ class EditTest {
         }
     }
 
-    private fun changeOf(d: Drawing, id: ItemId, shape: Shape = d.figure(id).shape!!, joint: Joint? = d.figure(id).joint, name: String = d.figure(id).name) =
+    private fun changeOf(d: Drawing, id: ItemId, shape: Shape = d.shapeOf(id)!!, joint: Joint? = d.figure(id).joint, name: String = d.figure(id).name) =
         Edit.ChangeFigure(id, shape, name, joint)
 
     @Test
@@ -161,7 +169,7 @@ class EditTest {
         var n = 0
         for (c in cases) for (f in c.drawing.figures) for (k in 0..2) for (by in listOf(0.25f, -0.25f)) {
             val d = c.drawing
-            val shape = when (val s = f.shape!!) {
+            val shape = when (val s = c.drawing.shapeOf(f.id)!!) {
                 is Triangle -> when (k) { 0 -> s.copy(a = s.a + by); 1 -> s.copy(b = s.b + by); else -> s.copy(c = s.c + by) }
                 is Trapezoid -> when (k) { 0 -> s.copy(near = s.near + by); 1 -> s.copy(far = s.far + by); else -> s.copy(length = s.length + by) }
             }
@@ -169,18 +177,18 @@ class EditTest {
             val done = check(d, changeOf(d, f.id, shape), name)
             val g = done.drawing.figure(f.id)
             // 斜めの横腹が 6 mm 足らず変わる直しは、延長の方を親の辺に合わせる
-            if (shape is Trapezoid && shape.ownSide != 0) assertTrue((g.shape as Trapezoid).let { it.copy(length = shape.length) == shape && abs(it.length - shape.length) < 0.006f }, name)
-            else assertEquals(shape, g.shape, name)
+            if (shape is Trapezoid && shape.ownSide != 0) assertTrue((done.drawing.shapeOf(f.id) as Trapezoid).let { it.copy(length = shape.length) == shape && abs(it.length - shape.length) < 0.006f }, name)
+            else assertEquals(shape, done.drawing.shapeOf(f.id), name)
             val parent = f.joint?.let { d.figure(it.parent) }
             // 親の辺に載る長さを変えた時だけ、つなぎ方が変わる
             val attached = when (shape) {
                 is Triangle -> k == 0
-                is Trapezoid -> if (shape.ownSide == 0) k == 0 else k == 2 || attachedChanged(shape, f.shape as Trapezoid)
+                is Trapezoid -> if (shape.ownSide == 0) k == 0 else k == 2 || attachedChanged(shape, d.shapeOf(f.id) as Trapezoid)
             }
-            val pushed = attached && f.joint?.fit == Fit.Shared && shape is Triangle && parent?.shape is Triangle
+            val pushed = attached && f.joint?.fit == Fit.Shared && shape is Triangle && parent?.isTrapezoid == false
             if (attached && f.joint?.fit == Fit.Shared && !pushed) assertEquals(f.joint!!.copy(fit = Fit.Stepped, place = 1), g.joint, name)
             else assertEquals(f.joint, g.joint, name)
-            if (pushed) assertEquals(shape.a, edgeOf(done.drawing.figure(parent!!.id).shape!!, f.joint!!.side), name)
+            if (pushed) assertEquals(shape.a, edgeOf(done.drawing.shapeOf(parent!!.id)!!, f.joint!!.side), name)
             else if (parent != null) assertEquals(parent, done.drawing.figure(parent.id), name)
             settled(d, done, name)
             n++
@@ -261,7 +269,7 @@ class EditTest {
     fun wrongSizesAreRefusedEverywhere() {
         val bad = listOf(0f, -0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.MAX_VALUE)
         for (c in plain) for (f in c.drawing.figures) for (v in bad) for (k in 0..2) {
-            val shape = when (val s = f.shape!!) {
+            val shape = when (val s = c.drawing.shapeOf(f.id)!!) {
                 is Triangle -> when (k) { 0 -> s.copy(a = v); 1 -> s.copy(b = v); else -> s.copy(c = v) }
                 is Trapezoid -> when (k) { 0 -> s.copy(near = v); 1 -> s.copy(far = v); else -> s.copy(length = v) }
             }
@@ -297,17 +305,17 @@ class EditTest {
             for (own in listOf(TARGET, c.next).filterNotNull()) refused(d, change(TARGET, Joint(own, 1)), Refusal.ParentNotBefore, c.name)
             refused(d, change(ROOT, Joint(TARGET, 1)), Refusal.ParentNotBefore, c.name)
             for (id in listOf(TARGET)) refused(d, change(id, Joint(ItemId(99), 1)), Refusal.NoSuchParent, c.name)
-            for (side in listOf(-1, 0, 4) + if (d.figure(ROOT).shape is Triangle) listOf(3) else listOf()) {
+            for (side in listOf(-1, 0, 4) + if (d.shapeOf(ROOT) is Triangle) listOf(3) else listOf()) {
                 refused(d, change(TARGET, t.joint!!.copy(side = side)), Refusal.BadSide, c.name)
-                refused(d, Edit.AddFigure(t.shape!!, "", Joint(ROOT, side)), Refusal.BadSide, c.name)
+                refused(d, Edit.AddFigure(d.shapeOf(TARGET)!!, "", Joint(ROOT, side)), Refusal.BadSide, c.name)
             }
             for (place in listOf(-1, 3)) refused(d, change(TARGET, t.joint!!.copy(place = place)), Refusal.BadSide, c.name)
-            refused(d, Edit.AddFigure(t.shape!!, "", null), Refusal.NoSuchParent, c.name)
-            refused(d, Edit.AddFigure(t.shape, "", Joint(ItemId(99), 1)), Refusal.NoSuchParent, c.name)
+            refused(d, Edit.AddFigure(d.shapeOf(TARGET)!!, "", null), Refusal.NoSuchParent, c.name)
+            refused(d, Edit.AddFigure(d.shapeOf(TARGET)!!, "", Joint(ItemId(99), 1)), Refusal.NoSuchParent, c.name)
             // 親の辺をそのまま使う図形は、1 つの辺に 1 つだけ
-            val again = Edit.AddFigure(attachedShape("台形", edgeOf(d.figure(ROOT).shape!!, t.joint!!.side)), "", Joint(ROOT, t.joint.side))
-            if (t.joint.fit == Fit.Shared) refused(d, again, Refusal.SideTaken, c.name) else check(d, again, c.name)
-            val own = (t.shape as? Trapezoid)?.ownSide ?: 0
+            val again = Edit.AddFigure(attachedShape("台形", edgeOf(d.shapeOf(ROOT)!!, t.joint!!.side)), "", Joint(ROOT, t.joint!!.side))
+            if (t.joint!!.fit == Fit.Shared) refused(d, again, Refusal.SideTaken, c.name) else check(d, again, c.name)
+            val own = t.ownSide
             if (own != 0) refused(d, Edit.AddFigure(Triangle(3f, 3f, 3f), "", Joint(TARGET, own)), Refusal.SideTaken, c.name)
             for (s in listOf(Trapezoid(3f, 3f, 3f, align = 3), Trapezoid(3f, 3f, 3f, ownSide = 2)))
                 refused(d, Edit.AddFigure(s, "", Joint(ROOT, 1)), Refusal.BadSide, c.name)
@@ -320,7 +328,7 @@ class EditTest {
         var n = 0
         for (c in cases) if (c.drawing.angle == 0f) {
             val d = c.drawing
-            val root = d.figure(ROOT).shape!!
+            val root = d.shapeOf(ROOT)!!
             for (side in 1..(if (root is Triangle) 2 else 3)) for ((fit, place) in joints) for (kind in kinds) {
                 val shape = attachedShape(kind, if (fit == Fit.Shared) edgeOf(root, side) else 3.5f)
                 val edit = changeOf(d, TARGET, shape, Joint(ROOT, side, fit, place))
@@ -351,7 +359,7 @@ class EditTest {
                 val joint = Joint(parent, to)
                 val shape = attachedShape(kind, a + typed)
                 val name = "$root $from → $parent $to $fit $kind $typed"
-                val edge = edgeOf(d.figure(parent).shape!!, to)
+                val edge = edgeOf(d.shapeOf(parent)!!, to)
                 val now = check(d, changeOf(d, id, shape, joint), name).drawing
                 val f = now.figure(id)
                 if (typed < 0.006f || abs(a + typed - edge) < 0.006f) {
@@ -359,12 +367,12 @@ class EditTest {
                         is Triangle -> shape.copy(a = edge)
                         is Trapezoid -> if (shape.ownSide == 0) shape.copy(near = edge) else shape.copy(length = edge)
                     }
-                    assertEquals(joint to fitted, f.joint to f.shape, name)
+                    assertEquals(joint to fitted, f.joint to now.shapeOf(id), name)
                     assertEquals(d.figure(parent), now.figure(parent), name)
-                } else if (kind == "三角形" && d.figure(parent).shape is Triangle) {
-                    assertEquals(joint to shape, f.joint to f.shape, name)
-                    assertEquals(a + typed, edgeOf(now.figure(parent).shape!!, to), name)
-                } else assertEquals(Joint(parent, to, Fit.Stepped, 1) to shape, f.joint to f.shape, name)
+                } else if (kind == "三角形" && d.shapeOf(parent) is Triangle) {
+                    assertEquals(joint to shape, f.joint to now.shapeOf(id), name)
+                    assertEquals(a + typed, edgeOf(now.shapeOf(parent)!!, to), name)
+                } else assertEquals(Joint(parent, to, Fit.Stepped, 1) to shape, f.joint to now.shapeOf(id), name)
                 n++
             }
         assertTrue(n > 500, "$n")
@@ -428,7 +436,7 @@ class EditTest {
             assertEquals(d.nextId, e.drawing.doing(Edit.AddFigure(Triangle(3f, 3f, 3f), "", Joint(ROOT, 1, Fit.Stepped))).figures.last().id.value, c.name)
         }
         // 先頭でも、何も付いていなければ消せる
-        val two = Drawing(figures = listOf(Figure(ItemId(1), Triangle(3f, 3f, 3f)), Figure(ItemId(2), Triangle(4f, 4f, 4f))), nextId = 3)
+        val two = Drawing(figures = listOf(Figure(ItemId(1), formOf(Triangle(3f, 3f, 3f), null)), Figure(ItemId(2), formOf(Triangle(4f, 4f, 4f), null))), nextId = 3)
         assertEquals(listOf(ItemId(2)), check(two, Edit.RemoveFigure(ItemId(1)), "").drawing.figures.map { it.id })
     }
 
@@ -447,7 +455,7 @@ class EditTest {
         for (c in cases) for (extra in listOf(listOf(), listOf(1), listOf(3), listOf(1, 3))) {
             var d = c.drawing
             refused(d, Edit.SwapWidthAndLength(ROOT), Refusal.CannotSwap, c.name)
-            val s = d.figure(TARGET).shape
+            val s = d.shapeOf(TARGET)
             if (s is Trapezoid) for (side in extra) if (side != s.ownSide) d = d.doing(Edit.AddFigure(Triangle(3f, 3f, 3f), "", Joint(TARGET, side, Fit.Stepped, 1)))
             val e = Edit.SwapWidthAndLength(TARGET)
             if (s !is Trapezoid || (s.ownSide == 0 && extra.size == 2)) { refused(d, e, Refusal.CannotSwap, c.name); continue }
@@ -459,7 +467,7 @@ class EditTest {
             val again = check(now, e, c.name).drawing
             for ((id, v) in before) assertTrue(samePlace(v, outline(again).getValue(id)), "${c.name} $extra $id 戻す")
             for (h in d.deductions) sameHole(d, again, h.id, c.name)
-            for ((x, own) in listOf(d to s.ownSide, now to (now.figure(TARGET).shape as Trapezoid).ownSide)) {
+            for ((x, own) in listOf(d to s.ownSide, now to (now.shapeOf(TARGET) as Trapezoid).ownSide)) {
                 val r = Edit.ReverseDirection(TARGET)
                 if (own == 0 || x.figures.any { it.joint?.parent == TARGET && it.joint!!.side == 2 }) { refused(x, r, Refusal.CannotSwap, c.name); continue }
                 // 向きを替えると先に付けられる図形が変わる
@@ -468,7 +476,7 @@ class EditTest {
                 for (h in d.deductions) sameHole(d, y, h.id, "${c.name} 逆")
                 reversed++
             }
-            refused(d.copy(figures = d.figures.map { if (it.id == TARGET) it.copy(shape = s.copy(far = s.far + 0.1f)) else it }), e, Refusal.CannotSwap, c.name)
+            refused(d.copy(figures = d.figures.map { if (it.id == TARGET) it.copy(form = formOf(s.copy(far = s.far + 0.1f), it.joint)) else it }), e, Refusal.CannotSwap, c.name)
             n++
         }
         assertTrue(n > 1000 && reversed > 100, "$n $reversed")
@@ -539,7 +547,7 @@ class EditTest {
             val d = c.drawing
             refused(d, Edit.TurnPart(ROOT, 30f), Refusal.NotApart, c.name)
             val f = d.figure(TARGET)
-            if (f.joint!!.fit != Fit.Apart || f.shape !is Triangle || d.figure(ROOT).shape !is Triangle) {
+            if (f.joint!!.fit != Fit.Apart || f.isTrapezoid || d.shapeOf(ROOT) !is Triangle) {
                 refused(d, Edit.TurnPart(TARGET, 30f), Refusal.NotApart, c.name)
                 continue
             }
@@ -557,7 +565,7 @@ class EditTest {
             // 回した後に親を直しても、向きは残る
             assertEquals(now.figures.map { it.turn }, check(now, changeOf(now, ROOT, Triangle(6f, 5.5f, 4.5f)), c.name).drawing.figures.map { it.turn }, c.name)
             // 離すのをやめると向きの差は無くなり、先の図形も一緒に戻る
-            val joined = check(now, changeOf(now, TARGET, joint = f.joint.copy(fit = Fit.Stepped)), c.name).drawing
+            val joined = check(now, changeOf(now, TARGET, joint = f.joint!!.copy(fit = Fit.Stepped)), c.name).drawing
             assertTrue(joined.figures.all { it.turn == 0f }, c.name)
         }
     }
@@ -631,7 +639,7 @@ class EditTest {
             val d = c.drawing
             assertEquals(f.copy(color = 2), check(d, Edit.Paint(f.id, 2), c.name).drawing.figure(f.id), c.name)
             val labels = Labels(Triple(1, 2, 3), Triple(1, 3, 1), movedB = true, station = 2)
-            if (f.shape is Trapezoid) {
+            if (f.isTrapezoid) {
                 refused(d, Edit.MoveNumber(f.id, Point(1.0, 1.0)), Refusal.NotATriangle, c.name)
                 refused(d, Edit.PlaceLabels(f.id, labels), Refusal.NotATriangle, c.name)
                 assertEquals(Labels(station = 2, movedStation = true), check(d, Edit.PlaceLabels(f.id, Labels(station = 2, movedStation = true)), c.name).drawing.figure(f.id).labels, c.name)
@@ -650,7 +658,7 @@ class EditTest {
 
     @Test
     fun whatIsNotThereCannotBeEdited() {
-        val broken = Figure(ItemId(50), null, unread = mapOf(0 to "9"))
+        val broken = Figure(ItemId(50), Form.Unusable(null), unread = mapOf(0 to "9"))
         val d = cases.first { it.hole != null }.drawing.let { it.copy(figures = it.figures + broken, nextId = 60) }
         for (id in listOf(ItemId(50), ItemId(99), d.deductions.first().id)) for (e in listOf(
             Edit.ChangeFigure(id, roots[0], "", null), Edit.RemoveFigure(id), Edit.SwapWidthAndLength(id), Edit.ReverseDirection(id), Edit.NextPlace(id), Edit.Paint(id, 1),

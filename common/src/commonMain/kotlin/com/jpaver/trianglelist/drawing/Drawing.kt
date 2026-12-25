@@ -25,7 +25,12 @@ data class Drawing(
     val text: TextSize = TextSize(),
     val unread: Unread = Unread(),
     val nextId: Int = 1,
-)
+) {
+    private val shapes by lazy { figures.shapes() }
+
+    /** 図形 [id] の寸法。親の辺をそのまま使う辺の長さは、親から読む。図にならない行は null。 */
+    fun shapeOf(id: ItemId): Shape? = shapes[id]
+}
 
 data class Title(val project: String = "", val route: String = "", val company: String = "", val sheet: String = "")
 
@@ -40,26 +45,48 @@ data class Unread(val before: List<String> = emptyList(), val after: List<String
 
 /**
  * 図形 1 つ。
- * @property shape null は、長さが読めない・閉じないなどで図にならない行 (親がそういう行の時も)。[unread] に元の行を丸ごと持ち、番号には数える。
- * @property joint つなぎ先。null は独立。
+ * @property form 寸法と置き方。
  * @property turn 図面全体の向きからの、この図形だけの向きの差 (度)。独立か、離した ([Joint.Fit.Apart]) 図形だけが 0 以外を持つ。
  * @property color null は色を付けていない。
  * @property number 番号丸を動かした先。A 辺の始点を原点、A 辺の向きを x とした、この図形の中の位置 (実寸)。null は自動。
- * @property unread アプリが読まない列 (列の番号 → 値)。
+ * @property unread アプリが読まない列 (列の番号 → 値)。描くのに使われない長さの列に、親の辺と違う値が書いてある時も、ここに残して書き戻す。
  */
 data class Figure(
     val id: ItemId,
-    val shape: Shape?,
-    val joint: Joint? = null,
+    val form: Form,
     val turn: Float = 0f,
     val name: String = "",
     val color: Int? = null,
     val number: Point? = null,
     val labels: Labels = Labels(),
     val unread: Map<Int, String> = emptyMap(),
-)
+) {
+    /** 図にならない行でない。 */
+    val usable: Boolean get() = form !is Form.Unusable
+    val isTrapezoid: Boolean get() = when (form) {
+        is Form.Alone -> form.shape is Shape.Trapezoid
+        is Form.Own -> form.shape is Shape.Trapezoid
+        is Form.Shared -> form.rest !is Rest.Triangle
+        is Form.Unusable -> false
+    }
 
-/** 図形の寸法。長さは打った値そのまま (丸めない)。 */
+    /** 親に付く自分の辺。[Shape.Trapezoid.ownSide] と同じ。 */
+    val ownSide: Int get() = when (form) {
+        is Form.Alone, is Form.Unusable -> 0
+        is Form.Own -> (form.shape as? Shape.Trapezoid)?.ownSide ?: 0
+        is Form.Shared -> (form.rest as? Rest.Flank)?.ownSide ?: 0
+    }
+
+    /** つなぎ先。null は独立。図にならない行は、親だけが分かる。 */
+    val joint: Joint? get() = when (form) {
+        is Form.Alone -> null
+        is Form.Shared -> Joint(form.parent, form.side, Joint.Fit.Shared, form.place)
+        is Form.Own -> Joint(form.parent, form.side, form.gap.fit, form.place)
+        is Form.Unusable -> form.parent?.let { Joint(it, 0) }
+    }
+}
+
+/** 図形の寸法を全部並べたもの。画面の表の 1 行と、操作に渡す値。長さは打った値そのまま (丸めない)。 */
 sealed interface Shape {
     data class Triangle(val a: Float, val b: Float, val c: Float) : Shape
 
@@ -72,8 +99,12 @@ sealed interface Shape {
 
 /** 親 [parent] の辺 [side] (1=B 2=C 3=台形の D) へのつなぎ方。[place] は長さが違う時の寄せ (0 左 1 中央 2 右)。 */
 data class Joint(val parent: ItemId, val side: Int, val fit: Fit = Fit.Shared, val place: Int = 2) {
-    /** Shared = 親の辺をそのまま使う、Stepped = 長さが違う (二重断面)、Apart = 離して置く。CSV の cp.type の 0, 1, 2。 */
-    enum class Fit { Shared, Stepped, Apart }
+    /**
+     * Shared = 親の辺をそのまま使う、Stepped = 長さが違う (二重断面)、Apart = 離して置く。
+     * Loose = ファイルでは親の辺をそのまま使うのに、書いてある長さが違う図形。書いてある長さで描かれている。
+     * [type] は CSV の cp.type。
+     */
+    enum class Fit(val type: Int) { Shared(0), Stepped(1), Apart(2), Loose(0) }
 }
 
 /** 寸法の置き方。CSV の列 11-16・20-21・26-27 と同じ意味。null は自動。 */
@@ -110,6 +141,7 @@ sealed interface Hole {
  * 1. 付いている図形 (ファイルでは接続先の番号の図形) の中にあれば、それ
  * 2. 無ければ、その場所にある最初の図形
  * 3. どの図形の中にも無ければ、付いている図形のまま。付いている図形が無ければ null
+ * 人が置いた・動かした時は、その場所の最初の図形を選び直す。どこにも乗らなければ null。
  * ファイルには、付いている図形の画面の番号を書く (無ければ 0)。旗が自動の場所と同じ (0.002 以内) なら、読む時に null にする。
  */
 data class Seat(val on: ItemId?, val at: Point, val turn: Double = 0.0, val flag: Point? = null)
