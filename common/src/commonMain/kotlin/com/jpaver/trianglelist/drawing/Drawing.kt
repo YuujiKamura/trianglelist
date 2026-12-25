@@ -86,13 +86,12 @@ data class Labels(
     val movedStation: Boolean = false,
 )
 
-/** 控除 1 つ。[note] はファイルの接続先の番号の控えで、計算には使わない。 */
+/** 控除 1 つ。 */
 data class Deduction(
     val id: ItemId,
     val name: String,
     val hole: Hole,
     val seat: Seat,
-    val note: Int = 0,
     val unread: Map<Int, String> = emptyMap(),
 )
 
@@ -106,5 +105,11 @@ sealed interface Hole {
  * [on] があれば、その図形の A 辺の始点を原点、A 辺の向きを x とした位置と向き。図形が動けば一緒に動く。
  * [on] が null なら、図面の座標 (実寸・上向き・図面全体の向きを当てる前) での位置と向き。
  * [flag] は旗の先。null は自動。
+ *
+ * 付く先の決まり (ファイルを読む時も、操作の後も同じ。だから開き直しても変わらない):
+ * 1. 付いている図形 (ファイルでは接続先の番号の図形) の中にあれば、それ
+ * 2. 無ければ、その場所にある最初の図形
+ * 3. どの図形の中にも無ければ、付いている図形のまま。付いている図形が無ければ null
+ * ファイルには、付いている図形の画面の番号を書く (無ければ 0)。旗が自動の場所と同じ (0.002 以内) なら、読む時に null にする。
  */
 data class Seat(val on: ItemId?, val at: Point, val turn: Double = 0.0, val flag: Point? = null)
