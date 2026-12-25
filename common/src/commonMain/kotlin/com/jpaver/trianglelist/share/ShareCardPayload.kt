@@ -114,7 +114,7 @@ private fun Any?.intValue(): Int {
 
 private fun Any?.doubleValue(): Double = finite((this as Number).toDouble())
 
-private fun StringBuilder.appendJsonString(value: String) {
+internal fun StringBuilder.appendJsonString(value: String) {
     append('"')
     for (char in value) {
         when (char) {

@@ -1,6 +1,7 @@
 package com.jpaver.trianglelist.web
 
 import com.jpaver.trianglelist.datamanager.Cp932Text
+import com.jpaver.trianglelist.drawing.EditorSessionBridge
 
 /**
  * Web 段階1 の JS 境界 (insight #61)。
@@ -163,6 +164,54 @@ fun drawingTextForFile(text: String): String = Cp932Text.forDrawing(text)
 @OptIn(ExperimentalJsExport::class)
 @JsExport
 fun unwritableInDrawing(text: String): String = Cp932Text.unwritable(text)
+
+/* 編集セッション (EditorSessionBridge)。状態の移り方は Android / Desktop と同じ。 */
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionCreate(csv: String): String =
+    EditorSessionBridge.create(csv)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionStateJson(id: Int): String =
+    EditorSessionBridge.stateJson(id)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionToggleMode(id: Int): String =
+    EditorSessionBridge.toggleMode(id)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionSetDraft(id: Int, field: String, value: String): String =
+    EditorSessionBridge.setDraft(id, field, value)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionTapCanvas(id: Int, x: Double, y: Double): String =
+    EditorSessionBridge.tapCanvas(id, x, y)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionAddDeduction(id: Int, name: String, width: Float, height: Float): String =
+    EditorSessionBridge.addDeduction(id, name, width, height)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionUndo(id: Int): String =
+    EditorSessionBridge.undo(id)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionRedo(id: Int): String =
+    EditorSessionBridge.redo(id)
+
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionClose(id: Int) {
+    EditorSessionBridge.close(id)
+}
 
 /**
  * binaries.executable() のリンクに entry point が要るための no-op。
