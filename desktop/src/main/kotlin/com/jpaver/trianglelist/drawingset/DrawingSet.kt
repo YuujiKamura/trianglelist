@@ -137,12 +137,10 @@ object DrawingSet {
             issues += IssueOut("ERROR", 0, "紙面が組めなかった (割り付け失敗)")
         }
 
-        // 面積: モデルの合計と、XLSX 計算書の合計を照合
-        val modelArea = kotlin.math.round((trilist.getArea() + mixed.area() - deductions.getArea()) * 100f) / 100.0
-        val workbookArea = evaluateWorkbookTotal(xlsxFile)
-        if (!modelArea.isFinite() || !workbookArea.isFinite() || abs(modelArea - workbookArea) > 0.010001) {
-            issues += IssueOut("WARNING", 0, "面積が食い違う: 図面 $modelArea / 計算書 $workbookArea")
-        }
+        // 面積: モデルの合計と、XLSX 計算書の合計を照合。0.01 m2 を超える食い違いは ERROR (非 0 終了)
+        val modelArea = kotlin.math.round((trilist.getArea().toDouble() + mixed.area().toDouble() - deductions.getArea().toDouble()) * 100.0) / 100.0
+        val workbookArea = kotlin.math.round(evaluateWorkbookTotal(xlsxFile) * 100.0) / 100.0
+        areaMismatchIssue(modelArea, workbookArea)?.let { issues += it }
 
         return Summary(
             inputKind = kind,
@@ -187,6 +185,14 @@ object DrawingSet {
             return res.csvText to InputKind.SKETCH
         }
         return raw to InputKind.CSV
+    }
+
+    internal fun areaMismatchIssue(modelArea: Double, workbookArea: Double, label: String = ""): IssueOut? {
+        if (!modelArea.isFinite() || !workbookArea.isFinite() || abs(modelArea - workbookArea) > 0.010001) {
+            val tag = if (label.isNotEmpty()) " ($label)" else ""
+            return IssueOut("ERROR", 0, "面積が食い違う$tag: 図面 $modelArea / 計算書 $workbookArea")
+        }
+        return null
     }
 
     /** XLSX の数式を評価して合計行の値を返す。StableDrawingTest と同じ流儀で、最後の「合計…」行の末尾セルを拾う。 */
