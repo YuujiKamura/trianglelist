@@ -2456,15 +2456,18 @@ class MainActivity : AppCompatActivity() {
 
         setCommonFabListener(fab_numreverse){
             trilistUndo = trianglelist.clone()
+            if (deductionMode) dedlistUndo = myDeductionList.clone()
             mainViewModel.setMember( deductionMode, trianglelist, myDeductionList )
 
             whenTriDed({
                 if( BuildConfig.DEBUG ){
                     trianglelist = mainViewModel.fabReverse() as TriangleList
+                    setFabColor(fab_undo, R.color.colorLime)
                     setListAndResetView( { myview.toLastTapTriangle() } )
                 }
             }, {
                 myDeductionList = mainViewModel.fabReverse() as DeductionList
+                setFabColor(fab_undo, R.color.colorLime)
                 setListAndResetView( { myview.invalidate() } )
             })
         }
