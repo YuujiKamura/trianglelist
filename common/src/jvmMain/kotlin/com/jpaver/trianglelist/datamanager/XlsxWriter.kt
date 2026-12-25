@@ -66,6 +66,17 @@ class XlsxWriter() {
         }
     }
 
+    private fun displayWidth(text: String): Int =
+        text.sumOf { if (it.code <= 0x7F) 1 else 2 }
+
+    private fun fitColumn1Width() {
+        val needed = (0..sheet.lastRowNum).maxOfOrNull { r ->
+            val cell = sheet.getRow(r)?.getCell(1)
+            if (cell != null && cell.cellType == CellType.STRING) displayWidth(cell.stringCellValue) + 4 else 0
+        } ?: 12
+        if (needed > 12) sheet.setColumnWidth(1, 256 * needed)
+    }
+
     fun setStyle( style: CellStyle, align: HorizontalAlignment, border: BorderStyle ){
         style.alignment = align
         style.borderBottom = border
@@ -278,6 +289,8 @@ class XlsxWriter() {
                 link.setAddress("http://poi.apache.org")
                 writeRow( endrow + 1,"( This .xlsx file was exported by Apache POI )", styleTitle )
                 writeRow( endrow + 2,"( http://poi.apache.org )", styleTitle, link )
+
+                fitColumn1Width()
 
                 val buffer = ByteArrayOutputStream()
                 try {

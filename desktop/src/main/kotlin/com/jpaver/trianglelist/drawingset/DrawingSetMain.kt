@@ -30,6 +30,12 @@ fun main(args: Array<String>) {
         dpi = dpi,
     )
     println("入力: ${summary.inputKind}")
+    if (summary.figureSummaries.size > 1) {
+        for (f in summary.figureSummaries) {
+            val label = if (f.name.isNotBlank()) "図${f.no} (${f.name})" else "図${f.no}"
+            println("  $label: ${"%.2f".format(f.totalAreaM2)} m2 (計算書 ${"%.2f".format(f.workbookAreaM2)} m2)")
+        }
+    }
     println("面積合計: ${"%.2f".format(summary.totalAreaM2)} m2 (計算書 ${"%.2f".format(summary.workbookAreaM2)} m2)")
     println("三角形: ${summary.triangleCount} / 台形: ${summary.rectangleCount} / 控除: ${summary.deductionCount}")
     println("書いたファイル:")
