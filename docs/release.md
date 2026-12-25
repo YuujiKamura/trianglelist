@@ -21,8 +21,11 @@ gh workflow run android-release.yml --ref main -f step=internal
 # 実機で確かめたら、内部テストへ出したコミットに印を付ける。本文に確かめた内容と端末を書く
 git tag -a checked/<versionCode> internal/<versionCode>^{commit} -m "SC-53E: 1〜6 を確認"
 git push origin checked/<versionCode>
-gh workflow run android-release.yml --ref checked/<versionCode> -f step=production
+gh workflow run android-release.yml --ref main -f step=production
 ```
+
+`step=production` は main から起動する。出すのは main の先頭ではなく、内部テストへ出した最新のコミット。
+出した後、有償・無償とも載ったかを Play に直接聞き (`scripts/play_track.py`)、両方載っていた時だけ tag `v<版>` を付ける。
 
 ## 実機で通す表
 1. 前の版の図面が残っている状態で更新し、開く。面積と形が同じ

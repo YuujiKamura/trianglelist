@@ -42,6 +42,14 @@ jobs:
         run: |
           stop() { echo "::error::$1"; exit 1; }
           at() { git rev-parse -q --verify "refs/tags/$1^{commit}" || true; }
+          # この処理の書き方は起動した main の物、出す中身は内部テストに出したコミットの物を使う
+          git merge-base --is-ancestor HEAD origin/main || stop "main に入っていないコミットは公開しない"
+          cp scripts/play_track.py "$RUNNER_TEMP/play_track.py"
+          newest=$(git tag -l 'internal/*' | sed 's,.*/,,' | sort -n | tail -1)
+          if [ "$STEP" = production ]; then
+            [ -n "$newest" ] || stop "内部テストに出した版が無い"
+            git checkout -q "refs/tags/internal/$newest"
+          fi
           name=$(sed -nE 's/^ *versionName = "(.*)"/\1/p' app/build.gradle.kts | head -1)
           code=$(sed -nE 's/^ *versionCode = ([0-9]+)/\1/p' app/build.gradle.kts | head -1)
           sha=$(git rev-parse HEAD)
@@ -50,7 +58,6 @@ jobs:
           git merge-base --is-ancestor "$sha" origin/main || stop "main に入っていないコミットは公開しない"
           ci=$(gh run list --workflow android-ci.yml --commit "$sha" --event push --json conclusion --jq '.[0].conclusion')
           [ "$ci" = success ] || stop "Android CI が通っていない ($ci)"
-          newest=$(git tag -l 'internal/*' | sed 's,.*/,,' | sort -n | tail -1)
           if [ "$STEP" = internal ]; then
             [ "$code" -gt "${newest:-0}" ] || stop "versionCode $code は内部テストに出した $newest より大きくない"
           else
@@ -83,19 +90,36 @@ jobs:
         if: inputs.step == 'internal'
         run: ./gradlew :app:bundleFreeRelease :app:bundleFullRelease --build-cache
 
+      # gradle の --track などは直前の task にだけ効く。両方の task に 1 つずつ書く
       - name: Publish both to internal testing
         if: inputs.step == 'internal'
         env:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
-        run: ./gradlew :app:publishFreeReleaseBundle :app:publishFullReleaseBundle --track internal --build-cache
+        run: ./gradlew :app:publishFreeReleaseBundle --track internal :app:publishFullReleaseBundle --track internal --build-cache
 
       - name: Promote both to production
         if: inputs.step == 'production'
         env:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
-        run: ./gradlew :app:promoteFreeReleaseArtifact :app:promoteFullReleaseArtifact --from-track internal --promote-track production --release-status completed
+        run: >-
+          ./gradlew
+          :app:promoteFreeReleaseArtifact --from-track internal --promote-track production --release-status completed
+          :app:promoteFullReleaseArtifact --from-track internal --promote-track production --release-status completed
+
+      - name: Ask Play whether both apps are there
+        env:
+          ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
+          TRACK: ${{ inputs.step }}
+          CODE: ${{ steps.gate.outputs.code }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q google-auth requests
+          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/play_track.py" "$TRACK" "$CODE"
 
       - name: Tag
         env:
           TAG: ${{ inputs.step == 'internal' && format('internal/{0}', steps.gate.outputs.code) || format('v{0}', steps.gate.outputs.name) }}
-        run: git tag "$TAG" && git push origin "$TAG"
+        run: |
+          # やり直した時は、同じコミットに付いていればそのままでよい
+          if [ "$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)" ]; then exit 0; fi
+          git tag "$TAG" && git push origin "$TAG"
