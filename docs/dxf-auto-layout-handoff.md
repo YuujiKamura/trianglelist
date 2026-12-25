@@ -2,6 +2,10 @@
 
 ## 現在地
 
+### 2026-12-26 編集画面に幅員区間の入力
+
+- EditorShellScreen に延長と左右幅員 (始・終) の入力を追加した。適用は図面を入力した 1 区間に置き換える (追記ではない)。Undo で戻る。EditorShellScreenTest 4 件・common Desktop 1003 件成功、desktop のコンパイル成功。412×915 の描画を目視。UIA と実機は未実行。次は複数区間を足せる形と測点名の入力。
+
 ### 2026-12-26 測点の区間から編集セッションを作る
 
 - StationRoad を EditorSession・EditorSessionBridge・Web の JS 境界につないだ。区間は 1 行 1 区間のテキストで渡す。EditorSessionBridgeTest 7 件・StationRoadTest 4 件成功、Wasm のコンパイル成功。全テストと UIA、ブラウザからの呼び出しは未実行。次は編集画面に区間の入力をつなぐ。

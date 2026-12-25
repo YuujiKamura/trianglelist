@@ -29,6 +29,17 @@ import com.jpaver.trianglelist.drawing.EditorSession
 import com.jpaver.trianglelist.drawing.Hole
 import com.jpaver.trianglelist.drawing.Refusal
 import com.jpaver.trianglelist.drawing.SessionResult
+import com.jpaver.trianglelist.drawing.StationRoad
+import com.jpaver.trianglelist.drawing.StationSpan
+
+/** 幅員区間の入力欄 (draft のキー → 表示名)。 */
+private val SPAN_FIELDS = listOf(
+    "span_length" to "延長",
+    "span_left_start" to "左幅(L) 始",
+    "span_left_end" to "左幅(L) 終",
+    "span_right_start" to "右幅(R) 始",
+    "span_right_end" to "右幅(R) 終",
+)
 
 /**
  * [EditorSession] を動かす編集画面。状態は呼び出し側が持ち、変わるたびに [onSessionChange] で渡す。
@@ -57,6 +68,37 @@ fun EditorShellScreen(session: EditorSession, onSessionChange: (EditorSession) -
                 else -> "追加できません"
             }
         }
+    }
+
+    /**
+     * 入力した 1 区間の図面に置き換える。前の図面には Undo で戻れる。
+     * 右の幅員が両方とも空なら左右に分けない (左の幅が全幅)。
+     */
+    fun applySpan() {
+        fun number(field: String) = session.draft[field].orEmpty().toFloatOrNull()?.takeIf { it.isFinite() } ?: -1f
+        val noRight = session.draft["span_right_start"].isNullOrBlank() && session.draft["span_right_end"].isNullOrBlank()
+        val span = try {
+            StationSpan(
+                name = "",
+                length = number("span_length"),
+                leftStart = number("span_left_start"),
+                leftEnd = number("span_left_end"),
+                rightStart = if (noRight) 0f else number("span_right_start"),
+                rightEnd = if (noRight) 0f else number("span_right_end"),
+            )
+        } catch (e: IllegalArgumentException) {
+            error = "延長と幅員は正の数で入れてください"
+            return
+        }
+        val built = EditorSession.fromStationRoad(StationRoad(listOf(span))).drawing
+        change(
+            session.copy(
+                history = session.history.record(built),
+                selectedFigure = null,
+                selectedDeduction = null,
+                pendingCanvasTap = null,
+            ),
+        )
     }
 
     AppMaterialTheme {
@@ -107,6 +149,18 @@ fun EditorShellScreen(session: EditorSession, onSessionChange: (EditorSession) -
                 if (session.mode == EditorMode.DEDUCTION) {
                     Button(::addDeduction, Modifier.testTag("editor_add_deduction")) { Text("控除を追加") }
                 }
+                Text("幅員区間を追加", style = MaterialTheme.typography.subtitle1)
+                for ((field, label) in SPAN_FIELDS) {
+                    OutlinedTextField(
+                        value = session.draft[field].orEmpty(),
+                        onValueChange = { change(session.withDraft(field, it)) },
+                        label = { Text(label) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().testTag("editor_$field"),
+                    )
+                }
+                Button(::applySpan, Modifier.testTag("editor_apply_span")) { Text("適用") }
                 error?.let { Text(it, Modifier.testTag("editor_error"), color = MaterialTheme.colors.error) }
             }
         }

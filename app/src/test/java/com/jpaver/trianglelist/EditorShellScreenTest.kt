@@ -68,6 +68,17 @@ class EditorShellScreenTest {
         assertEquals(0, session.drawing.deductions.size)
     }
 
+    @Test fun applyingAStationSpanShowsTheTotalArea() = shown {
+        type("editor_span_length", "10")
+        type("editor_span_left_start", "3.0")
+        type("editor_span_left_end", "3.0")
+        type("editor_span_right_start", "2.0")
+        type("editor_span_right_end", "4.0")
+        press("editor_apply_span")
+        node("editor_area").assertTextContains("60.00", substring = true)
+        node("editor_undo").assertIsEnabled()
+    }
+
     @Test fun undoAndRedoFollowTheHistory() = shown {
         node("editor_undo").assertIsNotEnabled()
         node("editor_redo").assertIsNotEnabled()
