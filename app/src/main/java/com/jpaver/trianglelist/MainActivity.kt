@@ -1080,6 +1080,7 @@ class MainActivity : AppCompatActivity() {
         when (replacement) {
             REPLACE_WITH_NEW -> {
                 editorResetBy(getList(deductionMode))
+                backUpCurrentDrawing()
                 createNew()
             }
             REPLACE_WITH_FILE -> openDocumentPicker()
@@ -3856,9 +3857,14 @@ class MainActivity : AppCompatActivity() {
     //endregion
 
     //region File Private Save and Load
-    private fun createNew(){
-        flushAutosave() // 待っている編集も控えに入れる
+    /** 今の図面を、待っている編集も含めて控えに入れる。図面を入れ替える処理は、必ず直前にこれを呼ぶ。 */
+    internal fun backUpCurrentDrawing() {
+        flushAutosave()
         CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
+    }
+
+    /** 初期の三角形にする。起動時に図面が無かった時も使うので、控えは置き換える側が取る。 */
+    private fun createNew(){
         CrashDiagnostics.log("createNew: resetting to initial triangle")
         turnToBlankTrilistUndo()
         val tri = Triangle(5f, 5f, 5f,
@@ -4095,11 +4101,7 @@ class MainActivity : AppCompatActivity() {
         }
         val dedlist = CsvCodec.buildDeductions(doc, viewscale)
 
-        if (!restoring) {
-            // 置き換え前に現在の図面（未保存の編集を含む）を控えへ退避する
-            if (session.isRestored) flushAutosave()
-            CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
-        }
+        if (!restoring) backUpCurrentDrawing()
 
         this.currentDoc = doc
 

@@ -195,8 +195,7 @@ internal fun MainActivity.replaceDrawingFromSketch(csvText: String): Boolean {
     val newList = CsvCodec.build(doc, applyRecoverState = false)
     if (newList.size() == 0 && MixedShapes.of(doc, newList).isEmpty) return false
 
-    flushAutosave() // 待っている編集も控えに入れる
-    CsvBackupStore(filesDir).snapshotExisting(java.io.File(filesDir, PrivateCSVFileName))
+    backUpCurrentDrawing()
 
     val undoBackup = trianglelist.clone()
     val docBackup = figureDoc()

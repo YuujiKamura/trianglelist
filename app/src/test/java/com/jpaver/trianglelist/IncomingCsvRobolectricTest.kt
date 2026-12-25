@@ -208,6 +208,17 @@ class IncomingCsvRobolectricTest {
         }
     }
 
+    /** 図面が無い・壊れている時の起動は置き換えではない。中身の無い図面を控えに入れない。 */
+    @Test
+    fun startingWithoutADrawingKeepsNoEmptyBackup() {
+        for (saved in listOf(null, "kouj")) {
+            context.filesDir.deleteRecursively(); context.filesDir.mkdirs()
+            saved?.let { autosave.writeBytes(it.toByteArray(sjis)) }
+            assertEquals(1, relaunchedNames().size)
+            assertEquals("$saved: ${kept()}", listOf(autosave.readText(sjis)), kept())
+        }
+    }
+
     @Test
     fun aFileThatIsNotACsvLeavesTheDrawing() {
         autosave.writeBytes(mine.toByteArray(sjis))
