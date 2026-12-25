@@ -3,9 +3,13 @@ import androidx.compose.ui.awt.ComposePanel
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.jpaver.trianglelist.datamanager.PaperOutputForm
+import com.jpaver.trianglelist.drawing.Edit
+import com.jpaver.trianglelist.drawing.EditorSession
+import com.jpaver.trianglelist.drawing.Shape
 import com.jpaver.trianglelist.preview.AutoLayoutCompareContent
 import com.jpaver.trianglelist.preview.AutoLayoutCompareStrings
 import com.jpaver.trianglelist.preview.AutoLayoutPreviewData
+import com.jpaver.trianglelist.preview.EditorShellScreen
 import com.jpaver.trianglelist.preview.PaperOutputScreen
 import com.jpaver.trianglelist.preview.PaperOutputState
 import com.jpaver.trianglelist.preview.PaperOutputStrings
@@ -119,6 +123,10 @@ fun main() {
             anonymize = true,
         )
 
+        val editorSession = mutableStateOf(
+            EditorSession().let { it.apply(Edit.AddFigure(Shape.Triangle(6f, 5f, 4f))).session },
+        )
+
         window.defaultCloseOperation = WindowConstants.EXIT_ON_CLOSE
         window.setSize(412, 915)
         composePanel.setContent {
@@ -188,6 +196,10 @@ fun main() {
                     )
                     return@setContent
                 }
+                "editor" -> {
+                    EditorShellScreen(editorSession.value, onSessionChange = { editorSession.value = it })
+                    return@setContent
+                }
                 "card" -> {
                     SummaryCardScreen(
                         state = summaryCardState,
@@ -242,7 +254,7 @@ fun main() {
                             response = when {
                                 command == "state" ->
                                     "ok screen=${activeScreen.value} pass=${selectedPass.value} page=$curPage/${current.pages.size} action=${lastAction.value} selected=${shareSelection.value.joinToString(",")}"
-                                command in listOf("screen compare", "screen share", "screen paper", "screen settings", "screen whatsnew", "screen card") -> {
+                                command in listOf("screen compare", "screen share", "screen paper", "screen settings", "screen whatsnew", "screen card", "screen editor") -> {
                                     val next = command.removePrefix("screen ")
                                     if (next == "share" && activeScreen.value != "share") {
                                         shareSelection.value = savedShareSelection.value
@@ -306,7 +318,7 @@ fun main() {
                                     shouldQuit = true
                                     "ok bye"
                                 }
-                                else -> "error commands: state, screen compare|share|paper|settings|whatsnew|card, select <extensions>, confirm, toggle, tab free|pass, prev, next, capture [name], quit"
+                                else -> "error commands: state, screen compare|share|paper|settings|whatsnew|card|editor, select <extensions>, confirm, toggle, tab free|pass, prev, next, capture [name], quit"
                             }
                         }
                         response
