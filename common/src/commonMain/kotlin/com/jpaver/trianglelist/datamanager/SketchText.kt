@@ -28,11 +28,11 @@ data class SketchParseResult(
     val canReplace: Boolean get() = triangleCount + rectangleCount > 0 && !hasErrors
 }
 
-/** 1 枚の写真に描いてあった、互いにつながっていない図の 1 つ。[no] は答えの中の順番 (1 から)。 */
-class SketchFigure(val no: Int, val name: String, val result: SketchParseResult) {
-    /** 路線名にする名前。① や No.2 のような番号だけなら、名前ではないので空。 */
-    val routeName: String get() = SketchText.routeNameOf(name)
-}
+/**
+ * 1 枚の写真に描いてあった、互いにつながっていない図の 1 つ。[no] は答えの中の順番 (1 から)。
+ * [routeName] は路線名にする名前。同じ名前の図が並ぶ時は番号が付く。今の路線名のままでよければ空。
+ */
+class SketchFigure(val no: Int, val name: String, val routeName: String, val result: SketchParseResult)
 
 object SketchText {
 
@@ -45,7 +45,7 @@ object SketchText {
             "- 写真が横向き・逆向きの場合は、文字が正立する向きに頭の中で回転して読んでください。\n" +
             "- 対角線や面積の計算はしないでください。図に書いてある数字だけを正確に写してください。\n" +
             "- 小数点の抜け（例: `350` → `3.50`）は補ってよいですが、補ったこと・迷う点・読めない数字は推測で確定せず、必ず `不明` 行に書いてください。\n" +
-            "- つながっていない図が2つ以上ある時は、図ごとに分けて書いてください。それぞれの図の行の前に `図,<番号>,<名前>` を1行置き、三角・四角の番号は図ごとに1から数え直します。同じ路線でも、途中が離れていて線がつながっていなければ別の図です。`<名前>` はその図の路線名や箇所名で、①などの番号は名前ではありません。図に無ければ紙全体の題名にある路線名や箇所名、それも無ければ `-` にします。図が1つだけなら `図` の行は書きません。\n\n" +
+            "- つながっていない図が2つ以上ある時は、図ごとに分けて書いてください。それぞれの図の行の前に `図,<番号>,<名前>` を1行置き、三角・四角の番号は図ごとに1から数え直します。同じ路線でも、途中が離れていて線がつながっていなければ別の図です。`<名前>` はその図の路線名や箇所名で、①などの番号は名前ではありません。図に無ければ紙全体の題名にある路線名や箇所名、それも無ければ `-` にします。同じ名前の図が2つ以上ある時は、後ろに図の番号（①なら1、番号が無ければ順番）を付けます。例: `中央橋1`、`中央橋2`。図が1つだけなら `図` の行は書きません。\n\n" +
             "出力形式（1行1要素）:\n" +
             "1. 測点ごとの幅員（起点 No.0 から順に）:\n" +
             "   `幅,<測点>,<手前側の幅>,<先側の幅>`\n" +
@@ -170,11 +170,30 @@ object SketchText {
         val parts = sections.flatMap { (name, lines) -> splitByRoot(lines).map { name to it } }
             .filter { (_, lines) -> lines.any { it.second.isNotBlank() } }
             .ifEmpty { listOf("" to emptyList()) }
+        val routes = numberedRoutes(parts.map { it.first }, routeName)
         return parts.mapIndexed { i, (name, lines) ->
             val issues = if (i == 0) outside.toMutableList() else mutableListOf()
-            SketchFigure(i + 1, name, parseLines(lines + notes, issues, projectName, routeNameOf(name).ifEmpty { routeName }, contractor, drawingNumber))
+            SketchFigure(i + 1, name, routes[i], parseLines(lines + notes, issues, projectName, routes[i].ifEmpty { routeName }, contractor, drawingNumber))
         }
     }
+
+    /** 同じ路線名になる図には、図に書いてある番号 (揃っていなければ順番) を後ろに付けて区別する。 */
+    private fun numberedRoutes(names: List<String>, current: String): List<String> {
+        val bases = names.map { routeNameOf(it).ifEmpty { current } }
+        return names.indices.map { i ->
+            val same = names.indices.filter { bases[it] == bases[i] }
+            if (same.size == 1 || bases[i].isEmpty()) return@map routeNameOf(names[i])
+            val written = same.map { figureNumber(names[it]) }
+            val number = if (null !in written && written.distinct().size == same.size) written[same.indexOf(i)] else same.indexOf(i) + 1
+            // 「5号線」は 5号線1、「市道5」は 市道5-1 (市道51 と読ませない)
+            bases[i] + (if (bases[i].last().isDigit()) "-" else "") + number
+        }
+    }
+
+    /** ① や No.2 のような、番号だけの名前の番号。 */
+    private fun figureNumber(name: String): Int? =
+        if (routeNameOf(name).isNotEmpty()) null
+        else name.firstOrNull { it in '①'..'⑳' }?.let { it - '①' + 1 } ?: Regex("[0-9]+").find(normalizeLine(name))?.value?.toIntOrNull()
 
     internal fun routeNameOf(name: String): String =
         if (name.replace(Regex("(?i)no|図"), "").any { it.isLetter() }) name else ""

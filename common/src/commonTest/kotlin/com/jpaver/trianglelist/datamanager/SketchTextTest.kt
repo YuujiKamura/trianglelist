@@ -657,11 +657,11 @@ class SketchTextTest {
         """.trimIndent(), routeName = "今の路線")
         assertEquals(listOf("43.0", "7.4", "2.4", "2.4"), got.map { "${kotlin.math.round(it.result.totalArea * 100) / 100}" })
         assertEquals(listOf("①", "②", "③", "④"), got.map { it.name })
-        assertEquals(listOf("", "", "", ""), got.map { it.routeName }, "番号は路線名ではない")
+        assertEquals(listOf("今の路線1", "今の路線2", "今の路線3", "今の路線4"), got.map { it.routeName })
         for (f in got) {
             assertTrue(f.result.canReplace)
             assertEquals(2, f.result.warnings.size, "最後の不明はどの図にも出す")
-            assertTrue("rosenname, 今の路線" in f.result.csvText)
+            assertTrue("rosenname, ${f.routeName}\n" in f.result.csvText)
         }
     }
 
@@ -689,6 +689,28 @@ class SketchTextTest {
             val both = used.map { it.key }.containsAll(listOf("B", "C"))
             assertEquals(if (both) 43.0 to 1.0 else 1.0 to 43.0, sides(got.csvText).let { it.widthA to it.height }, name)
         }
+    }
+
+    /** 同じ路線名の図が並んだら番号で区別する。1 つだけの時や、AI が番号を付けてきた時はそのまま。 */
+    @Test
+    fun figuresWithTheSameNameAreNumbered() {
+        fun routes(vararg names: String, current: String = "今") = SketchText.parseFigures(
+            names.withIndex().joinToString("\n") { (i, n) -> "図,${i + 1},$n\n三角,1,3,4,5,-,-,-" }, routeName = current).map { it.routeName }
+        for ((names, want) in listOf(
+            listOf("中央橋", "中央橋", "中央橋") to listOf("中央橋1", "中央橋2", "中央橋3"),
+            listOf("中央橋1", "中央橋2") to listOf("中央橋1", "中央橋2"),
+            listOf("中央橋 ①", "中央橋 ②") to listOf("中央橋 ①", "中央橋 ②"),
+            listOf("本線", "支線", "本線") to listOf("本線1", "支線", "本線2"),
+            listOf("市道5", "市道5") to listOf("市道5-1", "市道5-2"),
+            listOf("①", "③", "No.12") to listOf("今1", "今3", "今12"),
+            listOf("②", "②") to listOf("今1", "今2"),
+            listOf("-", "③") to listOf("今1", "今2"),
+            listOf("-", "本線") to listOf("", "本線"),
+            listOf("本線") to listOf("本線"),
+            listOf("①") to listOf(""),
+        )) assertEquals(want, routes(*names.toTypedArray()), "$names")
+        assertEquals(listOf("", ""), routes("-", "-", current = ""))
+        assertEquals(listOf("路線5-1", "路線5-2"), routes("-", "-", current = "路線5"))
     }
 
     @Test

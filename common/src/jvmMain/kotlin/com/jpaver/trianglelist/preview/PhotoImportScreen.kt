@@ -86,7 +86,7 @@ data class PhotoImportStrings(
 /** 答えの中の図 1 つ。画面に出したもの ([applied]) も、全部片付くまでは選び直せる。 */
 class PhotoFigure(val source: SketchFigure, val applied: Boolean = false) {
     val no get() = source.no
-    val name get() = source.name
+    val name get() = source.routeName.ifEmpty { source.name }
     val result get() = source.result
     /** 紙面ができるまで見せる輪郭。 */
     val previewTris: List<PhotoPreviewTri> by lazy {
@@ -111,6 +111,9 @@ class PhotoImportState(photoSent: Boolean = false) {
     val pages = mutableStateMapOf<Int, List<ImageBitmap>>()
     /** 貼り付けた答え。続きを後でできるように残す。 */
     var answer = ""
+        private set
+    /** 貼り付けた時の路線名。図を 1 つ画面に出すと路線名が変わるので、残りの図の番号付けに使う。 */
+    var route = ""
         private set
     var pastedEmpty by mutableStateOf(false)
     var pastedOther by mutableStateOf(false)
@@ -158,6 +161,7 @@ class PhotoImportState(photoSent: Boolean = false) {
         clearFigures()
         if (pastedEmpty || pastedOther) return
         answer = raw
+        route = routeName
         figures = SketchText.parseFigures(raw, projectName, routeName, contractor, drawingNumber).map { PhotoFigure(it) }
     }
 }

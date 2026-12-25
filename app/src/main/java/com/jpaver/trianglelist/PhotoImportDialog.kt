@@ -137,6 +137,7 @@ private fun MainActivity.confirmDiscard(message: String, discard: () -> Unit) {
 }
 
 private const val PREF_ANSWER = "photo_answer"
+private const val PREF_ROUTE = "photo_answer_route"
 private const val PREF_KEPT = "photo_figures_kept"
 private const val PREF_APPLIED = "photo_figures_applied"
 
@@ -146,10 +147,11 @@ internal fun MainActivity.keepPhotoFigures(state: PhotoImportState) {
     PreferenceManager.getDefaultSharedPreferences(this).edit {
         if (left) {
             putString(PREF_ANSWER, state.answer)
+            putString(PREF_ROUTE, state.route)
             putStringSet(PREF_KEPT, state.figures.map { "${it.no}" }.toSet())
             putStringSet(PREF_APPLIED, state.figures.filter { it.applied }.map { "${it.no}" }.toSet())
         } else {
-            listOf(PREF_ANSWER, PREF_KEPT, PREF_APPLIED).forEach(::remove)
+            listOf(PREF_ANSWER, PREF_ROUTE, PREF_KEPT, PREF_APPLIED).forEach(::remove)
         }
     }
 }
@@ -159,7 +161,7 @@ internal fun MainActivity.remainingPhotoFigures(): PhotoImportState = PhotoImpor
     val prefs = PreferenceManager.getDefaultSharedPreferences(this@remainingPhotoFigures)
     val answer = prefs.getString(PREF_ANSWER, null) ?: return@apply
     fun numbers(key: String) = prefs.getStringSet(key, null).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
-    restore(answer, numbers(PREF_KEPT), numbers(PREF_APPLIED), rosenname)
+    restore(answer, numbers(PREF_KEPT), numbers(PREF_APPLIED), prefs.getString(PREF_ROUTE, null) ?: rosenname)
 }
 
 /** 残してある図の 1 つを画面に出す。 */

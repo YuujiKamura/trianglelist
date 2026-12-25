@@ -168,6 +168,28 @@ class PhotoFiguresTest {
         }
     }
 
+    /** 同じ名前・名前なしの図は、1 つずつ出していっても 1, 2, 3 と番号が続く (前の番号の後ろに重ねない)。 */
+    @Test
+    fun theRouteNamesAreNumberedWhileFiguresAreUsedOneByOne() {
+        for (name in listOf("-", "橋")) ActivityScenario.launch(MainActivity::class.java).use { s ->
+            s.attach()
+            act.rosenname = "元"
+            act.findViewById<EditText>(R.id.rosenname).setText("元")
+            s.open()
+            paste((1..3).joinToString("\n") { "図,$it,$name\n三角,1,3,4,5,-,-,-" })
+            for (n in 1..3) {
+                if (n > 1) s.open()
+                composeRule.onNodeWithText((if (name == "-") "元" else name) + n).assertExists()
+                press("置き換える")
+                answerAlert(DialogInterface.BUTTON_NEGATIVE)
+                assertEquals((if (name == "-") "元" else name) + n, act.findViewById<EditText>(R.id.rosenname).text.toString())
+            }
+            s.open()
+            composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
+            act.photoImport!!.first.dismiss()
+        }
+    }
+
     /** 残りがある時の「やり直す」は確かめてから。1 つだけの答えは今までどおり。 */
     @Test
     fun startingOverAsksWhenFiguresAreLeft() {
