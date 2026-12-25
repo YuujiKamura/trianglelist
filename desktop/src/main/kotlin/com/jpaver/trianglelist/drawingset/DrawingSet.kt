@@ -218,22 +218,26 @@ object DrawingSet {
         }
         outputs += xlsxFile
 
-        // PNG + PDF (画面確認用)
+        // PNG + ベクトル PDF
         val pngFiles = mutableListOf<File>()
-        val sheetImages = layout.paperSheets.mapIndexed { i, sheet ->
+        layout.paperSheets.forEachIndexed { i, sheet ->
             val img = PaperSheetRenderer.render(sheet, dpi)
             val pngFile = File(outDir, "${unit.baseName}-p${i + 1}.png")
             pngFile.outputStream().use { ImageIO.write(img, "PNG", it) }
             pngFiles += pngFile
-            img to (sheet.paper.width.toDouble() to sheet.paper.height.toDouble())
         }
         outputs += pngFiles
-        if (sheetImages.isNotEmpty()) {
+        if (layout.paperSheets.isNotEmpty()) {
             val pdfFile = File(outDir, "${unit.baseName}.pdf")
-            pdfFile.outputStream().use { out ->
-                RasterPdf.write(sheetImages.map { it.first }, sheetImages.map { it.second }, out)
+            try {
+                pdfFile.outputStream().use { out ->
+                    VectorPdf.write(layout.paperSheets, out)
+                }
+                outputs += pdfFile
+            } catch (e: IllegalStateException) {
+                pdfFile.delete()
+                issues += IssueOut("ERROR", 0, e.message ?: "PDF 出力に失敗しました")
             }
-            outputs += pdfFile
         } else {
             issues += IssueOut("ERROR", 0, "紙面が組めなかった (割り付け失敗)")
         }

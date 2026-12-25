@@ -12,6 +12,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.ui)
     implementation("org.apache.poi:poi-ooxml:5.4.1")
+    implementation("org.apache.pdfbox:pdfbox:2.0.32")
 
     // LWJGL (OpenGL viewer - B案)
     val lwjglVersion = "3.3.4"

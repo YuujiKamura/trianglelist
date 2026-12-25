@@ -16,6 +16,13 @@ class DrawingSetTest {
         input.writeText(csv)
         val result = DrawingSet.run(input, folder.root, dpi = 36.0)
         assertFalse(result.hasErrors)
+        org.apache.pdfbox.pdmodel.PDDocument.load(result.outputs.single { it.extension == "pdf" }).use { pdf ->
+            assertTrue(org.apache.pdfbox.text.PDFTextStripper().getText(pdf).any { it in '一'..'龥' })
+            for (page in pdf.pages) {
+                assertTrue(page.resources.xObjectNames.none())
+                assertTrue(page.resources.fontNames.all { page.resources.getFont(it).isEmbedded })
+            }
+        }
         val encoding = charset("windows-31j")
         fun bytes(ext: String) = result.outputs.single { it.extension == ext }.readBytes()
         assertArrayEquals(Cp932Text.forDrawing(WebDrawingExport.buildDxfText(csv)).toByteArray(encoding), bytes("dxf"))
@@ -141,5 +148,17 @@ class DrawingSetTest {
         val output = process.inputStream.bufferedReader().readText()
         assertEquals(output, 1, process.waitFor())
         assertTrue(output, "[ERROR]" in output)
+    }
+
+    @Test fun vectorPdfChecksJapaneseFontAndReportsWhenMissing() {
+        VectorPdf.findJapaneseFont().use { src ->
+            assertTrue("フォントファイルが存在する", src.file.isFile)
+            assertNotEquals("Restricted License は除外される", 0x0002, src.fsType and 0x000F)
+            assertEquals("No Subsetting は除外される", 0, src.fsType and 0x0100)
+        }
+        val ex = assertThrows(IllegalStateException::class.java) {
+            VectorPdf.findJapaneseFont(listOf("nonexistent-font-12345.ttf"))
+        }
+        assertTrue("不足時の案内メッセージが出る", ex.message.orEmpty().contains("日本語フォント"))
     }
 }
