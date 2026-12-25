@@ -23,3 +23,4 @@ CSV に書けない文字が ? になる	7.98	UnusualCharactersSaveRobolectricTe
 大きい CSV へ上書きすると前の図面の行が残る	7.98	Paid798SaveFailureTest.overwritingALargerCsvLeavesOnlyTheNewDrawing
 ほかのアプリから CSV を開くと落ちる	7.98	IncomingCsvRobolectricTest.startingFromAFileAsksOverThePreviousDrawing IncomingCsvRobolectricTest.theReceivedFileIsShownAndKept
 開いた直後の直しが効かない	7.98	Paid798EditAfterReopenTest.theLastTriangleCanBeEditedRightAfterOpening StartupEditorTest.theLastTriangleCanBeEditedRightAway
+控除を表で直す・旗を動かすと、その場所が原点に変わって保存される。触らずに直すと何も変わらない	7.98 7.99 7.99.1 7.99.2	DeductionEditPlaceTest.anEditedDeductionStaysWhereItIsOrGoesWhereTheUserTapped

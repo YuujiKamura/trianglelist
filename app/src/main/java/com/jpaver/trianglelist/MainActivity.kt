@@ -2601,7 +2601,7 @@ class MainActivity : AppCompatActivity() {
 
     fun flagDeduction(){
         val deduction = myDeductionList.get(parameter.number)
-        parameter.pointflag = myview.pressedInModel
+        parameter.pointflag = myview.pressedInModel.clone()
         parameter.point = deduction.point
         if(validDeduction(parameter)) {// あまり遠い時はスルー
             myDeductionList.replace(parameter)
@@ -2876,8 +2876,8 @@ class MainActivity : AppCompatActivity() {
 
     }
 
-    private fun flagDeduction(params: InputParameter): Deduction?{//Params {
-        params.point = myview.pressedInModel
+    private fun flagDeduction(params: InputParameter, at: PointXY = myview.pressedInModel): Deduction?{//Params {
+        params.point = at.clone()
         if (params.point == PointXY(0f, 0f)) return null
 
         //形状の自動判定
@@ -2902,7 +2902,13 @@ class MainActivity : AppCompatActivity() {
             return false
         }
 
-        val ded = flagDeduction(params)
+        if (myDeductionList.size() > 0 && params.number !in 1..myDeductionList.size()) return false // 番号は 1 から
+        val now = myDeductionList.dedlist_.getOrNull(params.number - 1)
+        val tap = myview.pressedInModel
+        // 図面を触っていない時と、選ぶために旗を触った時は、場所を変えない
+        val stays = now != null && (tap == PointXY(0f, 0f) ||
+            (tap.nearBy(now.pointFlag, 0.5 * viewscale) && !tap.nearBy(now.point, now.lengthX * viewscale.toDouble())))
+        val ded = flagDeduction(params, if (stays) now!!.point else tap)
         //flagDeductionでnullが返ってくる可能性を考慮
         if (ded == null) {
             Log.w("resetDeductionsBy", "flagDeduction returned null. Cannot proceed.")
@@ -2914,8 +2920,10 @@ class MainActivity : AppCompatActivity() {
             Log.d("resetDeductionsBy", "myDeductionList is empty. Adding new deduction.")
             myDeductionList.add(ded)
         } else {
-            // 番号は 1 から
-            if (params.number !in 1..myDeductionList.size()) return false
+            if (stays) {
+                ded.pointFlag = now!!.pointFlag.clone()
+                ded.shapeAngle = now.shapeAngle
+            }
             myDeductionList.replace(params.number, ded)
         }
         return true

@@ -806,7 +806,7 @@ class MyView(context: Context, attrs: AttributeSet?) :
         moveVector.set(0.0, 0.0)
         pressedInView.set(0.0, 0.0)
         lastCPoint.set(0.0, 0.0)
-        pressedInModel.set(0.0, 0.0)
+        pressedInModel = PointXY(0f, 0f) // 控除が同じ点を受け取っていることがあるので、中身を書き換えない
     }
 
     fun viewResetToCenter() {
