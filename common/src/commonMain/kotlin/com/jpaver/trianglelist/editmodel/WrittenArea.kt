@@ -8,7 +8,7 @@ import kotlin.math.roundToLong
  */
 
 /** 表と計算書に書く長さ (0.01 m 単位)。 */
-private fun centimetres(length: Double): Long = (length * 100).roundToLong()
+internal fun centimetres(length: Double): Long = (length * 100).roundToLong()
 
 private fun hundredths(area: Long): Float = (area / 100.0).toFloat()
 
