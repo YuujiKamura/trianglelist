@@ -148,7 +148,7 @@ internal object UiOperationScore {
                 }
                 is Step.Drag -> dispatchDrag(activity.window.decorView, step.x1, step.y1, step.x2, step.y2)
                 is Step.Pinch -> dispatchPinch(activity.window.decorView, step.cx, step.cy, step.scale)
-                Step.Reset -> activity.onDialogNegativeClick(null)
+                Step.Reset -> activity.replaceDrawing(MainActivity.REPLACE_WITH_NEW)
             }
             idle()
         }

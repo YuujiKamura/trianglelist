@@ -123,7 +123,7 @@ class TrapezoidDrawingRobolectricTest {
     @Test
     fun newDrawingCannotBeUndoneIntoTheOldOne() = launched(trapezoids) { _, act ->
         assertTrue(act().replaceDrawingFromSketch(header + "Rectangle, 1, 4.0, 2.0, 2.0, -1, -1\n"))
-        act().onDialogNegativeClick(null)
+        act().replaceDrawing(MainActivity.REPLACE_WITH_NEW)
         act().fab_undo.performClick()
         idle()
         assertEquals(1, act().trianglelist.size())

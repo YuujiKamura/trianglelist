@@ -32,7 +32,6 @@
     <string name="credit">http://trianglelist.home.blog</string>
 
     <string name="rosen1">Drawing!</string>
-    <string name="savecurrent">Save current drawing?</string>
     <string name="inputcname">You can input Constrution name here.</string>
     <string name="inputdname">You can input Drawing name here.</string>
     <string name="inputdnum">You can input Drawing number here.</string>
@@ -131,4 +130,9 @@
     <string name="trapezoid_parent_not_deletable">A triangle with a trapezoid attached cannot be deleted</string>
     <string name="trapezoid_no_link">Drawings with trapezoids cannot be shared as a link yet. Share the image instead</string>
     <string name="photo_import_close">Close</string>
+    <string name="savecurrent">Save current drawing?</string>
+    <string name="replace_unsaved_message">This drawing has not been saved to a file. It will be replaced by the other drawing.</string>
+    <string name="replace_unsaved_save">Save and continue</string>
+    <string name="replace_unsaved_discard">Don\'t save</string>
+    <string name="replace_unsaved_cancel">Cancel</string>
 </resources>

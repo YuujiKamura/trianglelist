@@ -69,10 +69,7 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = Photo
         },
         onReplace = {
             val res = state.result ?: return@createPhotoImportView
-            if (res.canReplace) {
-                replaceDrawingFromSketch(res.csvText)
-                dialog.dismiss()
-            }
+            if (res.canReplace) replaceAfterAskingToSave(res.csvText)
         },
         onClose = { dialog.dismiss() },
     )
@@ -198,6 +195,7 @@ internal fun MainActivity.replaceDrawingFromSketch(csvText: String): Boolean {
     val newList = CsvCodec.build(doc, applyRecoverState = false)
     if (newList.size() == 0 && MixedShapes.of(doc, newList).isEmpty) return false
 
+    flushAutosave() // 待っている編集も控えに入れる
     CsvBackupStore(filesDir).snapshotExisting(java.io.File(filesDir, PrivateCSVFileName))
 
     val undoBackup = trianglelist.clone()

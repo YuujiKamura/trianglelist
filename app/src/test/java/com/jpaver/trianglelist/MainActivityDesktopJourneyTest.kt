@@ -757,7 +757,7 @@ class MainActivityDesktopJourneyTest {
                                     if (mv != null && mv.isDebug_) {
                                         activity.findViewById<android.view.View>(R.id.fab_debug)?.performClick()
                                     }
-                                    activity.onDialogNegativeClick(null)
+                                    activity.replaceDrawing(MainActivity.REPLACE_WITH_NEW)
                                     activity.fab_undo.backgroundTintList = activity.getColorStateList(R.color.colorAccent)
                                     activity.findViewById<android.widget.Spinner>(R.id.editParentConnect2)?.setSelection(0)
                                     activity.findViewById<android.widget.Spinner>(R.id.editParentConnect1)?.setSelection(0)
@@ -1136,7 +1136,7 @@ class MainActivityDesktopJourneyTest {
             val mv = act.findViewById<MyView>(R.id.my_view)
             if (act.deductionMode) act.fab_deduction.performClick()
             if (mv != null && mv.isDebug_) act.findViewById<android.view.View>(R.id.fab_debug).performClick()
-            act.onDialogNegativeClick(null)
+            act.replaceDrawing(MainActivity.REPLACE_WITH_NEW)
             act.fab_undo.backgroundTintList = act.getColorStateList(R.color.colorAccent)
             act.findViewById<android.widget.Spinner>(R.id.editParentConnect2)?.setSelection(0)
             act.findViewById<android.widget.Spinner>(R.id.editParentConnect1)?.setSelection(0)

@@ -232,6 +232,14 @@ class PhotoImportDialogTest {
             looper.idle()
             composeRule.waitForIdle()
 
+            // 今の図面は保存していないので、先に尋ねる。答えるまで写真の画面も残る
+            assertTrue(dialog.isShowing)
+            (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog)
+                .getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+            looper.idle()
+            composeRule.waitForIdle()
+            assertTrue(!dialog.isShowing)
+
             assertEquals(11, act.trianglelist.size() + act.mixedShapes().size)
             assertEquals(284.06f, act.trianglelist.getArea() + act.mixedShapes().area(), 0.05f)
             assertEquals("テスト舗装工事", act.koujiname)

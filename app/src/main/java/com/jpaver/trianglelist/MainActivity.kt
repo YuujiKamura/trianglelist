@@ -70,7 +70,6 @@ import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.editmodel.flagOn
 import com.jpaver.trianglelist.editmodel.placeInModel
 import com.jpaver.trianglelist.editmodel.under
-import com.jpaver.trianglelist.fragment.MyDialogFragment
 import com.jpaver.trianglelist.viewmodel.CustomTextWatcher
 import com.jpaver.trianglelist.viewmodel.DeductionNameTextWatcher
 import com.jpaver.trianglelist.viewmodel.EditTextViewLine
@@ -98,8 +97,7 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 @Suppress("DEPRECATED_IDENTITY_EQUALS")
-class MainActivity : AppCompatActivity(),
-        MyDialogFragment.NoticeDialogListener {
+class MainActivity : AppCompatActivity() {
 
     //region viewbinding init
     private lateinit var prefSetting: SharedPreferences
@@ -232,7 +230,6 @@ class MainActivity : AppCompatActivity(),
 
 
     var deductionMode: Boolean = false
-    private var mIsCreateNew: Boolean = false
     private val onetohandred = 11.9f
     private val experience = 4f
     private val viewscale = onetohandred*experience
@@ -622,6 +619,7 @@ class MainActivity : AppCompatActivity(),
 
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
+            pendingReplacement = it.getString("pendingReplacement")
             if (it.containsKey("pendingDrawingFormat")) {
                 fileType = checkNotNull(it.getString("pendingDrawingFormat"))
                 filename = checkNotNull(it.getString("exportFilename"))
@@ -1049,21 +1047,42 @@ class MainActivity : AppCompatActivity(),
     // (2026-08-15)。Google 純正 In-App Review API は結果が一切分からない不透明仕様のため
     // 不採用と決定済み、自前 UI に置き換える方針のみ確定・実装はまだ。TODO: 実装する。
 
-    override fun onDialogPositiveClick(dialog: DialogFragment?) {
-        Log.d("MainActivityLifeCycle", "onDialogPositiveClick")
-        mIsCreateNew = true
-        fileType = "CSV"
-        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
-        i.type = "text/csv"
-        i.putExtra(Intent.EXTRA_TITLE, strDateRosenname(".csv"))
-        saveContent.launch( Pair( "text/csv", strDateRosenname(".csv") ) )
-        setResult(RESULT_OK, i)
+    /** 保存の後に行う、今の図面の置き換え。保存先を選ぶ間に画面が作り直されても続けられるよう文字で持つ。 */
+    internal var pendingReplacement: String? = null
 
+    /** 今の図面の中身の印。最後に CSV へ保存した (または開いた) 時と同じなら、置き換えても失われない。 */
+    private fun drawingMark() = bakeCsvText().let { "${it.length}:${it.hashCode()}" }
+
+    private fun markDrawingAsSaved(mark: String = drawingMark()) = prefSetting.edit { putString(PREF_SAVED_DRAWING, mark) }
+
+    /** 今の図面を別の図面に置き換える入り口。ファイルに無い図面なら、先に保存するかを尋ねる。 */
+    internal fun replaceAfterAskingToSave(replacement: String) {
+        if (prefSetting.getString(PREF_SAVED_DRAWING, null) == drawingMark()) return replaceDrawing(replacement)
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.savecurrent)
+            .setMessage(R.string.replace_unsaved_message)
+            .setPositiveButton(R.string.replace_unsaved_save) { _, _ ->
+                pendingReplacement = replacement
+                rosenname = findViewById<EditText>(R.id.rosenname).text.toString()
+                launchCreateDocumentIntent("CSV", "text/csv", ".csv")
+            }
+            .setNegativeButton(R.string.replace_unsaved_discard) { _, _ -> replaceDrawing(replacement) }
+            .setNeutralButton(R.string.replace_unsaved_cancel, null)
+            .show()
     }
 
-    override fun onDialogNegativeClick(dialog: DialogFragment?) {
-        editorResetBy(getList(deductionMode))
-        createNew()
+    internal fun replaceDrawing(replacement: String) {
+        when (replacement) {
+            REPLACE_WITH_NEW -> {
+                editorResetBy(getList(deductionMode))
+                createNew()
+            }
+            REPLACE_WITH_FILE -> openDocumentPicker()
+            else -> {
+                replaceDrawingFromSketch(replacement)
+                photoImport?.first?.dismiss()
+            }
+        }
     }
 
     internal fun setAutoArrangeEnabled(enabled: Boolean) {
@@ -1647,7 +1666,7 @@ class MainActivity : AppCompatActivity(),
 
         when (item.itemId) {
             R.id.action_new -> {
-                MyDialogFragment().show(supportFragmentManager, "dialog.basic")
+                replaceAfterAskingToSave(REPLACE_WITH_NEW)
             }
             R.id.action_auto_arrange -> {
                 // OFF にすると自動配置だけ既定位置へ戻す。user が手で動かした配置は不可侵。
@@ -1672,7 +1691,7 @@ class MainActivity : AppCompatActivity(),
                 launchIntentBasedOnFileType("CSV", "text/csv", ".csv")
             }
             R.id.action_load_csv -> {
-                openDocumentPicker()  // CSVファイルの読み込み
+                replaceAfterAskingToSave(REPLACE_WITH_FILE)
             }
             R.id.action_photo_import -> {
                 openPhotoImport()
@@ -3237,6 +3256,7 @@ class MainActivity : AppCompatActivity(),
     // ActivityResultLauncher の定義
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("pendingReplacement", pendingReplacement)
         if (fileType != "notyet") {
             outState.putString("pendingDrawingFormat", fileType)
             outState.putString("exportFilename", filename)
@@ -3249,6 +3269,7 @@ class MainActivity : AppCompatActivity(),
     private val saveContent = registerForActivityResult(CreateDocumentWithType()) { uri: Uri? ->
         if (uri == null) {
             pendingSaves.clear()
+            pendingReplacement = null
             setTitles()
             return@registerForActivityResult
         }
@@ -3292,6 +3313,7 @@ class MainActivity : AppCompatActivity(),
         }
 
         val textSizeMm = pendingDxfTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm()
+        val mark = drawingMark()
         lifecycleScope.launch {
             val saved = exportFormat(
                 format = format,
@@ -3308,6 +3330,9 @@ class MainActivity : AppCompatActivity(),
                 },
             )
             if (saved) showToast(getString(R.string.drawing_saved, format))
+            if (saved && format == "CSV") markDrawingAsSaved(mark)
+            // 保存できなかった時は、今の図面を残す
+            pendingReplacement?.also { pendingReplacement = null }?.takeIf { saved }?.let(::replaceDrawing)
             setTitles()
             // 図面出力で複数の形式を選んだ時は次の保存先を開く
             pendingSaves.removeFirstOrNull()?.let { (next, prefix) -> saveThroughPaperGate(next, prefix) }
@@ -3328,6 +3353,9 @@ class MainActivity : AppCompatActivity(),
             Manifest.permission.INTERNET
         )
         private const val REQUESTPERMISSION = 1000
+        private const val PREF_SAVED_DRAWING = "saved_drawing_mark"
+        internal const val REPLACE_WITH_NEW = "new"
+        internal const val REPLACE_WITH_FILE = "file"
     }
 
     private fun checkPermission() {
@@ -3815,6 +3843,7 @@ class MainActivity : AppCompatActivity(),
 
     //region File Private Save and Load
     private fun createNew(){
+        flushAutosave() // 待っている編集も控えに入れる
         CsvBackupStore(filesDir).snapshotExisting(File(filesDir, PrivateCSVFileName))
         CrashDiagnostics.log("createNew: resetting to initial triangle")
         turnToBlankTrilistUndo()
@@ -3848,6 +3877,7 @@ class MainActivity : AppCompatActivity(),
         fab_fillcolor.backgroundTintList = getColorStateList(resColors[colorindex])
 
         editorResetBy(getList(deductionMode))
+        markDrawingAsSaved()
 
         checkInitialAffordance()
     }
@@ -4077,6 +4107,7 @@ class MainActivity : AppCompatActivity(),
         session.protectOriginalCsv = false
         isCSVsavedToPrivate = false
         flushAutosave()
+        markDrawingAsSaved()
         return true
     }
 
