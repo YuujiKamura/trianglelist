@@ -1,5 +1,7 @@
 package com.jpaver.trianglelist.drawing
 
+import com.jpaver.trianglelist.datamanager.CsvCodec
+
 /*
  * 編集画面の状態。Android / Desktop / Web で共通で、画面はこれを持ち替えるだけにする。
  * 図面の書き換えは全部 [edit] と [History] を通るので、戻せるかどうかはここだけで決まる。
@@ -39,6 +41,12 @@ data class EditorSession(
     val drawing: Drawing get() = history.now
     val canUndo: Boolean get() = history.past.isNotEmpty()
     val canRedo: Boolean get() = history.future.isNotEmpty()
+
+    /** 今の図面を CSV にする。選択・入力中の文字・戻す履歴は入らない。 */
+    fun toCsv(): String = CsvCodec.serialize(DrawingFile.write(drawing))
+
+    /** 今の図面の配置と面積。呼ぶたびに計算する。 */
+    fun solved(): Solved = solve(drawing)
 
     /** 図面を書き換える入口はこれ 1 つ。足した物は選んだ状態にする。 */
     fun apply(edit: Edit): SessionResult = when (val result = edit(drawing, edit)) {
@@ -89,4 +97,9 @@ data class EditorSession(
         selectedFigure = selectedFigure?.takeIf { id -> drawing.figures.any { it.id == id } },
         selectedDeduction = selectedDeduction?.takeIf { id -> drawing.deductions.any { it.id == id } },
     )
+
+    companion object {
+        /** CSV を開いた状態。戻す履歴は空から始まる。 */
+        fun fromCsv(csv: String): EditorSession = EditorSession(History(DrawingFile.read(CsvCodec.parse(csv))))
+    }
 }

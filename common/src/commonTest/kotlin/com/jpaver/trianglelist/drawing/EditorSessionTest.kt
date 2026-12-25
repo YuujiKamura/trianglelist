@@ -137,4 +137,34 @@ class EditorSessionTest {
         assertNull(back.pendingCanvasTap)
         assertEquals("桝", back.draft["name"])
     }
+
+    // e) CSV の往復と計算
+
+    @Test
+    fun csvRoundTripAfterEditDeductionAndUndo() {
+        val loaded = EditorSession.fromCsv(two().toCsv())
+        assertEquals(2, loaded.drawing.figures.size)
+        assertFalse(loaded.canUndo)
+        val edited = loaded.doing(Edit.ChangeFigure(ItemId(2), Triangle(5f, 4.5f, 4f), "", Joint(ItemId(1), 1)))
+        val tapped = edited.withMode(EditorMode.DEDUCTION).let { it.tap(it.center(ItemId(1))) }
+        val deducted = tapped.ok(tapped.addDeduction("人孔", Hole.Circle(0.5f)))
+        for (s in listOf(loaded, edited, deducted, deducted.undo(), deducted.undo().redo())) {
+            val csv = s.toCsv()
+            val again = EditorSession.fromCsv(csv)
+            assertEquals(csv, again.toCsv())
+            assertEquals(s.drawing.figures.size, again.drawing.figures.size)
+            assertEquals(s.drawing.deductions.size, again.drawing.deductions.size)
+            assertEquals(s.solved().area, again.solved().area)
+        }
+        assertEquals(edited.toCsv(), deducted.undo().toCsv())
+    }
+
+    @Test
+    fun solvedCountsFiguresAndSubtractsDeductions() {
+        val s = two().withMode(EditorMode.DEDUCTION)
+        val tapped = s.tap(s.center(ItemId(1)))
+        val done = tapped.ok(tapped.addDeduction("人孔", Hole.Circle(0.5f)))
+        assertEquals(2, done.solved().shapes.size)
+        assertEquals(s.solved().area - 0.2, done.solved().area, 1e-9)
+    }
 }
