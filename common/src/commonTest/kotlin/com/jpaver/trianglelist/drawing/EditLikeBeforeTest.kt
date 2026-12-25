@@ -83,9 +83,11 @@ class EditLikeBeforeTest {
             val free = c.drawing.figures.none { it.id != TARGET && it.joint?.parent == ROOT && it.joint!!.side == j.side }
             if (!free) continue
             val shape = (f.shape as Triangle).let { if (typed && j.fit == Fit.Shared) it.copy(a = edgeOf(roots[0], j.side)) else it }
+            // 辺だけを替えた時は、今と違って親の辺を変えず、新しい辺に合わせる
+            val before = if (j.fit == Fit.Shared && j.side != f.joint!!.side) shape.copy(a = edgeOf(roots[0], j.side)) else shape
             val list = listOf(c.drawing)
             val name = "${c.name} → $code $typed"
-            assertTrue(list.resetFromParam(f.copy(shape = shape, joint = j).params(2)), name)
+            assertTrue(list.resetFromParam(f.copy(shape = before, joint = j).params(2)), name)
             // 離した図形の寄せは、つなぎ方の番号に入らない (今は前の寄せが残る)
             val place = if (j.fit == Fit.Apart) list.getBy(2).cParam_.lcr else j.place
             same(reopened(list), c.drawing.doing(Edit.ChangeFigure(TARGET, shape, f.name, j.copy(place = place)), name), name)

@@ -23,9 +23,11 @@ fun Deduction.flagOn(shape: CycleShape, viewscale: Float) {
     val p = placeInModel(viewscale)
     val flag: PointXY
     if (shape is Rectangle) {
-        // 横の縁のうち近い方。横腹でつながる台形は、つながっていない側
+        // 横の縁のうち近い方。横腹でつながる台形は、つながっていない側。
+        // 真ん中に置いた時は端数で左右が入れ替わらないよう、差が 0.001 以内なら番号の小さい辺にする
         val leg = listOf(1, 3).filter { shape.nodeA == null || it != shape.ownSide }.map { shape.getLine(it) }
-            .minBy { edge -> kotlin.math.abs((edge.right - edge.left).outerProduct(p - edge.left)) / edge.length }
+            .map { edge -> edge to kotlin.math.abs((edge.right - edge.left).outerProduct(p - edge.left)) / edge.length }
+            .reduce { a, b -> if (b.second < a.second - 0.001) b else a }.first
         flag = p.mirroredAndScaledPoint(leg.left, leg.right, 1.0)
         shapeAngle = -leg.getAngle()
     } else if (shape is Triangle) {
