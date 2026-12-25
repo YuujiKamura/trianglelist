@@ -663,6 +663,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val blockRecordHandle = if (sheetIndex == 0) "32" else handleGen.new()
             val layoutHandle = if (sheetIndex == 0) "35" else handleGen.new()
             val extDictHandle = handleGen.new()
+            val titleGroupHandle = handleGen.new()
             val sheetBuf = StringBuilder()
             val allSheetHandles = mutableListOf<String>()
             val titleHandles = mutableListOf<String>()
@@ -783,7 +784,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             // Draw order 3: シート固有の縮尺・図面番号のみペーパー空間に書く (共通タイトル枠はモデル空間参照)
             activeLayer = "C-TTL-FRAM"
             dxfEntity.setActiveLayer(activeLayer)
-            dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles)
+            dxfEntity.setPaperSpaceContext(blockRecordHandle, paperSpace = true, sink = titleHandles, reactor = titleGroupHandle)
             writeTitleBlockOnly(
                 scale = 1f,
                 includeCredit = false,
@@ -811,6 +812,7 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     name = "TITLE_BLOCK_${sheet.layoutName}",
                     description = "Original 6-row title block (${sheet.layoutName})",
                     entityHandles = titleHandles,
+                    handle = titleGroupHandle,
                 )
             )
             sortTables.add(
@@ -854,14 +856,15 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         )
 
         // 状態復元してモデル空間エンティティを書き出す
-        writer = mainWriter
+        // $HANDSEED は全ハンドル採番後の値にする必要があるため、本体を先にバッファへ書く
+        val bodyBuf = StringBuilder()
+        writer = bodyBuf
         zumennum_ = savedZumennum
         printscale_ = savedPrintScale
         unitscale_ = 1000f
         dxfEntity.setUnitScale(1000f)
         dxfEntity.setPaperSpaceContext("36", paperSpace = false, sink = null)
 
-        DxfHeader(handleGen).header(writer, paper, printScale)
         tablesBuilder.writeMinimalTables(
             w = writer,
             layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "VIEWPORTS", "C-TTL-OUTR", "C-COL-HATCH") +
@@ -927,6 +930,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             groups = titleGroups,
             sortTables = sortTables,
         )
+        writer = mainWriter
+        DxfHeader(handleGen).header(writer, paper, printScale)
+        writer.append(bodyBuf)
         work.add(ExportWork.WRITE, written)
     }
 
@@ -1093,7 +1099,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
         val overview = route?.overview
         val runIter = route?.runs.orEmpty().iterator()
 
-        DxfHeader(handleGen).header(writer, paper, printScale)
+        val mainWriter = writer
+        val bodyBuf = StringBuilder()
+        writer = bodyBuf
         tablesBuilder.writeMinimalTables(
             w = writer,
             layers = listOf("0", "C-COL-COL1", "C-TTL-FRAM", "C-TTL-OUTR", "C-COL-HATCH"),
@@ -1212,6 +1220,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
 
         writer.append("0\nENDSEC\n")
         objectsBuilder.writeCompleteObjects(writer, paper, printScale, "32", useLegacyLayoutHandles = true)
+        writer = mainWriter
+        DxfHeader(handleGen).header(writer, paper, printScale)
+        writer.append(bodyBuf)
         work.add(ExportWork.WRITE, written)
     }
 
