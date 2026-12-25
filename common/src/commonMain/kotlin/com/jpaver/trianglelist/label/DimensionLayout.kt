@@ -111,7 +111,7 @@ object DimensionLayout {
                     val outer = if (SolverProfilePolicy.active.useTextWidthForDimFlags) {
                         flagSpan(rightP, leftP, text, dimheight, scale)
                     } else {
-                        pointsOuter(rightP, leftP, lineLength, scale)
+                        pointsOuter(rightP, leftP, lineLength, scale, text, dimheight)
                     }
                     pointA = outer.pointA
                     pointB = outer.pointB
@@ -126,7 +126,7 @@ object DimensionLayout {
                     val outer = if (SolverProfilePolicy.active.useTextWidthForDimFlags) {
                         flagSpan(leftP, rightP, text, dimheight, scale)
                     } else {
-                        pointsOuter(leftP, rightP, lineLength, scale)
+                        pointsOuter(leftP, rightP, lineLength, scale, text, dimheight)
                     }
                     pointA = outer.pointA
                     pointB = outer.pointB
@@ -210,13 +210,27 @@ object DimensionLayout {
         )
     }
 
-    // 既定の DimOnPath 互換旗揚げ式 (useTextWidthForDimFlags=false 時)
+    // 既定の DimOnPath 互換旗揚げ式 (useTextWidthForDimFlags=false 時)。
+    // 大縮尺 (1/50 等) で scale=1.0 のままだと 0.5m の隙間と 3m の旗が紙面上で数 cm に膨れ、
+    // 短い辺の寸法が図から大きく離れて浮くため、文字高が scale より十分小さい時は文字幅基準の旗に抑える。
     private fun pointsOuter(
         leftP: PointXY,
         rightP: PointXY,
         lineLength: Double,
         scale: Double,
+        text: String = "",
+        dimheight: Double = 0.05,
     ): OuterPoints {
+        if (text.isNotEmpty() && dimheight > 0.0 && dimheight < 0.25 * scale && lineLength < 0.5 * scale) {
+            val textWidth = estimateTextWidth(text, dimheight)
+            val sukima = dimheight * 1.0
+            val flagLength = textWidth + dimheight * 0.6
+            return OuterPoints(
+                pointA = leftP.offset(rightP, -(sukima + flagLength)),
+                pointB = leftP.offset(rightP, -sukima),
+                offsetH = 0.0,
+            )
+        }
         val sukima = 0.5 * scale
         val movement = sukima + lineLength
         val hataage = -3 * scale
