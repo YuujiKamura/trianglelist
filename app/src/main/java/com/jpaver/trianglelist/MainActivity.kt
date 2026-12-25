@@ -2354,7 +2354,11 @@ class MainActivity : AppCompatActivity() {
 
         setCommonFabListener(fab_nijyuualign) {
             if(!deductionMode && trianglelist.lastTapNumber > 1 ){
-                trianglelist.rotateCurrentTriLCR()
+                val before = trianglelist.clone()
+                if (trianglelist.rotateCurrentTriLCR() != null) {
+                    trilistUndo = before
+                    setFabColor(fab_undo, R.color.colorLime)
+                }
                 myview.setTriangleList(trianglelist, viewscale, false, preservePaperPlacement = myview.isPaperPlacementVisible)
                 refreshPaperPlacementIfVisible()
                 myview.resetView(myview.toLastTapTriangle())
