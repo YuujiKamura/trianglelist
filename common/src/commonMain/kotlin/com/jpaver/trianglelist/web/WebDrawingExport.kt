@@ -256,8 +256,12 @@ object WebDrawingExport {
     fun buildSfcText(
         csv: String, filename: String, created: String, overridesJson: String = "", numReverse: Boolean = false,
     ): String {
+        return paperLayout(csv, overridesJson, numReverse).sfc(filename, created)
+    }
+
+    fun paperLayout(csv: String, overridesJson: String = "", numReverse: Boolean = false): com.jpaver.trianglelist.datamanager.PaperLayout {
         val writer = dxfWriter(csv, overridesJson, numReverse, null, null, true, null, DrawingConventions.STANDARD, null, false, null)
-        return com.jpaver.trianglelist.datamanager.PaperLayout.compute("", writer).sfc(filename, created)
+        return com.jpaver.trianglelist.datamanager.PaperLayout.compute("", writer)
     }
 
     private fun jsonString(text: String): String = buildString {

@@ -130,6 +130,16 @@ tasks.register<JavaExec>("autoLayoutDxf") {
     workingDir = rootProject.projectDir
 }
 
+// 1 入力 → DXF/SFC/XLSX/PDF/PNG を 1 回でまとめて書く
+tasks.register<JavaExec>("drawingSet") {
+    group = "application"
+    description = "CSV または写真の読み取り結果から図面一式を書く"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.jpaver.trianglelist.drawingset.DrawingSetMainKt")
+    workingDir = rootProject.projectDir
+    // gradle の起動引数を受け取る: `./gradlew :desktop:drawingSet --args="in.csv out/"`
+}
+
 // テストタスクの設定
 // 依存は junit:junit:4.13.2 のため useJUnit() (Platform=JUnit 5 ではない)
 tasks.test {
