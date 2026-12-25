@@ -34,3 +34,8 @@ fun Deduction.flagOn(shape: CycleShape, viewscale: Float) {
     } else return
     pointFlag = PointXY(flag.x * viewscale, -flag.y * viewscale)
 }
+
+/** 図形外では控除の右上に旗を置く。 */
+fun Deduction.flagOutside(viewscale: Float) {
+    pointFlag = PointXY(point.x + viewscale, point.y - viewscale)
+}

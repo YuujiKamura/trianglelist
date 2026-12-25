@@ -254,6 +254,38 @@ class TriangleListTest {
 
     }
 
+    // 1 の B に 2、C に 3、3 の先に 4。どちらを直しても、もう一方の枝が 1 に付いたまま動く
+    @Test
+    fun testResetFromParamMovesTheOtherBranch() {
+        for (side in 1..2) for (edited in 2..3) for (depth in 0..2) for (length in listOf(4.5f, 6f)) {
+            val other = 5 - edited
+            val trilist = TriangleList()
+            trilist.add(Triangle(5f, 5f, 5f, PointXY(0f, 0f), 180f), true)
+            trilist.add(1, if (edited == 2) side else 3 - side, 5f, 5f)
+            trilist.add(1, if (edited == 2) 3 - side else side, 5f, 5f)
+            trilist.add(other, 1, 5f, 5f)
+            // 直す三角形の先。深い所を直すと変わるのはすぐ上の親だけで、その上は変わらない
+            repeat(depth) { trilist.add(if (it == 0) edited else trilist.size(), 1, 5f, 5f) }
+            val target = if (depth == 0) edited else trilist.size()
+            val parent = trilist.get(trilist.get(target).parentnumber)
+            val above = trilist.get(parent.parentnumber).let { listOf(it.lengthA_, it.lengthB_, it.lengthC_) }
+            val connection = trilist.get(target).connectionSide
+            trilist.resetFromParam(InputParameter("", "", target, length, 5f, 5f, parent.mynumber, connection))
+
+            val case = "辺 $side、$target 番の A を $length に (深さ $depth)"
+            assertEquals(case, length, if (connection == 1) parent.lengthB_ else parent.lengthC_, 0.001f)
+            if (parent.mynumber != 1) assertEquals(case, above, trilist.get(parent.parentnumber).let { listOf(it.lengthA_, it.lengthB_, it.lengthC_) })
+            for (n in 2..trilist.size()) {
+                val child = trilist.get(n)
+                val on = trilist.get(child.parentnumber)
+                val from = if (child.connectionSide == 1) on.pointBC else on.pointCA
+                val to = if (child.connectionSide == 1) on.pointAB else on.pointBC
+                assertEquals("$case: $n 番の始点", 0f, child.point[0].lengthTo(from).toFloat(), 0.001f)
+                assertEquals("$case: $n 番の終点", 0f, child.pointAB.lengthTo(to).toFloat(), 0.001f)
+            }
+        }
+    }
+
     @Test
     fun testResetFromParamCase1() {
         val trilist = TriangleList()

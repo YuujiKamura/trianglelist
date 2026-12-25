@@ -34,18 +34,20 @@ open class TriangleList : EditList<Triangle> {
         separationFreeMode: Boolean = false
     ) {
 
-        var startindex = startnumber - 1
-
-        // 0番からすべて回転させる場合
-        if (!(startnumber > 1 && trilist[startindex].connectionSide >= 9) || !separationFreeMode) {
+        val separate = separationFreeMode && startnumber > 1 && trilist[startnumber - 1].connectionSide >= 9
+        if (!separate) {
             this.angle += angle
             this.basepoint = basepoint.clone()
-            startindex = 0
         }
-        // 開始インデックス以降の要素に対してのみ処理を行う
-        trilist.drop(startindex).forEach {
+        (if (separate) listOf(trilist[startnumber - 1]) + beyond(startnumber) else trilist).forEach {
             it.control_rotate(basepoint, angle)
         }
+    }
+
+    /** [number] 番から先につながる三角形。番号の順 (親は必ず前にある)。 */
+    private fun beyond(number: Int): List<Triangle> {
+        val numbers = mutableSetOf(number)
+        return trilist.drop(number).filter { it.parentnumber in numbers && numbers.add(it.mynumber) }
     }
 
     // region parameters
@@ -512,22 +514,7 @@ open class TriangleList : EditList<Triangle> {
         basepoint = bp.clone()
         val listLocal = angle - 180
         
-        // 剛体接続 (connectionSide < 9) の場合、親と同一の角度で回転しなければならない。
-        // 追加タイミングのズレによる angleInLocal_ の非同期を無視し、フロート根本の値を継承する。
-        fun getEffectiveRestoredAngle(tri: Triangle): Float {
-            var current = tri
-            var count = 0
-            while (current.parentnumber > 0 && current.connectionSide < 9 && count < trilist.size) {
-                val pIdx = current.parentnumber - 1
-                if (pIdx in trilist.indices) {
-                    current = trilist[pIdx]
-                    count++
-                } else {
-                    break
-                }
-            }
-            return current.restoredAngleInLocal_ ?: listLocal
-        }
+        fun getEffectiveRestoredAngle(tri: Triangle): Float = separateRoot(tri).restoredAngleInLocal_ ?: listLocal
 
         // recover_rotate は angleInLocal_ を上書きするので、差分は先に確定させておく
         val extras = trilist.map { getEffectiveRestoredAngle(it) - listLocal }
@@ -535,6 +522,20 @@ open class TriangleList : EditList<Triangle> {
         trilist.forEachIndexed { i, tri ->
             if (extras[i] != 0f) tri.rotateLocalBy(basepoint, extras[i])
         }
+    }
+
+    /**
+     * 剛体接続 (connectionSide < 9) の場合、親と同一の角度で回転しなければならない。
+     * 追加タイミングのズレによる angleInLocal_ の非同期を無視し、フロート根本の値を継承する。
+     */
+    private fun separateRoot(tri: Triangle): Triangle {
+        var current = tri
+        var count = 0
+        while (current.parentnumber in 1..trilist.size && current.connectionSide < 9 && count < trilist.size) {
+            current = trilist[current.parentnumber - 1]
+            count++
+        }
+        return current
     }
 
     override fun size(): Int {
@@ -788,6 +789,7 @@ open class TriangleList : EditList<Triangle> {
             // 自分の親番号と、親の三角形の番号が一致したとき？
             if ( curPareNum == parent.mynumber) { //trilist_.get(curPareNum-1)
                 parent.resetByChild(curtri)
+                keepTurn(parent)
             }
         }
 
@@ -801,10 +803,14 @@ open class TriangleList : EditList<Triangle> {
             curtri.resetByChild(trilist[number])
         }
         me.reset(curtri) // ここがへん！ 親は自身の基準角度に基づいて形状変更をするので、それにあわせてもう一回呼んでいる。
+        keepTurn(me)
 
-
-        // 子をすべて書き換える
-        if (trilist.size > 1 && number < trilist.size && curtri.hasChild()) resetMyChild(trilist[number - 1])
+        // 先につながる三角形を付け直す。親の辺の長さが変わると、親のもう一方の辺も動く
+        val changed = if (curtri.parentnumber in 1 until number) curtri.parentnumber else number
+        for (tri in beyond(changed)) if (tri !== me) {
+            tri.resetByParent(trilist[tri.parentnumber - 1], tri.connectionSide)
+            keepTurn(tri)
+        }
 
         //lastTapNum_ = 0;
         //lastTapSide_ = -1;
@@ -822,31 +828,15 @@ open class TriangleList : EditList<Triangle> {
         //return trilist_.contains( target );
     }
 
-    fun resetMyChild(newParent: Triangle?) {
-        //myTriList.get(2).reset(newParent, 1);
-        var parent = newParent ?: return
-
-        // 新しい親の次から
-        for (i in parent.mynumber until trilist.size) {
-            val target = trilist[i]
-
-            // 連番と派生接続で分岐。
-            if (target.parentnumber == parent.mynumber) {
-                // ひとつ前の三角形の子接続を書き換える？
-                if (i + 1 < trilist.size) parent.childSide_ = trilist[i + 1].connectionSide
-                if (target.resetByParent(parent, target.connectionSide)) return
-                // 自身が次の親になる
-                parent = target
-            } else { //連番でないとき
-                //親を番号で参照する
-                if (target.parentnumber !in 1..trilist.size) return
-                val recent_parent = trilist[target.parentnumber - 1]
-
-                if (target.resetByParent(recent_parent, target.connectionSide)) return
-                trilist[target.parentnumber - 1].childSide_ = target.connectionSide
-            }
-            //else myTriList.get(i).reload();
-        }
+    /** 離して別に回した三角形は、親の辺に付け直した後も向きを保つ (開き直した時 = [recoverState] と同じ場所)。 */
+    private fun keepTurn(tri: Triangle) {
+        if (tri.connectionSide < 9 || tri.parentnumber !in 1 until tri.mynumber) return
+        val parent = trilist[tri.parentnumber - 1]
+        val turn = tri.angleInLocal_ - separateRoot(parent).angleInLocal_
+        if (turn == 0f) return
+        tri.resetByParent(parent, tri.connectionSide)
+        tri.rotateLocalBy(com.example.trilib.PointXY(0f, 0f), turn)
+        tri.angleInLocal_ -= turn
     }
 
     fun replace(number: Int, pnum: Int): Boolean {

@@ -68,6 +68,7 @@ import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.TriangleList
 import com.jpaver.trianglelist.editmodel.ZumenInfo
 import com.jpaver.trianglelist.editmodel.flagOn
+import com.jpaver.trianglelist.editmodel.flagOutside
 import com.jpaver.trianglelist.editmodel.placeInModel
 import com.jpaver.trianglelist.editmodel.under
 import com.jpaver.trianglelist.viewmodel.CustomTextWatcher
@@ -94,6 +95,7 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Writer
 import java.time.LocalDate
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Suppress("DEPRECATED_IDENTITY_EQUALS")
@@ -2301,12 +2303,13 @@ class MainActivity : AppCompatActivity() {
             trilistUndo = trianglelist.clone()
             if (deductionMode) dedlistUndo = myDeductionList.clone()
 
-            var eraseNum = listLength
-            if(!deductionMode) eraseNum = trianglelist.lastTapNumber
+            val eraseNum = if (!deductionMode) trianglelist.lastTapNumber
+                else myDeductionList.current.takeIf { it in 1..listLength } ?: listLength // 表に出ている控除
 
             CrashDiagnostics.log("performDelete: deductionMode=$deductionMode, size=$listLength, eraseNum=$eraseNum")
 
             getList(deductionMode).remove(eraseNum)
+            if (deductionMode) myview.myDeductionList.lastTapIndex_ = -1 // 触った控除はもう無い
 
             val keepPaper = myview.isPaperPlacementVisible
             myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = keepPaper)
@@ -2644,7 +2647,7 @@ class MainActivity : AppCompatActivity() {
         if(!deductionMode) {
             val previousAngle = trianglelist.angle
             val previous = if (bSeparateFreeMode) trianglelist.trilist.map { it to it.angle } else emptyList()
-            val seats = if (bSeparateFreeMode) myDeductionList.dedlist_.map { it to triangleUnder(it) } else emptyList()
+            val seats = if (bSeparateFreeMode) trianglesUnderDeductions() else emptyList()
             trianglelist.rotate(PointXY(0f, 0f), degrees, trianglelist.lastTapNumber, bSeparateFreeMode )
             if (!bSeparateFreeMode || trianglelist.angle != previousAngle) myDeductionList.rotate(PointXY(0f, 0f), -degrees )
             else {
@@ -2673,17 +2676,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** [deduction] が乗っている三角形。無ければ null。 */
-    private fun triangleUnder(deduction: Deduction): Triangle? {
-        val place = PointXY(deduction.point.x / viewscale, -deduction.point.y / viewscale)
-        return trianglelist.trilist.firstOrNull { it.containsPoint(place) }
+    /** 控除ごとの、乗っている三角形。台形やその先に乗っていれば、つながる元の一覧の三角形。無ければ null。 */
+    private fun trianglesUnderDeductions(): List<Pair<Deduction, Triangle?>> {
+        val figures = trianglelist.trilist + mixedShapes().all
+        return myDeductionList.dedlist_.map { deduction ->
+            var shape = figures.under(deduction.placeInModel(viewscale))
+            while (shape != null && trianglelist.trilist.none { it === shape }) shape = shape.node.a
+            deduction to shape as? Triangle
+        }
+    }
+
+    /** 三角形を足す・直す。動いた図形に乗っている控除も、辺 A からの場所と向きを保って一緒に動かす。 */
+    private fun carryingDeductions(edit: () -> Boolean): Boolean {
+        fun figures() = trianglelist.trilist + mixedShapes().all
+        fun frame(shape: CycleShape) = shape.getLine(0).let { it.left.clone() to it.left.calcAngleWithXAxis(it.right) }
+        val before = figures()
+        val frames = before.map(::frame)
+        val seats = myDeductionList.dedlist_.map { d -> before.indexOfFirst { it.containsPoint(d.placeInModel(viewscale)) } }
+        val listed = trianglelist.size()
+        if (!edit()) return false
+        if (seats.all { it < 0 }) return true
+        val now = figures()
+        val mixedShift = trianglelist.size() - listed
+        val kept = myDeductionList.clone()
+        var moved = false
+        for ((deduction, seat) in myDeductionList.dedlist_.zip(seats)) {
+            if (seat < 0) continue
+            val (from, angle) = frames[seat]
+            // 一覧の外の図形は毎回組み直すので、並びで対応を取る
+            val shape = if (seat < listed) before[seat] else now[seat + mixedShift]
+            val (to, newAngle) = frame(shape)
+            if (from.lengthTo(to) < 1e-4 && abs(newAngle - angle) < 1e-3) continue
+            fun view(p: PointXY) = PointXY(p.x * viewscale, -p.y * viewscale)
+            deduction.rotate(view(from), angle - newAngle)
+            deduction.move(view(to) - view(from))
+            moved = true
+        }
+        if (moved) {
+            dedlistUndo = kept
+            setDeductionlist()
+        }
+        return true
     }
 
     /** 回転は控えを取らない。[target] へ戻る時に、向きが違う分だけ控除も一緒に戻す (離した図形は自分の分だけ)。 */
     private fun turnDeductionsBackTo(target: TriangleList) {
         val whole = trianglelist.angle - target.angle
-        for (deduction in myDeductionList.dedlist_) {
-            val now = triangleUnder(deduction)
+        for ((deduction, now) in trianglesUnderDeductions()) {
             val before = now?.let { target.trilist.getOrNull(trianglelist.trilist.indexOf(it)) }
             val own = if (now != null && before != null) now.angleInLocal_ - before.angleInLocal_ else whole
             deduction.rotate(PointXY(0f, 0f), own.toDouble())
@@ -2754,14 +2793,18 @@ class MainActivity : AppCompatActivity() {
                     showToast("Cannot edit: The list is empty. Add a triangle first.")
                     return // Exit early
                 }
-                if (!resetTrianglesBy( inputLineEdit )) return
-                if (currentDoc.hasRectangles) currentDoc = MixedEdit.followParents(figureDoc(), trianglelist)
+                val done = carryingDeductions {
+                    resetTrianglesBy(inputLineEdit).also {
+                        if (it && currentDoc.hasRectangles) currentDoc = MixedEdit.followParents(figureDoc(), trianglelist)
+                    }
+                }
+                if (!done) return
                 showToast("Rewrite Triangle")
             }
             strAddLineC.isEmpty() -> return
             else -> {
                 val wasInitial = trianglelist.size() == 1
-                if (!addTriangleBy( inputLineAdd )) return
+                if (!carryingDeductions { addTriangleBy(inputLineAdd) }) return
                 if (wasInitial) {
                     myview.stopEdgePulse()
                     showToast(getString(R.string.triangle_added))
@@ -2889,7 +2932,7 @@ class MainActivity : AppCompatActivity() {
         params.pn = parent?.mynumber ?: 0
 
         val ded = Deduction(params)
-        parent?.let { ded.flagOn(it, viewscale) }
+        if (parent != null) ded.flagOn(parent, viewscale) else ded.flagOutside(viewscale)
 
         return ded
         //return params

@@ -254,7 +254,8 @@ fun PaperOutputScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 入力欄のタッチ領域をこの行に収める。
+                    Row(Modifier.clipToBounds(), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = form.startNumber,
                             onValueChange = { update(form.copy(startNumber = it.filter(Char::isDigit).take(3))) },

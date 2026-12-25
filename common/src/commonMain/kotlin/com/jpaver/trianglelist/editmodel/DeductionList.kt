@@ -118,12 +118,13 @@ class DeductionList : EditList<Deduction>() {
     }
 
     override fun remove(num: Int) {
-        var number = num
-        if (number < 1) return
-        dedlist_.removeAt(number - 1) // 0 1 (2) 3  to 0 1 3
-        while (number - 1 < dedlist_.size) {    // index 2 size 3
-            dedlist_[number - 1].num = number // get [2] renum to 3
-            number++
+        if (num < 1) return
+        dedlist_.removeAt(num - 1)
+        // 番号と、同じ控除の何個目か (「桝(2)」) を振り直す
+        for (i in num - 1 until dedlist_.size) {
+            val deduction = dedlist_[i]
+            deduction.num = i + 1
+            deduction.setInfo(dedlist_.take(i).count { it.verify(deduction) })
         }
         current = dedlist_.size
     }

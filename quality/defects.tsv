@@ -24,3 +24,8 @@ CSV に書けない文字が ? になる	7.98	UnusualCharactersSaveRobolectricTe
 ほかのアプリから CSV を開くと落ちる	7.98	IncomingCsvRobolectricTest.startingFromAFileAsksOverThePreviousDrawing IncomingCsvRobolectricTest.theReceivedFileIsShownAndKept
 開いた直後の直しが効かない	7.98	Paid798EditAfterReopenTest.theLastTriangleCanBeEditedRightAfterOpening StartupEditorTest.theLastTriangleCanBeEditedRightAway
 控除を表で直す・旗を動かすと、その場所が原点に変わって保存される。触らずに直すと何も変わらない	7.98 7.99 7.99.1 7.99.2	DeductionEditPlaceTest.anEditedDeductionStaysWhereItIsOrGoesWhereTheUserTapped
+子の辺長を直すと親の反対側の枝と控除が取り残される	7.98 7.99 7.99.1 7.99.2 7.99.3	Paid798ConnectedEditTest.changingAChildMovesWhateverIsOnTheOtherSideOfItsParent
+離した三角形を回すと無関係な後続番号も回る	7.98 7.99 7.99.1 7.99.2 7.99.3	Paid798ConnectedEditTest.turningASeparateFigureLeavesWhateverIsNotOnIt
+選択した控除を削除すると末尾が消える	7.98 7.99 7.99.1 7.99.2 7.99.3	Paid798ConnectedEditTest.deletingADeductionRemovesTheSelectedOne
+図形外に移した控除の旗が原点に保存される	7.98 7.99 7.99.1 7.99.2 7.99.3	Paid798ConnectedEditTest.aDeductionOutsideTheFiguresKeepsItsFlagBesideIt
+図面出力のXLSXの下半分を押しても選択が切り替わらない	7.98 7.99 7.99.1 7.99.2 7.99.3	OutputDialogTouchTest.everyPartOfAChoiceTogglesIt
