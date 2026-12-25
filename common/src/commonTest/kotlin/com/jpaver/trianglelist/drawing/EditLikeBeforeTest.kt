@@ -20,7 +20,7 @@ import com.jpaver.trianglelist.editmodel.Triangle as OldTriangle
 /** 今の一覧 (TriangleList) と台形の編集 (MixedEdit) に同じ操作をした時と、頂点が同じ場所になるか。 */
 class EditLikeBeforeTest {
     private fun jointOf(parent: ItemId, code: Int) = ConnCode.toConnParam(code, 0f)!!.let { Joint(parent, it.side, Fit.entries[it.type], it.lcr) }
-    private fun codeOf(j: Joint) = ConnCode.fromParts(j.side, j.fit.ordinal, j.place)
+    private fun codeOf(j: Joint) = ConnCode.fromParts(j.side, j.fit.type, j.place)
     private fun listOf(d: Drawing): TriangleList = CsvCodec.build(DrawingFile.write(d))
 
     /** 今の一覧は、直した図形の先でない図形を動かし忘れることがある。保存して開き直せば合うので、それと比べる。 */
@@ -53,20 +53,19 @@ class EditLikeBeforeTest {
         }
     }
 
-    private fun Figure.params(number: Int) = (shape as Triangle).let { s ->
+    private fun Figure.params(number: Int, s: Triangle, joint: Joint? = this.joint) =
         InputParameter(name, "", number, s.a, s.b, s.c, joint?.parent?.value ?: -1, joint?.let { codeOf(it) } ?: -1)
-    }
 
     @Test
     fun changingATriangle() {
         var n = 0
         for (c in chains()) for ((i, f) in c.drawing.figures.withIndex()) for (k in 0..2) for (by in listOf(0f, 0.25f, -0.25f)) {
-            val s = f.shape as Triangle
+            val s = c.drawing.shapeOf(f.id) as Triangle
             val shape = when (k) { 0 -> s.copy(a = s.a + by); 1 -> s.copy(b = s.b + by); else -> s.copy(c = s.c + by) }
             val name = "${c.name} ${i + 1} $k $by"
             val list = listOf(c.drawing)
             same(list, c.drawing, "$name 直す前")
-            assertTrue(list.resetFromParam(f.copy(shape = shape).params(i + 1)), name)
+            assertTrue(list.resetFromParam(f.params(i + 1, shape)), name)
             val now = c.drawing.doing(Edit.ChangeFigure(f.id, shape, f.name, f.joint), name)
             same(reopened(list), now, name)
             n++
@@ -82,12 +81,12 @@ class EditLikeBeforeTest {
             val j = jointOf(ROOT, code)
             val free = c.drawing.figures.none { it.id != TARGET && it.joint?.parent == ROOT && it.joint!!.side == j.side }
             if (!free) continue
-            val shape = (f.shape as Triangle).let { if (typed && j.fit == Fit.Shared) it.copy(a = edgeOf(roots[0], j.side)) else it }
+            val shape = (c.drawing.shapeOf(TARGET) as Triangle).let { if (typed && j.fit == Fit.Shared) it.copy(a = edgeOf(roots[0], j.side)) else it }
             // 辺だけを替えた時は、今と違って親の辺を変えず、新しい辺に合わせる
             val before = if (j.fit == Fit.Shared && j.side != f.joint!!.side) shape.copy(a = edgeOf(roots[0], j.side)) else shape
             val list = listOf(c.drawing)
             val name = "${c.name} → $code $typed"
-            assertTrue(list.resetFromParam(f.copy(shape = before, joint = j).params(2)), name)
+            assertTrue(list.resetFromParam(f.params(2, before, j)), name)
             // 離した図形の寄せは、つなぎ方の番号に入らない (今は前の寄せが残る)
             val place = if (j.fit == Fit.Apart) list.getBy(2).cParam_.lcr else j.place
             same(reopened(list), c.drawing.doing(Edit.ChangeFigure(TARGET, shape, f.name, j.copy(place = place)), name), name)
@@ -99,7 +98,7 @@ class EditLikeBeforeTest {
         for (c in chains()) for (parent in 1..3) for (code in 1..10) for (by in listOf(0f, -0.5f)) {
             val j = jointOf(ItemId(parent), code)
             if (c.drawing.figures.any { it.joint?.parent == j.parent && it.joint!!.side == j.side }) continue
-            val shape = Triangle(edgeOf(c.drawing.figure(j.parent).shape!!, j.side) + by, 4f, 4f)
+            val shape = Triangle(edgeOf(c.drawing.shapeOf(j.parent)!!, j.side) + by, 4f, 4f)
             val list = listOf(c.drawing)
             val name = "${c.name} + $parent $code $by"
             val p = list.getBy(parent)
@@ -185,11 +184,11 @@ class EditLikeBeforeTest {
                 compare(d, MixedEdit.reverse(before.doc, before.list, number), edit(d, Edit.ReverseDirection(f.id)), before, "$name 逆", counts)
                 if (f.id != ROOT) compare(d, MixedEdit.remove(before.doc, before.list, number), edit(d, Edit.RemoveFigure(f.id)), before, "$name 消す", counts)
                 val parent = f.joint?.let { numbers.numberOf(it.parent)!! } ?: 0
-                val listed = f.joint != null && f.shape is Triangle && d.figure(f.joint!!.parent).shape is Triangle
+                val listed = f.joint != null && !f.isTrapezoid && !d.figure(f.joint!!.parent).isTrapezoid
                 for (k in 0..2) for (by in listOf(0f, 0.25f, -0.25f)) {
                     // 三角形どうしは、台形の先でも、親の辺が一緒に変わる方にそろえた
                     if (listed && k == 0 && f.joint!!.fit == Fit.Shared) continue
-                    val s = when (val s = f.shape!!) {
+                    val s = when (val s = d.shapeOf(f.id)!!) {
                         is Triangle -> when (k) { 0 -> s.copy(a = s.a + by); 1 -> s.copy(b = s.b + by); else -> s.copy(c = s.c + by) }
                         is Trapezoid -> when (k) { 0 -> s.copy(near = s.near + by); 1 -> s.copy(far = s.far + by); else -> s.copy(length = s.length + by) }
                     }
@@ -211,14 +210,14 @@ class EditLikeBeforeTest {
             for (p in d.figures) for (code in 1..MixedEdit.CODE_D) for (kind in listOf("三角形", "台形", "浅い台形")) for (by in listOf(0f, 0.5f)) {
                 val side = MixedEdit.sideOf(code)
                 val parent = numbers.numberOf(p.id)!!
-                if (kind == "三角形" && p.shape is Triangle) continue // 一覧の側で足す
-                if (side == ((p.shape as? Trapezoid)?.ownSide ?: 0)) continue // 親に付いている辺
+                if (kind == "三角形" && !p.isTrapezoid) continue // 一覧の側で足す
+                if (side == (p.ownSide)) continue // 親に付いている辺
                 if (d.figures.any { it.joint?.parent == p.id && it.joint!!.side == side }) continue
                 val edge = MixedEdit.edgeLength(numbers.shapes.getValue(p.id), side) ?: 3f
                 val a = edge + by
-                val align = (p.shape as? Trapezoid)?.align ?: 1 // 今は、足す側で決めている
+                val align = (d.shapeOf(p.id) as? Trapezoid)?.align ?: 1 // 今は、足す側で決めている
                 val shape = when (kind) { "三角形" -> Triangle(a, 5f, 5f); "台形" -> Trapezoid(a, 4f, 9f, align); else -> Trapezoid(a, a, 1.5f, align) }
-                val j = if (code == MixedEdit.CODE_D) Joint(p.id, 3) else jointOf(p.id, code)
+                val j = if (code == MixedEdit.CODE_D) Joint(p.id, 3) else jointOf(p.id, code).let { if (kind == "三角形") it.copy(place = 2 - it.place) else it } // 台形に付く三角形は、番号の寄せが左右逆
                 compare(d, MixedEdit.add(before.doc, before.list, kind != "三角形", lineOf(shape, "枝", parent, code)),
                     edit(d, Edit.AddFigure(shape, "枝", j)), before, "${c.name} + ${p.id} $code $kind $by", counts)
             }
@@ -228,12 +227,12 @@ class EditLikeBeforeTest {
 
     @Test
     fun aTrapezoidFollowsTheTriangleItHangsOn() {
-        for (c in cases) if (c.hole == null && c.drawing.figure(ROOT).shape is Triangle) for (by in listOf(0.25f, -0.25f)) for (k in 1..2) {
+        for (c in cases) if (c.hole == null && c.drawing.shapeOf(ROOT) is Triangle) for (by in listOf(0.25f, -0.25f)) for (k in 1..2) {
             val d = c.drawing
-            val s = (d.figure(ROOT).shape as Triangle).let { if (k == 1) it.copy(b = it.b + by) else it.copy(c = it.c + by) }
+            val s = (d.shapeOf(ROOT) as Triangle).let { if (k == 1) it.copy(b = it.b + by) else it.copy(c = it.c + by) }
             val doc = DrawingFile.write(d)
             val list = CsvCodec.build(doc)
-            assertTrue(list.resetFromParam(d.figure(ROOT).copy(shape = s).params(1)))
+            assertTrue(list.resetFromParam(d.figure(ROOT).params(1, s)))
             val before = Before(CsvCodec.bake(list, MixedEdit.followParents(CsvCodec.bake(list, doc), list)))
             same(before, d.doing(Edit.ChangeFigure(ROOT, s, "親", null)), "${c.name} $k $by")
         }

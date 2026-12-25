@@ -9,6 +9,9 @@ import com.jpaver.trianglelist.editmodel.Triangle
 /** [Drawing] と CSV の行き来。ファイルの形は変えない。文字にするのは [CsvCodec]。 */
 object DrawingFile {
     private const val DEDUCTION = "Deduction"
+
+    /** 図にならない行のまま書いても、親が変わると図になる行の、最初の長さに付ける印。数として読めなくする。 */
+    private const val NOT_DRAWN = " 図にしない"
     private val HEADERS = setOf("koujiname", "rosenname", "gyousyaname", "zumennum")
     private val TRIANGLE_COLUMNS = (0..27).toSet()
     private val RECTANGLE_COLUMNS = (0..10).toSet() + setOf(14, 19, 20, 26, 27)
@@ -39,12 +42,7 @@ object DrawingFile {
         var id = figures.size
         return bare.copy(
             figures = figures.map { (row, figure) ->
-                val solvedShape = solved.shapes[figure.id]
-                val shape = figure.shape
-                figure.copy(
-                    number = movedNumber(row.row.chunks, solvedShape),
-                    shape = if (shape is Shape.Triangle && shape.a == 0f && solvedShape is Triangle) shape.copy(a = solvedShape.lengthA_) else shape,
-                )
+                figure.copy(number = movedNumber(row.row.chunks, solved.shapes[figure.id]))
             },
             deductions = deductions.map { deduction(it.chunks, ItemId(++id), solved, numbers) },
             nextId = id + 1,
@@ -72,8 +70,7 @@ object DrawingFile {
             for (f in rows) if (f.drawn && f.listNumber == null && f !in pastRectangle) stray += f
             val order = ordered()
             val ids = order.withIndex().associate { (i, f) -> f to ItemId(i + 1) }
-            val done = HashMap<CsvCodec.Figure, Figure>()
-            return order.map { f -> f to figure(f, ids.getValue(f), f.parent?.let { done.getValue(it) }).also { done[f] = it } }
+            return order.zip(order.map { f -> figure(f, ids.getValue(f), f.parent?.let { ids.getValue(it) }) }.joined())
         }
 
         /** 親を必ず前に置く。画面の番号 (一覧の三角形、残りの図形の順) は変えない。 */
@@ -96,22 +93,30 @@ object DrawingFile {
             return order.toList()
         }
 
-        private fun figure(f: CsvCodec.Figure, id: ItemId, parent: Figure?): Figure {
+        private fun figure(f: CsvCodec.Figure, id: ItemId, parent: ItemId?): Figure {
             val c = f.row.chunks
-            val joint = parent?.let { joint(f, it) }
             if (!f.drawn) {
                 // 番号と親番号は書く時に入れ直す。番号に数えない行だけは元のまま持つ
                 fun counted(row: CsvCodec.Figure) = hasRectangle || row.counted
                 val rewritten = listOfNotNull(
                     f.numberColumn.takeIf { counted(f) }, f.parentColumn.takeIf { f.parent != null && counted(f) && counted(f.parent!!) },
                 )
-                return Figure(id, null, joint, unread = c.indices.filter { it !in rewritten }.associateWith { c[it] })
+                return Figure(id, Form.Unusable(parent), unread = c.indices.filter { it !in rewritten }.associateWith { c[it].removeSuffix(NOT_DRAWN) })
+            }
+            val joint = parent?.let { joint(f, it) }
+            val shape = shape(f, joint)
+            // 書いてある A は描くのに使われない。親の辺と違う時だけ残る ([joined])
+            // 台形の子は接続列の有無で旧版の頂点計算が異なる
+            val unused = when {
+                joint?.fit == Joint.Fit.Shared -> mapOf(1 to c[1])
+                joint?.fit == Joint.Fit.Loose && f.parent?.isRectangle == true && !f.isRectangle -> mapOf(18 to "0")
+                else -> emptyMap()
             }
             val common = Figure(
-                id, shape(f, joint, parent), joint, turn(f, joint),
+                id, formOf(shape, joint), turn(f, joint),
                 name = c.getOrNull(if (f.isRectangle) 10 else 6) ?: "",
                 color = c.int(if (f.isRectangle) 14 else 10),
-                unread = c.unread(if (f.isRectangle) RECTANGLE_COLUMNS else TRIANGLE_COLUMNS),
+                unread = c.unread(if (f.isRectangle) RECTANGLE_COLUMNS else TRIANGLE_COLUMNS) + unused,
             )
             val station = c.int(26)
             val movedStation = c.getOrNull(27).toBoolean()
@@ -124,34 +129,29 @@ object DrawingFile {
             ))
         }
 
-        private fun joint(f: CsvCodec.Figure, parent: Figure): Joint {
+        /** 親の辺をそのまま使うと書いてある図形は、いったん Loose で読み、長さがそろっていれば [joined] が Shared にする。 */
+        private fun joint(f: CsvCodec.Figure, parent: ItemId): Joint {
             val c = f.row.chunks
-            fun fit(type: Int) = when (type) { 0 -> Joint.Fit.Shared; 2 -> Joint.Fit.Apart; else -> Joint.Fit.Stepped }
-            if (f.isRectangle) return Joint(parent.id, c.int(6) ?: 0, fit(c.int(9) ?: 0), c.int(19) ?: c.int(7) ?: 0)
+            fun fit(type: Int) = when (type) { 0 -> Joint.Fit.Loose; 2 -> Joint.Fit.Apart; else -> Joint.Fit.Stepped }
+            if (f.isRectangle) return Joint(parent, c.int(6) ?: 0, fit(c.int(9) ?: 0), c.int(19) ?: c.int(7) ?: 0)
             val code = c.int(5) ?: 0
             val side = c.int(17)
             val type = c.int(18)
             val place = c.int(19)
-            if (side != null && type != null && place != null) {
-                // 一覧に入らない三角形は、寄せの 0 と 2 が一覧の三角形と逆に組まれている
-                return Joint(parent.id, side, fit(type), if (f in stray) 2 - place else place)
-            }
-            if (f.parent!!.isRectangle) return Joint(parent.id, code, place = place ?: 2)
-            val cp = ConnCode.toConnParam(code, 0f) ?: return Joint(parent.id, code)
-            return Joint(parent.id, cp.side, fit(cp.type), if (f in stray) 2 - cp.lcr else cp.lcr)
+            // 一覧に入らない三角形は、寄せの 0 と 2 が一覧の三角形と逆に組まれている
+            fun place(v: Int) = if (f in stray || f in pastRectangle) 2 - v else v
+            if (side != null && type != null && place != null) return Joint(parent, side, fit(type), place(place))
+            if (f.parent!!.isRectangle) return Joint(parent, code, if (code in 1..3) Joint.Fit.Shared else Joint.Fit.Loose, place ?: 2)
+            val cp = ConnCode.toConnParam(code, 0f) ?: return Joint(parent, code, Joint.Fit.Loose)
+            return Joint(parent, cp.side, fit(cp.type), place(cp.lcr))
         }
 
-        private fun shape(f: CsvCodec.Figure, joint: Joint?, parent: Figure?): Shape {
+        private fun shape(f: CsvCodec.Figure, joint: Joint?): Shape {
             val c = f.row.chunks
-            if (f.isRectangle) return Shape.Trapezoid(
+            return if (f.isRectangle) Shape.Trapezoid(
                 near = c[3].toFloat(), far = c[4].toFloat(), length = c[2].toFloat(), align = c.int(7) ?: 0,
                 ownSide = c.int(20)?.takeIf { joint != null && (it == 1 || it == 3) } ?: 0,
-            )
-            var a = c[1].toFloat()
-            // A を書かない行は親の辺の長さ。台形の辺の長さは、計算した後で入れる
-            val above = parent?.shape
-            if (a == 0f && joint?.fit == Joint.Fit.Shared && above is Shape.Triangle) a = if (joint.side == 1) above.b else above.c
-            return Shape.Triangle(a, c[2].toFloat(), c[3].toFloat())
+            ) else Shape.Triangle(c[1].toFloat(), c[2].toFloat(), c[3].toFloat())
         }
 
         private fun turn(f: CsvCodec.Figure, joint: Joint?): Float =
@@ -217,17 +217,19 @@ object DrawingFile {
     internal fun figureDoc(drawing: Drawing): CsvCodec.CsvDoc {
         val rows = HashMap<ItemId, CsvCodec.Figure>()
         val figures = drawing.figures.associateBy { it.id }
+        val unlisted = HashSet<ItemId>() // 台形と、台形から先の図形
         val list = drawing.figures.map { f ->
             val joint = f.joint?.takeIf { it.parent in rows }
             val parent = joint?.let { rows.getValue(it.parent) }
-            val cells = when (val shape = f.shape) {
+            if (f.isTrapezoid || joint?.parent in unlisted) unlisted += f.id
+            val cells = when (val shape = drawing.shapeOf(f.id)) {
                 null -> List((f.unread.keys.maxOrNull() ?: 0) + 1) { f.unread[it] ?: if (it == 0) "0" else "" }
-                is Shape.Triangle -> triangleCells(f, shape, joint, parent?.isRectangle == true, localAngle(drawing, f, figures))
+                is Shape.Triangle -> triangleCells(f, shape, joint, parent?.isRectangle == true, f.id in unlisted, localAngle(drawing, f, figures))
                 is Shape.Trapezoid -> rectangleCells(f, shape, joint, parent?.isRectangle == true)
             }
             CsvCodec.Figure(CsvCodec.CsvRow(cells), parent).also { row ->
                 row.counted = when {
-                    f.shape != null -> true
+                    f.usable -> true
                     parent != null -> parent.counted
                     else -> (cells.int(4) ?: -1) < 1 || (cells.int(5) ?: -1) < 1
                 }
@@ -240,7 +242,13 @@ object DrawingFile {
             drawing.text.screen, drawing.text.listScale, textSizeMm = drawing.text.paperMm,
         )
         val title = drawing.title
-        return CsvCodec.withFigures(CsvCodec.bakeHeader(HeaderValues(title.project, title.route, title.company, title.sheet), doc), list)
+        val written = CsvCodec.withFigures(CsvCodec.bakeHeader(HeaderValues(title.project, title.route, title.company, title.sheet), doc), list)
+        val read = CsvCodec.figures(written)
+        val wrong = read.filterIndexed { i, row -> row.drawn && !drawing.figures[i].usable }.toSet()
+        if (wrong.isEmpty()) return written
+        return written.copy(figureRows = read.map { f ->
+            if (f in wrong && f.parent !in wrong) CsvCodec.CsvRow(f.row.chunks.mapIndexed { n, v -> if (n == 1) v + NOT_DRAWN else v }) else f.row
+        })
     }
 
     /** 列 25。離していない図形は、つながっている先と同じ値になる。台形から先の三角形では使われない。 */
@@ -253,17 +261,21 @@ object DrawingFile {
     private fun Figure.cells(known: Set<Int>): MutableList<String> =
         MutableList(maxOf(28, (unread.keys.maxOrNull() ?: 0) + 1)) { if (it in known) "" else unread[it] ?: "" }
 
-    private fun triangleCells(f: Figure, shape: Shape.Triangle, joint: Joint?, onRectangle: Boolean, localAngle: Double): List<String> {
+    private fun triangleCells(f: Figure, shape: Shape.Triangle, joint: Joint?, onRectangle: Boolean, unlisted: Boolean, localAngle: Double): List<String> {
         val c = f.cells(TRIANGLE_COLUMNS)
         fun put(from: Int, vararg values: Any?) = values.forEachIndexed { i, v -> c[from + i] = v?.toString() ?: "" }
-        val type = joint?.fit?.ordinal ?: 0
+        val type = joint?.fit?.type ?: 0
+        // 台形の辺をそのまま使う時は、辺の長さを計算で取らせるため side と type を書かない
+        val onEdge = onRectangle && joint?.fit == Joint.Fit.Shared && 18 !in f.unread
+        // 一覧に入らない三角形は、寄せの 0 と 2 が逆 ([FigureReader.joint] と同じ)
+        val place = joint?.place?.let { if (unlisted && !onEdge) 2 - it else it } ?: 2
         val code = when {
             joint == null -> -1
             // 台形の子の接続の列は辺の番号そのもの。[ConnCode] にすると別の辺になる
             onRectangle -> joint.side.coerceAtLeast(1)
-            else -> ConnCode.fromParts(joint.side, type, joint.place).coerceAtLeast(1)
+            else -> ConnCode.fromParts(joint.side, type, place).coerceAtLeast(1)
         }
-        put(0, 0, shape.a, shape.b, shape.c, -1, code, f.name)
+        put(0, 0, f.unread[1] ?: shape.a, shape.b, shape.c, -1, code, f.name)
         put(9, false, f.color)
         val labels = f.labels
         if (labels.horizontal != null || labels.vertical != null) {
@@ -274,9 +286,8 @@ object DrawingFile {
         }
         when {
             joint == null -> put(17, 0, 0, 2)
-            // 台形の辺をそのまま使う時は、辺の長さを計算で取らせるため side と type を書かない
-            onRectangle && type == 0 -> if (joint.place != 2) put(19, joint.place)
-            else -> put(17, joint.side, type, joint.place)
+            onEdge -> if (place != 2) put(19, place)
+            else -> put(17, joint.side, type, place)
         }
         put(20, labels.movedB, labels.movedC)
         put(25, localAngle, labels.station, labels.movedStation)
@@ -286,7 +297,8 @@ object DrawingFile {
     private fun rectangleCells(f: Figure, shape: Shape.Trapezoid, joint: Joint?, onRectangle: Boolean): List<String> {
         val c = f.cells(RECTANGLE_COLUMNS)
         listOf("Rectangle", 0, shape.length, shape.near, shape.far, -1, joint?.side ?: 0, shape.align, if (onRectangle) 1 else 0,
-            joint?.fit?.ordinal ?: 0, f.name).forEachIndexed { i, v -> c[i] = "$v" }
+            joint?.fit?.type ?: 0, f.name).forEachIndexed { i, v -> c[i] = "$v" }
+        shape.sharedCell().first.let { c[it] = f.unread[it] ?: c[it] }
         c[14] = f.color?.toString() ?: ""
         if (joint != null && joint.place != shape.align) c[19] = "${joint.place}"
         if (joint != null && shape.ownSide != 0) c[20] = "${shape.ownSide}"

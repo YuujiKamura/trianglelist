@@ -3,7 +3,6 @@ package com.jpaver.trianglelist.drawing
 import com.example.trilib.PointXY
 import com.jpaver.trianglelist.datamanager.csvField
 import com.jpaver.trianglelist.editmodel.CycleShape
-import com.jpaver.trianglelist.editmodel.Rectangle
 import com.jpaver.trianglelist.editmodel.Triangle
 import com.jpaver.trianglelist.editmodel.flagOn
 import com.jpaver.trianglelist.editmodel.isValidLengthes
@@ -104,12 +103,12 @@ private class Editing(private val old: Drawing) {
         is Edit.NextPlace -> nextPlace(figure(edit.id))
         is Edit.Paint -> done(old.with(figure(edit.id).copy(color = edit.color)))
         is Edit.MoveNumber -> figure(edit.id).let { f ->
-            if (f.shape is Shape.Trapezoid) no(Refusal.NotATriangle)
+            if (f.isTrapezoid) no(Refusal.NotATriangle)
             done(old.with(f.copy(number = edit.to?.let { tidy(solved.frameOf(f.id).toLocal(sound(it))) })))
         }
         is Edit.PlaceLabels -> figure(edit.id).let { f ->
             // 台形が持てるのは測点名の置き方だけ (ファイルに列が無い)
-            if (f.shape is Shape.Trapezoid && edit.labels != edit.labels.onlyStation()) no(Refusal.NotATriangle)
+            if (f.isTrapezoid && edit.labels != edit.labels.onlyStation()) no(Refusal.NotATriangle)
             done(old.with(f.copy(labels = edit.labels.whole(f))))
         }
         is Edit.TurnAll -> done(old.copy(angle = sound(old.angle + edit.degrees)))
@@ -146,7 +145,7 @@ private class Editing(private val old: Drawing) {
     private fun done(next: Drawing) = EditResult.Done(next)
 
     /** 図になっている図形。図にならない行には触れない (行はそのまま残す)。 */
-    private fun figure(id: ItemId) = old.figures.firstOrNull { it.id == id && it.shape != null } ?: no(Refusal.NoSuchItem)
+    private fun figure(id: ItemId) = old.figures.firstOrNull { it.id == id && it.usable } ?: no(Refusal.NoSuchItem)
     private fun deduction(id: ItemId) = old.deductions.firstOrNull { it.id == id } ?: no(Refusal.NoSuchItem)
     private fun Drawing.with(d: Deduction) = copy(deductions = deductions.map { if (it.id == d.id) d else it })
     private fun Drawing.with(f: Figure) = copy(figures = figures.with(f))
@@ -174,54 +173,58 @@ private class Editing(private val old: Drawing) {
 
     private fun add(edit: Edit.AddFigure): EditResult {
         // 独立の図形は原点に置くので、2 つ目は重なる
-        if (edit.joint == null && old.figures.any { it.shape != null }) no(Refusal.NoSuchParent)
-        val added = Figure(ItemId(old.nextId), edit.shape, edit.joint, name = clean(edit.name))
-        var figures = attach(old.figures + added, added, null)
+        if (edit.joint == null && old.figures.any { it.usable }) no(Refusal.NoSuchParent)
+        val added = Figure(ItemId(old.nextId), formOf(edit.shape, edit.joint), name = clean(edit.name))
+        var figures = attach(old.figures + added, added, edit.shape, null)
         val f = figures.of(added.id)
-        val s = f.shape
+        val s = figures.shapes()[f.id]
         // 三角形 (隅切り) の先に付いた、幅より延長が短い四角は、横腹で付いているとみる
         if (s is Shape.Trapezoid && s.ownSide == 0 && abs(s.near - s.far) < SAME && s.length < s.near - SAME &&
-            f.joint?.let { figures.of(it.parent).shape } is Shape.Triangle
-        ) figures = figures.with(f.copy(shape = s.swapped(3)))
+            f.joint?.let { figures.of(it.parent).isTrapezoid } == false
+        ) figures = figures.with(f.copy(form = formOf(s.swapped(3), f.joint)))
         return reshaped(old.copy(figures = figures, nextId = old.nextId + 1))
     }
 
     private fun change(edit: Edit.ChangeFigure): EditResult {
         val was = figure(edit.id)
+        // 閉じない寸法のまま読み込まれた行も、同じ入力では組み直さない
+        if (edit.joint == was.joint && edit.shape == old.shapeOf(edit.id) && edit.name == was.name) return EditResult.Done(old)
         // つながっていた図形を離すと原点へ飛ぶ
         if (edit.joint == null && was.joint != null) no(Refusal.BadSide)
-        val sameKind = (was.shape is Shape.Triangle) == (edit.shape is Shape.Triangle)
+        val sameKind = was.isTrapezoid == (edit.shape is Shape.Trapezoid)
         val f = was.copy(
-            shape = edit.shape, name = clean(edit.name), joint = edit.joint,
+            form = formOf(edit.shape, edit.joint), name = clean(edit.name),
             // 列の意味は図形の種類で違う
             unread = if (sameKind) was.unread else was.unread.filterKeys { it >= 28 },
             labels = if (sameKind) was.labels else was.labels.onlyStation(),
             number = was.number.takeIf { sameKind },
         )
-        val figures = attach(old.figures.with(f), f, was)
-        val own = figures.of(f.id).glued()
-        for (child in figures) if (child.shape != null && child.joint?.parent == f.id) {
-            if (edge(f.shape!!, child.joint.side) == null) no(Refusal.BadSide)
-            if (own == child.joint.side && own != was.glued()) no(Refusal.SideTaken)
+        var figures = attach(old.figures.with(f), f, edit.shape, was)
+        val now = figures.of(f.id)
+        if (now.form != was.form) figures = figures.with(now.copy(unread = now.unread - (1..3)))
+        val own = now.glued()
+        for (child in figures) if (child.usable && child.joint?.parent == f.id) {
+            if (edit.shape.edge(child.joint!!.side) == null) no(Refusal.BadSide)
+            if (own == child.joint!!.side && own != was.glued()) no(Refusal.SideTaken)
         }
         return reshaped(old.copy(figures = returned(figures, f.id)))
     }
 
     private fun remove(f: Figure): EditResult {
-        if (old.figures.count { it.shape != null } == 1) no(Refusal.LastFigure)
+        if (old.figures.count { it.usable } == 1) no(Refusal.LastFigure)
         if (old.figures.any { it.joint?.parent == f.id }) no(Refusal.HasChildren)
         val left = old.deductions.filter { it.seat.on == f.id }.map { it.copy(seat = moved(it.seat, old.frame, null)) }
         return settled(left.fold(old.copy(figures = old.figures - f)) { drawing, d -> drawing.with(d) })
     }
 
     private fun swap(f: Figure): EditResult {
-        val s = f.shape as? Shape.Trapezoid ?: no(Refusal.CannotSwap)
+        val s = shape(f) as? Shape.Trapezoid ?: no(Refusal.CannotSwap)
         if (abs(s.near - s.far) >= SAME) no(Refusal.CannotSwap)
         return rewrite(f, (if (s.ownSide == 0) listOf(3, 1) else listOf(0)).map { s.swapped(it) })
     }
 
     private fun reverse(f: Figure): EditResult {
-        val s = f.shape as? Shape.Trapezoid ?: no(Refusal.CannotSwap)
+        val s = shape(f) as? Shape.Trapezoid ?: no(Refusal.CannotSwap)
         if (s.ownSide == 0) no(Refusal.CannotSwap)
         return rewrite(f, listOf(s.copy(near = s.far, far = s.near, align = 2 - s.align, ownSide = 4 - s.ownSide)))
     }
@@ -230,17 +233,21 @@ private class Editing(private val old: Drawing) {
     private fun rewrite(f: Figure, ways: List<Shape.Trapezoid>): EditResult {
         if (f.joint == null) no(Refusal.CannotSwap)
         // 親から見て同じ位置の辺どうしを対応させる (辺は 0→1→2→3 の一周)。底辺には何も付けられない
-        fun moved(side: Int, to: Shape.Trapezoid) = (side - (f.shape as Shape.Trapezoid).ownSide + to.ownSide + 8) % 4
+        fun moved(side: Int, to: Shape.Trapezoid) = (side - f.ownSide + to.ownSide + 8) % 4
         val children = old.figures.filter { it.joint?.parent == f.id }
         val to = ways.firstOrNull { w -> children.none { moved(it.joint!!.side, w) == 0 } } ?: no(Refusal.CannotSwap)
         val figures = old.figures.map {
             when {
-                it.id == f.id -> it.copy(shape = to)
-                it.joint?.parent == f.id -> it.copy(joint = it.joint.copy(side = moved(it.joint.side, to)))
+                it.id == f.id -> it.copy(form = formOf(to, f.joint), unread = f.unread - (1..3))
+                it.joint?.parent == f.id -> when (val form = it.form) {
+                    is Form.Shared -> it.copy(form = form.copy(side = moved(form.side, to)))
+                    is Form.Own -> it.copy(form = form.copy(side = moved(form.side, to)))
+                    else -> it
+                }
                 else -> it
             }
         }
-        val next = old.copy(figures = follow(figures))
+        val next = old.copy(figures = fitted(figures))
         val shape = drawn(next).shapes.getValue(f.id)
         // A 辺が変わるので、図形の中の位置で持つ物は、図面の同じ場所を指すように直す
         val frame = shape.frame()
@@ -256,8 +263,9 @@ private class Editing(private val old: Drawing) {
     private fun nextPlace(f: Figure): EditResult {
         val j = f.joint ?: no(Refusal.BadSide)
         // 長さが同じなら、寄せても動かない
-        if (j.fit == Joint.Fit.Shared || abs(attached(f.shape!!) - edge(old.figures.of(j.parent).shape!!, j.side)!!) < SAME) no(Refusal.BadSide)
-        return reshaped(old.with(f.copy(joint = j.copy(place = if (j.place == 0) 2 else j.place - 1))))
+        val own = f.form as? Form.Own ?: no(Refusal.BadSide)
+        if (j.fit.type == 0 || abs(own.shape.attached - old.shapeOf(j.parent)!!.edge(j.side)!!) < SAME) no(Refusal.BadSide)
+        return reshaped(old.with(f.copy(form = own.copy(place = if (j.place == 0) 2 else j.place - 1))))
     }
 
     private fun turnPart(f: Figure, degrees: Float): EditResult {
@@ -267,13 +275,16 @@ private class Editing(private val old: Drawing) {
 
     // ---- つなぎ ----
 
-    /** [f] (打った値のまま [figures] に入っている) の寸法とつなぎを確かめ、親の辺に合わせる。[was] は直す前。 */
-    private fun attach(figures: List<Figure>, f: Figure, was: Figure?): List<Figure> {
-        val shape = sized(f.shape!!)
-        val j = f.joint ?: return figures.with(if (shape is Shape.Trapezoid) f.copy(shape = shape.copy(ownSide = 0), turn = 0f) else f)
-        val parent = figures.firstOrNull { it.id == j.parent && it.shape != null } ?: no(Refusal.NoSuchParent)
+    private fun shape(f: Figure): Shape = old.shapeOf(f.id)!!
+
+    /** [f] ([figures] に入っている) を、打った寸法 [typed] を確かめて、つなぎに合う形にする。[was] は直す前。 */
+    private fun attach(figures: List<Figure>, f: Figure, typed: Shape, was: Figure?): List<Figure> {
+        val shape = sized(typed)
+        var j = f.joint ?: return figures.with(f.copy(form = formOf(if (shape is Shape.Trapezoid) shape.copy(ownSide = 0) else shape, null), turn = if (shape is Shape.Trapezoid) 0f else f.turn))
+        val parent = figures.firstOrNull { it.id == j.parent && it.usable } ?: no(Refusal.NoSuchParent)
         if (figures.indexOfFirst { it.id == parent.id } >= figures.indexOfFirst { it.id == f.id }) no(Refusal.ParentNotBefore)
-        val edge = edge(parent.shape!!, j.side) ?: no(Refusal.BadSide)
+        val above = figures.shapes().getValue(parent.id)
+        val edge = above.edge(j.side) ?: no(Refusal.BadSide)
         if (j.place !in 0..2) no(Refusal.BadSide)
         val moved = was?.joint.let { it?.parent != j.parent || it.side != j.side }
         if (moved && parent.glued() == j.side) no(Refusal.SideTaken)
@@ -282,71 +293,35 @@ private class Editing(private val old: Drawing) {
             !moved && was != null && old.figures.canTurn(was) -> was.turn
             else -> figures.turnOf(parent)
         }
-        val length = attached(shape)
-        fun put(shape: Shape, joint: Joint) = figures.with(f.copy(shape = shape, joint = joint, turn = turn))
+        val length = shape.attached
+        val typedLength = was == null || was.isTrapezoid != f.isTrapezoid || abs(length - shape(was).attached) >= SAME
+        fun put(shape: Shape, joint: Joint) = figures.with(f.copy(form = formOf(shape, joint), turn = turn))
+        // 書いてあった長さのままにするのは、その長さもつなぎ先も直していない間だけ
+        if (j.fit == Joint.Fit.Loose && (moved || typedLength)) j = j.copy(fit = Joint.Fit.Shared)
         if (j.fit != Joint.Fit.Shared) return put(shape, j)
 
         // 親か辺だけを替えて長さを打ち替えていない時は、動かした図形の方を新しい辺に合わせる
-        val same = abs(length - edge) < SAME || (moved && was != null && abs(length - attached(was.shape!!)) < SAME)
-        val triangles = shape is Shape.Triangle && parent.shape is Shape.Triangle
+        val same = abs(length - edge) < SAME || (moved && !typedLength)
         // 台形が絡む所で長さが違えば段差になる。真ん中でそろえる
-        if (!same && !triangles) return put(shape, j.copy(fit = Joint.Fit.Stepped, place = 1))
-        if ((moved || was?.joint?.fit != Joint.Fit.Shared) &&
-            figures.any { it.id != f.id && it.shape != null && it.joint?.parent == parent.id && it.joint.side == j.side && it.joint.fit == Joint.Fit.Shared }
+        if (!same && (shape is Shape.Trapezoid || above is Shape.Trapezoid)) return put(shape, j.copy(fit = Joint.Fit.Stepped, place = 1))
+        if ((moved || was?.joint?.fit?.type != 0) &&
+            figures.any { it.id != f.id && it.usable && it.joint?.parent == parent.id && it.joint!!.side == j.side && it.joint!!.fit.type == 0 }
         ) no(Refusal.SideTaken) // 同じ場所に重なる
-        if (same) return put(onEdge(shape, edge), j.copy(place = 2))
+        val shared = j.copy(place = was?.joint?.takeIf { !moved && it.fit == Joint.Fit.Shared }?.place ?: 2)
+        if (same) return put(sized(shape.on(edge) ?: no(Refusal.BadSize)), shared)
         // 三角形どうしは、A に打った長さが親の辺の長さにもなる
-        val p = parent.shape as Shape.Triangle
-        return put(shape, j.copy(place = 2)).with(parent.copy(shape = sized(if (j.side == 1) p.copy(b = length) else p.copy(c = length))))
+        val p = above as Shape.Triangle
+        return put(shape, shared).with(parent.copy(form = formOf(sized(if (j.side == 1) p.copy(b = length) else p.copy(c = length)), parent.joint)))
     }
 
-    /** 辺の長さが変わった図形の先を、親の辺の長さに合わせる。 */
-    private fun follow(figures: List<Figure>): List<Figure> {
-        val next = figures.toMutableList()
-        for ((i, f) in figures.withIndex()) {
-            val j = f.joint ?: continue
-            if (f.shape == null || j.fit != Joint.Fit.Shared) continue
-            val edge = edge(next.of(j.parent).shape!!, j.side)!!
-            val before = old.figures.firstOrNull { it.id == f.id }?.joint?.let { edge(old.figures.of(it.parent).shape!!, it.side) }
-            if (edge != before) next[i] = f.copy(shape = onEdge(f.shape, edge))
-        }
-        return next
-    }
-
-    /** 親の辺 [edge] をそのまま使う形。 */
-    private fun onEdge(shape: Shape, edge: Float): Shape = sized(when {
-        shape is Shape.Triangle -> shape.copy(a = edge)
-        shape is Shape.Trapezoid && shape.ownSide != 0 -> {
-            // 斜めの横腹なら、延長は辺より短い
-            val parent = Rectangle(1.0, edge.toDouble(), edge.toDouble())
-            val on = shape.drawn(parent).also { it.ownSide = shape.ownSide }
-            if (abs(on.attachedLength - edge) >= SAME) no(Refusal.BadSize)
-            shape.copy(length = on.height.toFloat())
-        }
-        else -> (shape as Shape.Trapezoid).copy(near = edge)
-    })
-
-    private fun Shape.Trapezoid.drawn(parent: CycleShape? = null) =
-        Rectangle(length.toDouble(), near.toDouble(), far.toDouble(), nodeA = parent, side = 2, alignment = align)
-
-    /** 辺 [side] (1=B 2=C 3=台形の D) の長さ。無い辺は null。 */
-    private fun edge(shape: Shape, side: Int): Float? = when (shape) {
-        is Shape.Triangle -> when (side) { 1 -> shape.b; 2 -> shape.c; else -> null }
-        is Shape.Trapezoid -> when (side) {
-            2 -> shape.far
-            1, 3 -> shape.drawn().also { it.ownSide = side }.attachedLength.toFloat()
-            else -> null
-        }
-    }
-
-    /** 親の辺に載る自分の辺の長さ。 */
-    private fun attached(shape: Shape): Float = when (shape) {
-        is Shape.Triangle -> shape.a
-        is Shape.Trapezoid -> if (shape.ownSide == 0) shape.near else edge(shape, shape.ownSide)!!
+    /** 親の辺の長さが変わった図形も、寸法が正しいか確かめる。長さは親から読むので、写す物は無い。 */
+    private fun fitted(figures: List<Figure>): List<Figure> = figures.joined().also { next ->
+        val shapes = next.shapes()
+        for (f in next) if (f.form is Form.Shared && shapes[f.id].let { it == null || it != old.shapeOf(f.id) }) sized(shapes[f.id] ?: no(Refusal.BadSize))
     }
 
     /** 親に付いている横腹。底辺で付いていれば null (底辺には何も付けられない)。 */
-    private fun Figure.glued(): Int? = (shape as? Shape.Trapezoid)?.ownSide?.takeIf { joint != null && it != 0 }
+    private fun Figure.glued(): Int? = ownSide.takeIf { joint != null && it != 0 }
 
     private fun sized(shape: Shape): Shape = shape.also {
         when (it) {
@@ -363,11 +338,11 @@ private class Editing(private val old: Drawing) {
 
     /** 図形の向き (図面全体の向きからの差)。つながっている図形は、元の図形と一緒に回っている。 */
     private fun List<Figure>.turnOf(f: Figure): Float =
-        if (f.joint == null || f.joint.fit == Joint.Fit.Apart) f.turn else turnOf(of(f.joint.parent))
+        if (f.joint == null || f.joint!!.fit == Joint.Fit.Apart) f.turn else turnOf(of(f.joint!!.parent))
 
     /** 自分だけの向きを持てる図形か。離した三角形で、根元まで三角形だけのもの (台形が挟まる図形の向きはファイルに残らない)。 */
     private fun List<Figure>.canTurn(f: Figure): Boolean =
-        f.shape != null && f.joint?.fit == Joint.Fit.Apart && generateSequence(f) { it.joint?.let { j -> of(j.parent) } }.none { it.shape is Shape.Trapezoid }
+        f.usable && f.joint?.fit == Joint.Fit.Apart && generateSequence(f) { it.joint?.let { j -> of(j.parent) } }.none { it.isTrapezoid }
 
     /** [id] と、その先につながる図形を回す。向きの差を持つのは離した図形だけ。 */
     private fun List<Figure>.turned(id: ItemId, degrees: Float): List<Figure> {
@@ -383,7 +358,7 @@ private class Editing(private val old: Drawing) {
         val next = figures.toMutableList()
         val part = mutableSetOf(id)
         val degrees = figures.turnOf(figures.of(id)) - old.figures.turnOf(old.figures.of(id))
-        for ((i, f) in figures.withIndex()) if (f.shape != null && f.joint?.parent in part) {
+        for ((i, f) in figures.withIndex()) if (f.usable && f.joint?.parent in part) {
             part += f.id
             val turn = when {
                 !next.canTurn(f) -> 0f
@@ -396,11 +371,11 @@ private class Editing(private val old: Drawing) {
     }
 
     /** 寸法かつなぎが変わった図面。先の図形も合わせる。 */
-    private fun reshaped(next: Drawing) = settled(next.copy(figures = follow(next.figures)))
+    private fun reshaped(next: Drawing) = settled(next.copy(figures = fitted(next.figures)))
 
     /** 計算する。全部が図にならなければ断る。 */
     private fun drawn(next: Drawing): Solved = solve(next).also { after ->
-        val all = next.figures.all { f -> f.shape == null || after.shapes[f.id]?.vertices()?.all { it.x.isFinite() && it.y.isFinite() } == true }
+        val all = next.figures.all { f -> !f.usable || after.shapes[f.id]?.vertices()?.all { it.x.isFinite() && it.y.isFinite() } == true }
         if (!all) no(Refusal.BadSize)
     }
 
