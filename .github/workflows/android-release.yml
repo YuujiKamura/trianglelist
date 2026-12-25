@@ -1,34 +1,17 @@
-# GitHub Actions - Play Console への公開 (2026-08-15、2026-08-16 track を選択式に変更)
+# 公開。手動でだけ動く。有償版と無償版は、いつも同じコミットの同じ版を一緒に出す。手順は docs/release.md。
+#   internal   … main の Android CI が通ったコミットを内部テストへ出し、tag internal/<versionCode> を付ける
+#   production … 実機で確かめた印 (tag checked/<versionCode>) がある時だけ、内部テストの物をそのまま一般公開へ上げ、
+#                tag v<versionName> を付ける。この tag が付いた版を安定版と呼ぶ
 #
-# 手動起動のみ (deploy.yml と同じ方針、push では公開されない)。
-# track の既定値は internal (事故防止)。production は明示的に選んだ時だけ。
-#
-# 前提となる GitHub Secrets:
-#   trianglelistfirebase      - Play Console と紐付けた service account の JSON 鍵の中身をそのまま
-#   RELEASE_KEYSTORE_BASE64   - 正規のアップロード鍵 (TriangleListKey.jks, alias=trianglelistkey,
-#                                SHA1 89:AD:18:BB:...) を base64 化したもの。
-#                                2026-08-16 発見: 旧設定は signingConfigs.getByName("debug")
-#                                (マシン依存の使い捨て鍵) を使っており、Play Console 登録済みの
-#                                アップロード鍵と不一致でアップロードが 403 拒否されていた。
-#                                gh secret set で直接設定済み (手動 base64 コピペでの文字化けを回避)。
-#   RELEASE_KEYSTORE_PASSWORD - 上記 keystore の store password (= key password)。
+# Secrets: trianglelistfirebase (Play の service account)、RELEASE_KEYSTORE_BASE64、RELEASE_KEYSTORE_PASSWORD
 
 name: Publish to Play Console
 
 on:
   workflow_dispatch:
     inputs:
-      flavor:
-        description: "公開するフレーバー"
-        required: true
-        type: choice
-        options:
-          - free
-          - full
-          - both
-        default: both
-      track:
-        description: "公開先トラック (production は実ユーザー全員に即時影響、慎重に)"
+      step:
+        description: "internal = 内部テストへ出す / production = 確かめ終えた内部テストの版を一般公開へ上げる"
         required: true
         type: choice
         options:
@@ -36,61 +19,58 @@ on:
           - production
         default: internal
 
+concurrency:
+  group: play-release
+
 permissions:
-  contents: read
+  contents: write
+  actions: read
 
 jobs:
-  test:
+  release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
+      - name: Gate
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STEP: ${{ inputs.step }}
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          at() { git rev-parse -q --verify "refs/tags/$1^{commit}" || true; }
+          name=$(sed -nE 's/^ *versionName = "(.*)"/\1/p' app/build.gradle.kts | head -1)
+          code=$(sed -nE 's/^ *versionCode = ([0-9]+)/\1/p' app/build.gradle.kts | head -1)
+          sha=$(git rev-parse HEAD)
+          echo "$name ($code) $sha"
+          { echo "name=$name"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
+          git merge-base --is-ancestor "$sha" origin/main || stop "main に入っていないコミットは公開しない"
+          ci=$(gh run list --workflow android-ci.yml --commit "$sha" --event push --json conclusion --jq '.[0].conclusion')
+          [ "$ci" = success ] || stop "Android CI が通っていない ($ci)"
+          newest=$(git tag -l 'internal/*' | sed 's,.*/,,' | sort -n | tail -1)
+          if [ "$STEP" = internal ]; then
+            [ "$code" -gt "${newest:-0}" ] || stop "versionCode $code は内部テストに出した $newest より大きくない"
+          else
+            [ "$code" = "$newest" ] || stop "内部テストの最新は $newest。$code は上げられない"
+            [ "$(at "internal/$code")" = "$sha" ] || stop "内部テストに出したコミットと違う"
+            [ "$(at "checked/$code")" = "$sha" ] || stop "実機で確かめた印 (tag checked/$code) が無い"
+          fi
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache Robolectric artifacts
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
-          restore-keys: |
-            robolectric-${{ runner.os }}-
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      # push 型 CI (android-ci.yml) が既に共有ロジックを検証しているはずだが、公開直前に
-      # app モジュールだけもう一度実走する (ここが red のまま公開するのは絶対に避ける)。
-      - name: Run app module unit tests
-        run: ./gradlew :app:testDevDebugUnitTest --build-cache
-
-  publish:
-    needs: test
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - flavor: free
-            task: :app:publishFreeReleaseBundle
-          - flavor: full
-            task: :app:publishFullReleaseBundle
-    # matrix はジョブの if では使えない (GitHub Actions の仕様)。各ステップで絞る
-    steps:
-      - name: Checkout repository
-        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
-        uses: actions/checkout@v4
-
-      - name: Restore release keystore and write keystore.properties
-        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
+      - name: Restore release keystore
         env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
-          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/trianglelist-release.keystore"
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/trianglelist-release.keystore"
           cat > keystore.properties <<EOF
           storeFile=$RUNNER_TEMP/trianglelist-release.keystore
           storePassword=$RELEASE_KEYSTORE_PASSWORD
@@ -98,19 +78,24 @@ jobs:
           keyPassword=$RELEASE_KEYSTORE_PASSWORD
           EOF
 
-      - name: Setup JDK 21
-        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
+      # 片方だけ作れない時に、もう片方だけ出てしまわないよう、先に両方作る
+      - name: Build both apps
+        if: inputs.step == 'internal'
+        run: ./gradlew :app:bundleFreeRelease :app:bundleFullRelease --build-cache
 
-      - name: Setup Gradle
-        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Publish ${{ matrix.flavor }}
-        if: ${{ inputs.flavor == 'both' || inputs.flavor == matrix.flavor }}
+      - name: Publish both to internal testing
+        if: inputs.step == 'internal'
         env:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
-        run: ./gradlew ${{ matrix.task }} --track ${{ inputs.track }} --build-cache
+        run: ./gradlew :app:publishFreeReleaseBundle :app:publishFullReleaseBundle --track internal --build-cache
+
+      - name: Promote both to production
+        if: inputs.step == 'production'
+        env:
+          ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
+        run: ./gradlew :app:promoteFreeReleaseArtifact :app:promoteFullReleaseArtifact --from-track internal --promote-track production --release-status completed
+
+      - name: Tag
+        env:
+          TAG: ${{ inputs.step == 'internal' && format('internal/{0}', steps.gate.outputs.code) || format('v{0}', steps.gate.outputs.name) }}
+        run: git tag "$TAG" && git push origin "$TAG"
