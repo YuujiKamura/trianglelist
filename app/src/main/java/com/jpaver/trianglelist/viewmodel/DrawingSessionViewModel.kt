@@ -23,6 +23,15 @@ class DrawingSessionViewModel : ViewModel() {
     var trilist: TriangleList = TriangleList()
     var dedlist: DeductionList = DeductionList()
 
+    // 「戻す」の先、図面の番号の付け方、続けて保存する残り、画面の文字の大きさ。画面の作り直しで消えないよう一覧と同じ寿命にする
+    var trilistUndo: TriangleList = TriangleList()
+    var dedlistUndo: DeductionList? = null
+    var docUndo: com.jpaver.trianglelist.datamanager.CsvCodec.CsvDoc? = null
+    var drawingStartNumber = 1
+    var isNumberReverse = false
+    val pendingSaves = ArrayDeque<Pair<String, String>>()
+    var textSize: Float? = null
+
     /**
      * 開いているファイルの内容。台形は一覧 ([trilist]) に入らず、この行だけが持っている。
      * Activity に置くと端末を回しただけで台形が消えるので、一覧と同じ寿命にする。

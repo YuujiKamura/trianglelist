@@ -216,19 +216,24 @@ class MainActivity : AppCompatActivity() {
 
     private var previewUndo: Pair<TriangleList, TriangleList>? = null
     /** 控除ごと置き換えた操作 (写真の取り込み) を取り消す時に戻す控除。それ以外の操作では null。 */
-    internal var dedlistUndo: DeductionList? = null
+    internal var dedlistUndo: DeductionList?
+        get() = session.dedlistUndo
+        set(value) { session.dedlistUndo = value }
     /** 台形の行ごと置き換えた操作を取り消す時に戻す内容。それ以外の操作では null。 */
-    internal var docUndo: CsvCodec.CsvDoc? = null
+    internal var docUndo: CsvCodec.CsvDoc?
+        get() = session.docUndo
+        set(value) { session.docUndo = value }
     /** 路線名ごと置き換えた操作 (名前のある図の取り込み) を取り消す時に戻す路線名。 */
     internal var routeUndo: String? = null
-    internal var trilistUndo: TriangleList = TriangleList()
+    internal var trilistUndo: TriangleList
+        get() = session.trilistUndo
         set(value) {
             previewUndo = null
             routeUndo = null
             dedlistUndo = null
             // 台形のある図面では、一覧と行を同じ時点に戻す
             docUndo = if (currentDoc.hasRectangles) currentDoc else null
-            field = value
+            session.trilistUndo = value
         }
 
 
@@ -497,8 +502,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     internal val CsvCodec.CsvDoc.hasRectangles get() = figureRows.any { it.chunks.firstOrNull() == "Rectangle" }
-    private var drawingStartNumber = 1
-    private var isNumberReverse = false
+    private var drawingStartNumber: Int
+        get() = session.drawingStartNumber
+        set(value) { session.drawingStartNumber = value }
+    private var isNumberReverse: Boolean
+        get() = session.isNumberReverse
+        set(value) { session.isNumberReverse = value }
 
     private var colorindex = 4
     private val resColors = arrayOf(
@@ -696,8 +705,6 @@ class MainActivity : AppCompatActivity() {
         // 寸法の自動配置 ON/OFF（既定ON、OFF時も従来の鋭角寄せは維持）。
         com.jpaver.trianglelist.label.LabelArrangePolicy.enabled =
             prefSetting.getBoolean(PREF_AUTO_ARRANGE, true)
-
-        myDeductionList = DeductionList()
 
         fabController()
 
@@ -1524,7 +1531,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 保存を続けて行う形式 (保存先の選択を 1 つずつ開く)。 */
-    private val pendingSaves = ArrayDeque<Pair<String, String>>()
+    private val pendingSaves get() = session.pendingSaves
 
     /** 開いている図面出力ダイアログ (テスト用)。 */
     internal var paperOutputState: com.jpaver.trianglelist.preview.PaperOutputState? = null
@@ -2292,6 +2299,7 @@ class MainActivity : AppCompatActivity() {
             showToast(getString(R.string.trapezoid_parent_not_deletable))
         } else if (listLength > 0) {
             trilistUndo = trianglelist.clone()
+            if (deductionMode) dedlistUndo = myDeductionList.clone()
 
             var eraseNum = listLength
             if(!deductionMode) eraseNum = trianglelist.lastTapNumber
@@ -2382,8 +2390,7 @@ class MainActivity : AppCompatActivity() {
                     myview.transOnce = false
                     myview.invalidate()
                 } else {
-                    // 回転は控えを取らない。戻る先と向きが違う分だけ、控除も一緒に戻す
-                    if (dedlistUndo == null) myDeductionList.rotate(PointXY(0f, 0f), trianglelist.angle - trilistUndo.angle)
+                    if (dedlistUndo == null) turnDeductionsBackTo(trilistUndo)
                     trianglelist = trilistUndo.clone()
                     docUndo?.let { currentDoc = it }
                     dedlistUndo?.let {
@@ -2636,8 +2643,15 @@ class MainActivity : AppCompatActivity() {
         requestAutosave()
         if(!deductionMode) {
             val previousAngle = trianglelist.angle
+            val previous = if (bSeparateFreeMode) trianglelist.trilist.map { it to it.angle } else emptyList()
+            val seats = if (bSeparateFreeMode) myDeductionList.dedlist_.map { it to triangleUnder(it) } else emptyList()
             trianglelist.rotate(PointXY(0f, 0f), degrees, trianglelist.lastTapNumber, bSeparateFreeMode )
-            myDeductionList.rotate(PointXY(0f, 0f), -degrees )
+            if (!bSeparateFreeMode || trianglelist.angle != previousAngle) myDeductionList.rotate(PointXY(0f, 0f), -degrees )
+            else {
+                // 離した図形だけを回した時は、回った図形に乗っている控除だけを一緒に回す
+                val turned = previous.filter { (triangle, angle) -> triangle.angle != angle }.map { it.first }
+                for ((deduction, triangle) in seats) if (turned.any { it === triangle }) deduction.rotate(PointXY(0f, 0f), -degrees.toDouble())
+            }
             val preservePaper = !bSeparateFreeMode || trianglelist.angle != previousAngle
             if (preservePaper) myview.rotatePaperPlacement(degrees)
             myview.setTriangleList(
@@ -2656,6 +2670,23 @@ class MainActivity : AppCompatActivity() {
             myview.setDeductionList(myDeductionList, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
             refreshPaperPlacementIfVisible()
             myview.invalidate()
+        }
+    }
+
+    /** [deduction] が乗っている三角形。無ければ null。 */
+    private fun triangleUnder(deduction: Deduction): Triangle? {
+        val place = PointXY(deduction.point.x / viewscale, -deduction.point.y / viewscale)
+        return trianglelist.trilist.firstOrNull { it.containsPoint(place) }
+    }
+
+    /** 回転は控えを取らない。[target] へ戻る時に、向きが違う分だけ控除も一緒に戻す (離した図形は自分の分だけ)。 */
+    private fun turnDeductionsBackTo(target: TriangleList) {
+        val whole = trianglelist.angle - target.angle
+        for (deduction in myDeductionList.dedlist_) {
+            val now = triangleUnder(deduction)
+            val before = now?.let { target.trilist.getOrNull(trianglelist.trilist.indexOf(it)) }
+            val own = if (now != null && before != null) now.angleInLocal_ - before.angleInLocal_ else whole
+            deduction.rotate(PointXY(0f, 0f), own.toDouble())
         }
     }
 
@@ -2883,20 +2914,9 @@ class MainActivity : AppCompatActivity() {
             Log.d("resetDeductionsBy", "myDeductionList is empty. Adding new deduction.")
             myDeductionList.add(ded)
         } else {
-            //params.numberを正しく管理します。
-            val index = params.number
-
-            // インデックスが範囲内であることを確認
-            if (index >= 0 && index < myDeductionList.size()) {
-                // リスト内の該当するインデックスを置換
-                myDeductionList.replace(index, ded)
-            } else {
-                // indexが範囲外の場合、エラーログを記録して終了する
-                Log.e("resetDeductionsBy", "Invalid index: $index for list of size ${myDeductionList.size()}")
-                //リストの最後の要素を置き換える例
-                myDeductionList.replace(myDeductionList.size() -1, ded)
-                //return false
-            }
+            // 番号は 1 から
+            if (params.number !in 1..myDeductionList.size()) return false
+            myDeductionList.replace(params.number, ded)
         }
         return true
     }
@@ -3290,6 +3310,7 @@ class MainActivity : AppCompatActivity() {
     // ActivityResultLauncher の定義
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        session.textSize = myview.textSize
         outState.putString("pendingReplacement", pendingReplacement)
         outState.putString("replaceQuestion", replaceQuestion?.first ?: questionToRepeat ?: replacementBeingSaved)
         outState.putStringArray("header", arrayOf(koujiname, rosenname, gyousyaname, zumennum))
@@ -4215,6 +4236,8 @@ class MainActivity : AppCompatActivity() {
     private fun resumeCSV() {
         if (session.isRestored) {
             Log.d("CSVLoad", "resumeCSV: skip (already restored in this process)")
+            session.textSize?.let(::setAllTextSize)
+            if (trilistUndo.size() > 0) setFabColor(fab_undo, R.color.colorLime)
             bindListsToView()
             return
         }
