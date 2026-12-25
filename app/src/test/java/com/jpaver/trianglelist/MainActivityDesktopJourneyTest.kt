@@ -1044,6 +1044,7 @@ class MainActivityDesktopJourneyTest {
             scenario.onActivity { activity ->
                 activity.setAutoArrangeEnabled(true)
                 activity.onOptionsItemSelected(RoboMenuItem(R.id.action_load_csv))
+                answerReplaceWithoutSaving()
                 val shadow = shadowOf(activity)
                 val picker = generateSequence { shadow.nextStartedActivityForResult }
                     .first { it.intent.action == Intent.ACTION_OPEN_DOCUMENT }

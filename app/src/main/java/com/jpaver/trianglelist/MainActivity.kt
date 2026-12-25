@@ -1050,14 +1050,10 @@ class MainActivity : AppCompatActivity() {
     /** 保存の後に行う、今の図面の置き換え。保存先を選ぶ間に画面が作り直されても続けられるよう文字で持つ。 */
     internal var pendingReplacement: String? = null
 
-    /** 今の図面の中身の印。最後に CSV へ保存した (または開いた) 時と同じなら、置き換えても失われない。 */
-    private fun drawingMark() = bakeCsvText().let { "${it.length}:${it.hashCode()}" }
+    private fun csvFileBytes() = com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(bakeCsvText()).toByteArray(charset("windows-31j"))
 
-    private fun markDrawingAsSaved(mark: String = drawingMark()) = prefSetting.edit { putString(PREF_SAVED_DRAWING, mark) }
-
-    /** 今の図面を別の図面に置き換える入り口。ファイルに無い図面なら、先に保存するかを尋ねる。 */
+    /** 今の図面を別の図面に置き換える入り口。保存済みかどうかは推測せず、いつも尋ねる。 */
     internal fun replaceAfterAskingToSave(replacement: String) {
-        if (prefSetting.getString(PREF_SAVED_DRAWING, null) == drawingMark()) return replaceDrawing(replacement)
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.savecurrent)
             .setMessage(R.string.replace_unsaved_message)
@@ -3313,9 +3309,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val textSizeMm = pendingDxfTextSizeMm ?: currentDoc.textSizeMm ?: appDxfTextSizeMm()
-        val mark = drawingMark()
+        val csv = if (format == "CSV") csvFileBytes() else null
         lifecycleScope.launch {
-            val saved = exportFormat(
+            val written = exportFormat(
                 format = format,
                 textSizeMm = textSizeMm,
                 open = { openUriForWrite(uri) },
@@ -3329,8 +3325,14 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
             )
+            // 図面の原本は、エラーが出なくても書けたとは限らないので読み返して確かめる
+            val saved = written && (csv == null ||
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readUriBytes(uri) }.contentEquals(csv))
             if (saved) showToast(getString(R.string.drawing_saved, format))
-            if (saved && format == "CSV") markDrawingAsSaved(mark)
+            else if (written) androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                .setMessage(R.string.drawing_save_unconfirmed)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
             // 保存できなかった時は、今の図面を残す
             pendingReplacement?.also { pendingReplacement = null }?.takeIf { saved }?.let(::replaceDrawing)
             setTitles()
@@ -3353,7 +3355,6 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.INTERNET
         )
         private const val REQUESTPERMISSION = 1000
-        private const val PREF_SAVED_DRAWING = "saved_drawing_mark"
         internal const val REPLACE_WITH_NEW = "new"
         internal const val REPLACE_WITH_FILE = "file"
     }
@@ -3699,7 +3700,7 @@ class MainActivity : AppCompatActivity() {
         )
         "CSV" -> exportWithProgress(
             formatName = "CSV",
-            snapshot = { com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(bakeCsvText()).toByteArray(charset("windows-31j")) },
+            snapshot = ::csvFileBytes,
             createWriter = { it },
             open = open,
             write = { bytes, out -> out.write(bytes); out.flush() },
@@ -3877,7 +3878,6 @@ class MainActivity : AppCompatActivity() {
         fab_fillcolor.backgroundTintList = getColorStateList(resColors[colorindex])
 
         editorResetBy(getList(deductionMode))
-        markDrawingAsSaved()
 
         checkInitialAffordance()
     }
@@ -4107,7 +4107,6 @@ class MainActivity : AppCompatActivity() {
         session.protectOriginalCsv = false
         isCSVsavedToPrivate = false
         flushAutosave()
-        markDrawingAsSaved()
         return true
     }
 

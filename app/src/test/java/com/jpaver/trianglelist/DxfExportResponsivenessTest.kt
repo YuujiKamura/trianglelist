@@ -130,6 +130,7 @@ class DxfExportResponsivenessTest(private val route: String, private val action:
         val shadow = shadowOf(activity)
         idleMain()
         activity.onOptionsItemSelected(RoboMenuItem(R.id.action_load_csv))
+        answerReplaceWithoutSaving()
         val open = checkNotNull(nextScreen(shadow)) { "CSV の選択画面が開かない" }
         shadow.receiveResult(open.intent, Activity.RESULT_OK, Intent().setData(Uri.fromFile(csv)))
         idleMain()

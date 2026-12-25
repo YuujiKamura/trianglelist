@@ -265,8 +265,9 @@
     <string name="trapezoid_no_link">台形のある図面は、まだリンクで共有できません。画像で共有してください</string>
     <string name="photo_import_close">閉じる</string>
     <string name="savecurrent">現在の図形を保存しますか？</string>
-    <string name="replace_unsaved_message">まだファイルに保存していない図面です。別の図面に置き換えると、今の図面は画面から消えます。</string>
+    <string name="replace_unsaved_message">別の図面に置き換えると、今の図面は画面から消えます。</string>
     <string name="replace_unsaved_save">保存して進む</string>
     <string name="replace_unsaved_discard">保存しない</string>
     <string name="replace_unsaved_cancel">やめる</string>
+    <string name="drawing_save_unconfirmed">保存したファイルを読み返して確かめられませんでした。正しく保存できていない可能性があります。別の場所に保存し直してください。</string>
 </resources>

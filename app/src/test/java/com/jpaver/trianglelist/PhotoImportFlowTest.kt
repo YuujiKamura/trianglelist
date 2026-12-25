@@ -137,6 +137,9 @@ class PhotoImportFlowTest(private val source: String, private val photo: String,
             clipboard.setPrimaryClip(ClipData.newPlainText("x", ANSWER))
             press("答えを貼り付け")
             press("置き換える")
+            (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog)
+                .getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+            settle()
 
             assertEquals(3, act.trianglelist.size() + act.mixedShapes().size)
             assertEquals(3.0f * 10 + 3.0f * 5 + 6f, act.trianglelist.getArea() + act.mixedShapes().area(), 0.01f)

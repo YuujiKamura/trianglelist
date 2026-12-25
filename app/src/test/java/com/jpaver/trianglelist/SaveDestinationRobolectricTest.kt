@@ -50,14 +50,21 @@ class FakeDocuments : ContentProvider() {
         lateinit var file: File
         /** 書き込みに失敗する回数 (1 回目 = 保存、2 回目 = 書き戻し)。 */
         var failingWrites = 0
+        /** エラーを出さずに中身を捨てる提供元 (空き容量やクラウドの不調)。 */
+        var dropsWrites = false
+        var unreadable = false
         /** 永続的な権限を渡さない提供元。 */
         fun install() {
             file = File(context.cacheDir, "document-1")
             failingWrites = 0
+            dropsWrites = false
+            unreadable = false
             Robolectric.buildContentProvider(FakeDocuments::class.java).create(AUTHORITY)
         }
     }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode == "r" && unreadable) throw java.io.FileNotFoundException("読めない")
+        if (dropsWrites && mode != "r") return ParcelFileDescriptor.open(File(context!!.cacheDir, "dropped"), ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE)
         if (mode == "r") return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         if ('t' in mode) file.writeBytes(ByteArray(0))
         if (failingWrites > 0) {
