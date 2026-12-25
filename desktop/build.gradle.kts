@@ -12,6 +12,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.ui)
     implementation("org.apache.poi:poi-ooxml:5.4.1")
+    implementation("org.apache.pdfbox:pdfbox:2.0.32")
 
     // LWJGL (OpenGL viewer - B案)
     val lwjglVersion = "3.3.4"
@@ -128,6 +129,16 @@ tasks.register<JavaExec>("autoLayoutDxf") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("AutoLayoutDxfMainKt")
     workingDir = rootProject.projectDir
+}
+
+// 1 入力 → DXF/SFC/XLSX/PDF/PNG を 1 回でまとめて書く
+tasks.register<JavaExec>("drawingSet") {
+    group = "application"
+    description = "CSV または写真の読み取り結果から図面一式を書く"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("com.jpaver.trianglelist.drawingset.DrawingSetMainKt")
+    workingDir = rootProject.projectDir
+    // gradle の起動引数を受け取る: `./gradlew :desktop:drawingSet --args="in.csv out/"`
 }
 
 // テストタスクの設定

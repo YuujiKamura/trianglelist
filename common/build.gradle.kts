@@ -75,6 +75,8 @@ kotlin {
                 implementation(compose.material)
                 implementation(compose.ui)
                 implementation(compose.material3)
+                // XlsxWriter が共通 jvm で使う (app / desktop の両方から呼ぶ)
+                implementation("org.apache.poi:poi-ooxml:5.4.1")
             }
         }
         val androidMain by getting { dependsOn(jvmMain) }
