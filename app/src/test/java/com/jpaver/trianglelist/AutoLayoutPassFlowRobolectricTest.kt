@@ -37,6 +37,9 @@ import org.robolectric.shadows.ShadowLooper
 
 @RunWith(AndroidJUnit4::class)
 class AutoLayoutPassFlowRobolectricTest {
+    @org.junit.Before
+    fun whatsNewAlreadySeen() = markWhatsNewSeen()
+
 
     @get:Rule
     val composeTestRule = createEmptyComposeRule()

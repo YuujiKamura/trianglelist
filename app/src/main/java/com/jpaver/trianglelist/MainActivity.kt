@@ -8,6 +8,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
+import android.app.Dialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -747,6 +748,9 @@ class MainActivity : AppCompatActivity() {
         val incoming = pendingIncomingIntent
         pendingIncomingIntent = null
         if (!handleIncomingIntent(incoming)) question?.let(::replaceAfterAskingToSave)
+
+        // 受け取った CSV の問いには案内を重ねない (次の通常起動で出す)
+        if (question == null && extractIncomingCsvUri(intent) == null) showWhatsNewIfUpdated()
     }
 
     /** 初回状態では、操作通知を重ねず、辺のパルス表示で接続先を示す。 */
@@ -1071,6 +1075,9 @@ class MainActivity : AppCompatActivity() {
     /** 答え待ちの問い。画面が作り直されたら、同じ問いを出し直す。 */
     private var replaceQuestion: Pair<String, androidx.appcompat.app.AlertDialog>? = null
     private var questionToRepeat: String? = null
+
+    /** 表示中の新機能案内。自動表示とツールバータップで二重に開かないために持つ。 */
+    internal var whatsNewDialog: Dialog? = null
 
     /** 保存している最中の置き換え。書き終わる前に画面が作り直されたら実行せず、問いからやり直す。 */
     internal var replacementBeingSaved: String? = null

@@ -36,6 +36,9 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "ja-rJP-w384dp-h832dp-notround-450dpi")
 class PhotoFiguresTest {
+    @org.junit.Before
+    fun whatsNewAlreadySeen() = markWhatsNewSeen()
+
     @get:Rule val composeRule = createEmptyComposeRule()
     private lateinit var act: MainActivity
 

@@ -46,10 +46,10 @@ data class WhatsNewContent(
 ) {
     companion object {
         val defaultFeatures = listOf(
-            WhatsNewFeature("📷", "写真から作る（試作）", "GeminiなどのAIアプリが読んだ寸法を貼り付けて図面に。1枚の紙に図がいくつあっても、1つずつ選べます"),
-            WhatsNewFeature("🛣️", "台形で道を入力（試作）", "幅と延長で入力できます。メニューの「試作機能を使う」をオンにしてください"),
-            WhatsNewFeature("💾", "図面を置き換える前に確認", "新規作成やCSV読込の前に、今の図面を保存するか尋ねます"),
-            WhatsNewFeature("🔴", "控除の不具合を修正", "控除が消える、位置がずれる、直すと別の控除が変わる不具合を直しました"),
+            WhatsNewFeature("📷", "写真から作る（試作）", "AIアプリが読んだ寸法を貼り付けて図面にします"),
+            WhatsNewFeature("🛣️", "台形で道を入力（試作）", "幅と延長で入力。メニューの「試作機能を使う」をオンにしてください"),
+            WhatsNewFeature("🔧", "分岐編集・控除・Undoの修正", "枝分かれした図形の編集、控除の削除や逆順、接続スライドの戻すを直しました"),
+            WhatsNewFeature("🌙", "ダークテーマ切替と出力の改善", "切替で入力中の値が消えないようにし、寸法の旗揚げやExcel・DXF/SFC出力を改善しました"),
         )
     }
 }
