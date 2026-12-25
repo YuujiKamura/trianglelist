@@ -48,10 +48,11 @@ class DxfEntity(
         handleSink?.add(handle)
         val heightStr = if (isPaperSpace || preciseModelTextHeight) ts.formattedString(2) else ts.formattedString(0)
 
+        val safeText = text.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
         val styleName = if (isPaperSpace) "Standard" else "DimStandard"
         writer.append("0\nTEXT\n5\n$handle\n${reactorBlock()}330\n$ownerHandle\n100\nAcDbEntity\n")
         if (isPaperSpace) writer.append("67\n1\n")
-        writer.append("8\n$activeLayer\n62\n$color\n100\nAcDbText\n10\n$x\n20\n$y\n30\n0.0\n40\n$heightStr\n1\n$text\n41\n1.00\n7\n$styleName\n72\n$alignH\n11\n$x\n21\n$y\n31\n0.0\n50\n$angle\n51\n0.0\n100\nAcDbText\n73\n$alignV\n")
+        writer.append("8\n$activeLayer\n62\n$color\n100\nAcDbText\n10\n$x\n20\n$y\n30\n0.0\n40\n$heightStr\n1\n$safeText\n41\n1.00\n7\n$styleName\n72\n$alignH\n11\n$x\n21\n$y\n31\n0.0\n50\n$angle\n51\n0.0\n100\nAcDbText\n73\n$alignV\n")
     }
 
     fun writeLine(
