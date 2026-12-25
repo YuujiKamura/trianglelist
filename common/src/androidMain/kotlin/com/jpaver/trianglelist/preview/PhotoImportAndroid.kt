@@ -2,6 +2,7 @@ package com.jpaver.trianglelist.preview
 
 import android.content.Context
 import android.view.View
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 
 fun createPhotoImportView(
@@ -13,8 +14,16 @@ fun createPhotoImportView(
     onPasteAnswer: () -> Unit,
     onReplace: () -> Unit,
     onClose: () -> Unit,
+    onStartOver: () -> Unit,
+    onDiscard: () -> Unit,
+    onPreview: (PhotoFigure) -> Unit,
 ): View = ComposeView(context).apply {
     setContent {
-        PhotoImportScreen(state, strings, onTakePhoto, onPickPhoto, onPasteAnswer, onReplace, onClose)
+        PhotoImportScreen(state, strings, onTakePhoto, onPickPhoto, onPasteAnswer, onReplace, onClose, onStartOver, onDiscard, onPreview)
     }
+}
+
+/** できあがった紙面を図に付ける。 */
+fun PhotoImportState.showPages(figure: PhotoFigure, bitmaps: List<android.graphics.Bitmap>) {
+    if (figures.any { it.source === figure.source }) pages[figure.no] = bitmaps.map { it.asImageBitmap() }
 }

@@ -137,4 +137,11 @@
     <string name="replace_unsaved_cancel">Cancel</string>
     <string name="drawing_save_unconfirmed">The saved file could not be read back and verified. It may not have been saved correctly. Please save again to another location.</string>
     <string name="received_file_unreadable">The file could not be read. The current drawing was not changed. Please open the file again.</string>
+    <string name="photo_import_figure">Drawing %1$d / %2$d</string>
+    <string name="photo_import_figure_applied">Used</string>
+    <string name="photo_import_discard">Discard this drawing</string>
+    <string name="photo_import_discard_one">This drawing has not been used yet. Discard it?</string>
+    <string name="photo_import_discard_all">%1$d drawings have not been used yet. Discard them all and start over?</string>
+    <string name="photo_import_discard_yes">Discard</string>
+    <string name="photo_import_figures_left">%1$d drawings left. Open Create from Photo to continue</string>
 </resources>

@@ -18,19 +18,28 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.core.content.edit
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.preference.PreferenceManager
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.MixedShapes
+import com.jpaver.trianglelist.datamanager.PaperLayout
 import com.jpaver.trianglelist.datamanager.SketchText
 import com.jpaver.trianglelist.editmodel.DeductionList
+import com.jpaver.trianglelist.preview.PhotoFigure
 import com.jpaver.trianglelist.preview.PhotoImportState
 import com.jpaver.trianglelist.preview.PhotoImportStrings
 import com.jpaver.trianglelist.preview.createPhotoImportView
+import com.jpaver.trianglelist.preview.showPages
 import java.io.File
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = PhotoImportState()): AlertDialog {
+internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remainingPhotoFigures()): AlertDialog {
     val state = initialState
     val strings = PhotoImportStrings(
         title = getString(R.string.photo_import_title),
@@ -47,6 +56,13 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = Photo
         areaLabel = getString(R.string.photo_import_area),
         replace = getString(R.string.photo_import_replace),
         close = getString(R.string.photo_import_close),
+        figureLabel = { i, n -> getString(R.string.photo_import_figure, i, n) },
+        figureApplied = getString(R.string.photo_import_figure_applied),
+        discard = getString(R.string.photo_import_discard),
+        pageLabel = { i, n ->
+            if (n == 1) getString(R.string.paper_output_single_page) else getString(R.string.paper_output_page, i, n)
+        },
+        zoomLabel = { getString(R.string.paper_output_zoom, it) },
     )
     val dialog = AlertDialog.Builder(this).create()
     val view = createPhotoImportView(
@@ -66,12 +82,35 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = Photo
             val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             state.applyPastedText(text, koujiname, rosenname, gyousyaname, zumennum)
+            keepPhotoFigures(state)
         },
         onReplace = {
-            val res = state.result ?: return@createPhotoImportView
-            if (res.canReplace) replaceAfterAskingToSave(res.csvText)
+            val figure = state.figure ?: return@createPhotoImportView
+            if (figure.result.canReplace) replaceAfterAskingToSave(MainActivity.REPLACE_WITH_FIGURE + figure.no)
         },
         onClose = { dialog.dismiss() },
+        onStartOver = {
+            val left = state.figures.count { !it.applied }
+            val startOver = {
+                state.startOver()
+                keepPhotoFigures(state)
+            }
+            if (left < 2) startOver() else confirmDiscard(getString(R.string.photo_import_discard_all, left), startOver)
+        },
+        onDiscard = {
+            val figure = state.figure
+            val discard = {
+                state.discardShown()
+                keepPhotoFigures(state)
+            }
+            if (figure?.applied == true) discard() else confirmDiscard(getString(R.string.photo_import_discard_one), discard)
+        },
+        onPreview = { figure ->
+            lifecycleScope.launch {
+                val pages = photoFigurePages(figure)
+                if (dialog.isShowing) state.showPages(figure, pages)
+            }
+        },
     )
     dialog.setView(view)
     // Compose は窓の根元 (decorView) から探すので、中の view に付けても見つからず落ちる
@@ -86,6 +125,65 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = Photo
     )
     photoImport = dialog to state
     return dialog
+}
+
+private fun MainActivity.confirmDiscard(message: String, discard: () -> Unit) {
+    AlertDialog.Builder(this).setMessage(message)
+        .setPositiveButton(R.string.photo_import_discard_yes) { _, _ -> discard() }
+        .setNegativeButton(R.string.replace_unsaved_cancel, null)
+        .show()
+}
+
+private const val PREF_ANSWER = "photo_answer"
+private const val PREF_KEPT = "photo_figures_kept"
+private const val PREF_APPLIED = "photo_figures_applied"
+
+/** まだ画面に出していない図があれば、答えごと残す。無ければ消す。 */
+internal fun MainActivity.keepPhotoFigures(state: PhotoImportState) {
+    val left = state.figures.any { !it.applied && it.result.canReplace }
+    PreferenceManager.getDefaultSharedPreferences(this).edit {
+        if (left) {
+            putString(PREF_ANSWER, state.answer)
+            putStringSet(PREF_KEPT, state.figures.map { "${it.no}" }.toSet())
+            putStringSet(PREF_APPLIED, state.figures.filter { it.applied }.map { "${it.no}" }.toSet())
+        } else {
+            listOf(PREF_ANSWER, PREF_KEPT, PREF_APPLIED).forEach(::remove)
+        }
+    }
+}
+
+/** 残してある図。無ければ、写真を選ぶ所から。 */
+internal fun MainActivity.remainingPhotoFigures(): PhotoImportState = PhotoImportState().apply {
+    val prefs = PreferenceManager.getDefaultSharedPreferences(this@remainingPhotoFigures)
+    val answer = prefs.getString(PREF_ANSWER, null) ?: return@apply
+    fun numbers(key: String) = prefs.getStringSet(key, null).orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+    restore(answer, numbers(PREF_KEPT), numbers(PREF_APPLIED), rosenname)
+}
+
+/** 残してある図の 1 つを画面に出す。 */
+internal fun MainActivity.showPhotoFigure(no: Int) {
+    val state = remainingPhotoFigures()
+    val figure = state.figures.firstOrNull { it.no == no } ?: return
+    if (!replaceDrawingFromSketch(figure.result.csvText, figure.name)) return
+    state.markApplied(no)
+    keepPhotoFigures(state)
+    photoImport?.first?.dismiss()
+    val left = state.figures.count { !it.applied }
+    if (left > 0) Toast.makeText(this, getString(R.string.photo_import_figures_left, left), Toast.LENGTH_LONG).show()
+}
+
+/** 図面出力と同じ紙面。まだ画面に出していない図なので、今の図面の紙面 (保持している 1 枚) には触らない。 */
+private suspend fun MainActivity.photoFigurePages(figure: PhotoFigure): List<Bitmap> {
+    val params = currentPaperOutputForm().params(singleBandPerSheet = false)?.copy(areaTable = false) ?: return emptyList()
+    val doc = CsvCodec.parse(figure.result.csvText)
+    val list = CsvCodec.build(doc)
+    if (list.size() == 0 && MixedShapes.of(doc, list).isEmpty) return emptyList()
+    val snap = drawingSnapshot(params, list, DeductionList(), figure.name.ifEmpty { rosenname }, doc.takeIf { it.hasRectangles })
+    return withContext(Dispatchers.Default) {
+        runCatching { renderLayout(PaperLayout.compute(snap.paperKey, snap.writer(DrawingFormat.DXF)))?.bitmaps }
+            .onFailure { android.util.Log.w("PhotoImport", "could not draw the paper", it) }
+            .getOrNull().orEmpty()
+    }
 }
 
 /** 撮った写真の置き場所。毎回同じなので、撮影中にアプリが閉じられても戻ってから渡せる。 */
@@ -190,7 +288,7 @@ private fun Context.decodePhoto(uri: Uri): Bitmap {
 
 private const val PHOTO_LONG_SIDE = 2400
 
-internal fun MainActivity.replaceDrawingFromSketch(csvText: String): Boolean {
+internal fun MainActivity.replaceDrawingFromSketch(csvText: String, route: String = ""): Boolean {
     val doc = CsvCodec.parse(csvText)
     val newList = CsvCodec.build(doc, applyRecoverState = false)
     if (newList.size() == 0 && MixedShapes.of(doc, newList).isEmpty) return false
@@ -205,6 +303,7 @@ internal fun MainActivity.replaceDrawingFromSketch(csvText: String): Boolean {
         .ifBlank { rosenname }
     val savedContractor = gyousyaname
     val savedNumber = zumennum
+    val routeBackup = findViewById<android.widget.EditText>(R.id.rosenname).text.toString()
 
     koujiname = savedProject
     rosenname = savedRoute
@@ -217,6 +316,12 @@ internal fun MainActivity.replaceDrawingFromSketch(csvText: String): Boolean {
     trilistUndo = undoBackup
     docUndo = docBackup
     dedlistUndo = deductions
+    if (route.isNotEmpty()) {
+        // 図に名前が書いてあった時は、その名前の図面にする
+        rosenname = route
+        findViewById<android.widget.EditText>(R.id.rosenname).setText(route)
+        routeUndo = routeBackup
+    }
     if (docBackup.figureRows.isNotEmpty()) {
         bindingMain.fabTable.fabUndo.backgroundTintList = getColorStateList(R.color.colorAccent)
     }

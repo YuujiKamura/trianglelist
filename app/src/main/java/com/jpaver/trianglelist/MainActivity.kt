@@ -219,9 +219,12 @@ class MainActivity : AppCompatActivity() {
     internal var dedlistUndo: DeductionList? = null
     /** 台形の行ごと置き換えた操作を取り消す時に戻す内容。それ以外の操作では null。 */
     internal var docUndo: CsvCodec.CsvDoc? = null
+    /** 路線名ごと置き換えた操作 (名前のある図の取り込み) を取り消す時に戻す路線名。 */
+    internal var routeUndo: String? = null
     internal var trilistUndo: TriangleList = TriangleList()
         set(value) {
             previewUndo = null
+            routeUndo = null
             dedlistUndo = null
             // 台形のある図面では、一覧と行を同じ時点に戻す
             docUndo = if (currentDoc.hasRectangles) currentDoc else null
@@ -493,7 +496,7 @@ class MainActivity : AppCompatActivity() {
         return edge.left.plus(along.scale(t)).lengthTo(p).toDouble()
     }
 
-    private val CsvCodec.CsvDoc.hasRectangles get() = figureRows.any { it.chunks.firstOrNull() == "Rectangle" }
+    internal val CsvCodec.CsvDoc.hasRectangles get() = figureRows.any { it.chunks.firstOrNull() == "Rectangle" }
     private var drawingStartNumber = 1
     private var isNumberReverse = false
 
@@ -1084,11 +1087,10 @@ class MainActivity : AppCompatActivity() {
                 createNew()
             }
             REPLACE_WITH_FILE -> openDocumentPicker()
-            else -> if (replacement.startsWith(REPLACE_WITH_RECEIVED)) {
-                openReceivedCsv(replacement.removePrefix(REPLACE_WITH_RECEIVED).toUri())
+            else -> if (replacement.startsWith(REPLACE_WITH_FIGURE)) {
+                showPhotoFigure(replacement.removePrefix(REPLACE_WITH_FIGURE).toInt())
             } else {
-                replaceDrawingFromSketch(replacement)
-                photoImport?.first?.dismiss()
+                openReceivedCsv(replacement.removePrefix(REPLACE_WITH_RECEIVED).toUri())
             }
         }
     }
@@ -1236,9 +1238,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     // 自動配置の設定は書き換えない (裏のスレッドから共有の設定を変えると画面側と競合する。DXF は常に配置する)
-    private fun buildLayoutPreview(snap: DrawingSnapshot): DxfPreviewRenderer.PreviewResult? {
+    private fun buildLayoutPreview(snap: DrawingSnapshot): DxfPreviewRenderer.PreviewResult? =
+        runCatching { heldPaperLayout(snap) }.getOrNull()?.let(::renderLayout)
+
+    internal fun renderLayout(layout: com.jpaver.trianglelist.datamanager.PaperLayout): DxfPreviewRenderer.PreviewResult? {
         return try {
-            val layout = heldPaperLayout(snap)
             val sheetMap = layout.sheets
             if (sheetMap.isEmpty()) return null
             val sheets = layout.plan?.sheets.orEmpty()
@@ -1267,11 +1271,17 @@ class MainActivity : AppCompatActivity() {
 
     internal val paperGate = com.jpaver.trianglelist.datamanager.PaperGate()
 
-    internal fun drawingSnapshot(p: com.jpaver.trianglelist.datamanager.PaperGateParams) = DrawingSnapshot(
-        trianglelist, myDeductionList, rStr, titleTriStr, titleDedStr,
-        koujiname, rosenname, gyousyaname, zumennum, p.startNumber, p.reverse,
+    internal fun drawingSnapshot(
+        p: com.jpaver.trianglelist.datamanager.PaperGateParams,
+        list: TriangleList = trianglelist,
+        deductions: DeductionList = myDeductionList,
+        route: String = rosenname,
+        doc: CsvCodec.CsvDoc? = exportDoc(),
+    ) = DrawingSnapshot(
+        list, deductions, rStr, titleTriStr, titleDedStr,
+        koujiname, route, gyousyaname, zumennum, p.startNumber, p.reverse,
         filename, myview.drawingTextScale(), p.textSizeMm, myview.isDebug_, p.singleBandPerSheet, p.autoDetailText,
-        p.scaleMinDen, p.scaleMaxDen, p.areaTable, exportDoc(),
+        p.scaleMinDen, p.scaleMaxDen, p.areaTable, doc,
     )
 
     private fun exportDoc() = if (currentDoc.hasRectangles) figureDoc() else null
@@ -2374,6 +2384,11 @@ class MainActivity : AppCompatActivity() {
                     myview.setTriangleList(trilistUndo, viewscale, preservePaperPlacement = myview.isPaperPlacementVisible)
                     myview.resetViewToLastTapTriangle()
                 }
+                routeUndo?.let {
+                    rosenname = it
+                    findViewById<EditText>(R.id.rosenname).setText(it)
+                }
+                routeUndo = null
                 refreshPaperPlacementIfVisible()
                 previewUndo = null
                 dedlistUndo = null
@@ -3371,6 +3386,7 @@ class MainActivity : AppCompatActivity() {
         internal const val REPLACE_WITH_NEW = "new"
         internal const val REPLACE_WITH_FILE = "file"
         private const val REPLACE_WITH_RECEIVED = "received:"
+        internal const val REPLACE_WITH_FIGURE = "figure:"
     }
 
     private fun checkPermission() {

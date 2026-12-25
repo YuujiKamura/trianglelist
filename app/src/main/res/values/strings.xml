@@ -271,4 +271,11 @@
     <string name="replace_unsaved_cancel">やめる</string>
     <string name="drawing_save_unconfirmed">保存したファイルを読み返して確かめられませんでした。正しく保存できていない可能性があります。別の場所に保存し直してください。</string>
     <string name="received_file_unreadable">ファイルを読めませんでした。今の図面はそのままです。もう一度開いてください。</string>
+    <string name="photo_import_figure">図 %1$d / %2$d</string>
+    <string name="photo_import_figure_applied">反映済み</string>
+    <string name="photo_import_discard">この図を捨てる</string>
+    <string name="photo_import_discard_one">まだ使っていない図です。捨てますか？</string>
+    <string name="photo_import_discard_all">まだ使っていない図が %1$d つあります。全部捨ててやり直しますか？</string>
+    <string name="photo_import_discard_yes">捨てる</string>
+    <string name="photo_import_figures_left">残りの図は %1$d つです。「写真から作る」を開くと続きから出ます</string>
 </resources>

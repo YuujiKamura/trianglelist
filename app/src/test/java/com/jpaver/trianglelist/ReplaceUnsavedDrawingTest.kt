@@ -10,6 +10,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jpaver.trianglelist.preview.PhotoImportState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -54,7 +55,10 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
 
     private fun replace() {
         when (way) {
-            PHOTO -> act.replaceAfterAskingToSave(photo)
+            PHOTO -> {
+                act.keepPhotoFigures(PhotoImportState().apply { applyPastedText("図,1,写真の路線\n三角,1,3,4,5,-,-,-", "", "", "", "") })
+                act.replaceAfterAskingToSave(MainActivity.REPLACE_WITH_FIGURE + 1)
+            }
             RECEIVED -> InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(act, Intent(Intent.ACTION_VIEW, Uri.fromFile(
                 File(act.cacheDir, "received.csv").apply { writeBytes(photo.replace("写真", "届いた").toByteArray(sjis)) })))
             NEW -> assertTrue(shadowOf(act).clickMenuItem(R.id.action_new))
@@ -64,7 +68,7 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
     }
 
     private fun assertReplaced() = when (way) {
-        PHOTO -> assertEquals(listOf("写真"), names())
+        PHOTO -> assertEquals(listOf("") to "写真の路線", names() to act.rosenname)
         RECEIVED -> assertEquals(listOf("届いた"), names())
         NEW -> assertEquals(listOf(""), names())
         else -> assertTrue("ファイルを選ぶ画面が出ない", generateSequence { shadowOf(act).nextStartedActivity }.any { it.action == Intent.ACTION_OPEN_DOCUMENT })

@@ -351,7 +351,7 @@ fun PaperOutputScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ZoomablePaperPage(
+internal fun ZoomablePaperPage(
     image: ImageBitmap,
     page: Int,
     zoomLabel: (Int) -> String,

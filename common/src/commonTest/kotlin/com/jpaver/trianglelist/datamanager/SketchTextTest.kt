@@ -580,4 +580,77 @@ class SketchTextTest {
         val withPrompt = SketchText.parseToCsv("${SketchText.PROMPT_JA}\n```$answer```")
         assertEquals(SketchText.parseToCsv(answer).csvText, withPrompt.csvText, "${withPrompt.issues}")
     }
+
+    // ---- 1 枚の紙に、つながっていない図が 2 つ以上 ----
+
+    /** 図の種類の全組 × 書き方。どう書いても、それぞれを 1 つずつ書いた時と同じ図になる。 */
+    @Test
+    fun separateFiguresAreReadAsIfEachWereAlone() {
+        val kinds = mapOf(
+            "幅" to "幅,No.0,3,3\n幅,No.1,3,3",
+            "幅と先の図形" to "幅,No.0,3,3\n幅,No.1,3,3\n三角,1,3,4,5,幅,-,-\n四角,2,4,6,4,1,B,-,縦",
+            "三角" to "三角,1,6,5,4,-,-,-\n三角,2,5,4,3,1,B,-",
+            "四角" to "四角,1,3,10,3,-,-,-,縦\n三角,2,3,4,5,1,D,-",
+        )
+        val styles = mapOf<String, (List<String>) -> String>(
+            "図の行" to { it.withIndex().joinToString("\n") { (i, f) -> "図,${i + 1},路線$i\n$f" } },
+            "囲みの中" to { "```\n" + it.withIndex().joinToString("\n") { (i, f) -> "図,${i + 1},路線$i\n$f" } + "\n```" },
+            "図ごとの囲み" to { it.withIndex().joinToString("\n次の図\n") { (i, f) -> "```\n図,${i + 1},路線$i\n$f\n```" } },
+            "印と同じ行" to { it.withIndex().joinToString("\n") { (i, f) -> "```図,${i + 1},路線$i\n$f```" } },
+            "箇条書き・全角" to { it.withIndex().joinToString("\n") { (i, f) -> "- 図，${i + 1}，路線$i\n$f" } },
+        )
+        for ((s, style) in styles) for ((an, a) in kinds) for ((bn, b) in kinds) for ((cn, c) in kinds) {
+            val got = SketchText.parseFigures(style(listOf(a, b, c)))
+            assertEquals(listOf("路線0", "路線1", "路線2"), got.map { it.name }, "$s $an $bn $cn")
+            assertEquals(listOf(1, 2, 3), got.map { it.no })
+            for ((i, f) in listOf(a, b, c).withIndex()) {
+                assertEquals(emptyList(), got[i].result.issues, "$s $an $bn $cn")
+                assertEquals(SketchText.parseToCsv(f, routeName = "路線$i").csvText, got[i].result.csvText, "$s $an $bn $cn")
+            }
+        }
+    }
+
+    /** 区切りの行が無くても、親の無い図形が 2 つ目に出たら別の図。重ねて描かない。 */
+    @Test
+    fun aSecondShapeWithoutAParentIsAnotherFigure() {
+        fun areas(text: String) = SketchText.parseFigures(text).map { it.result.totalArea.let { a -> kotlin.math.round(a * 100) / 100 } to it.result.canReplace }
+        val t1 = "三角,1,6,5,4,-,-,-"
+        assertEquals(listOf(15.92 to true, 6.0 to true), areas("$t1\n三角,2,5,4,3,1,B,-\n三角,3,3,4,5,-,-,-"))
+        // 番号が図ごとに 1 からでも、子は近い方の親につながる
+        assertEquals(listOf(9.92 to true, 12.0 to true), areas("$t1\n三角,1,3,4,5,-,-,-\n三角,2,5,4,3,1,C,-"))
+        // 前の図の続きが後から来ても、その図に入る
+        assertEquals(listOf(15.92 to true, 6.0 to true), areas("$t1\n三角,3,3,4,5,-,-,-\n三角,2,5,4,3,1,B,-"))
+        assertEquals(listOf(60.0 to true, 40.0 to true), areas("幅,No.0,3,3\n幅,No.1,3,3\n四角,1,5,8,5,-,-,-,縦"))
+        assertEquals(listOf(60.0 to true, 40.0 to true), areas("四角,1,5,8,5,-,-,-,縦\n幅,No.0,3,3\n幅,No.1,3,3"))
+        // 幅 1 行だけでは図にならない
+        assertEquals(listOf(9.92 to true), areas("幅,No.0,3,3\n$t1"))
+        assertEquals(1, SketchText.parseFigures("").size)
+    }
+
+    /** 1 つの図の誤りや不明は、ほかの図を止めない。 */
+    @Test
+    fun aProblemStopsOnlyItsOwnFigure() {
+        val got = SketchText.parseFigures("図,1,-\n三角,1,3,4,5,-,-,-\n図,2\n三角,1,3,x,5,-,-,-\n不明,辺が薄い\n図,3,\n三角,1,3,4,5,-,-,-")
+        assertEquals(listOf(true, false, true), got.map { it.result.canReplace })
+        assertEquals(listOf(0, 2, 0), got.map { it.result.issues.size })
+        assertEquals(listOf("", "", ""), got.map { it.name })
+        // 親は同じ図の中だけ
+        assertFalse(SketchText.parseFigures("図,1\n三角,1,3,4,5,-,-,-\n図,2\n三角,2,4,5,3,1,B,-")[1].result.canReplace)
+    }
+
+    /** 離れた図を続けて書かれると、間も道になって面積が増える。黙って通さない。 */
+    @Test
+    fun aWideGapBetweenStationsIsReported() {
+        for ((next, warned) in listOf("No.2" to false, "No.2+19" to false, "No.3" to true, "No.5" to true)) {
+            val res = SketchText.parseToCsv("幅,No.0,3,3\n幅,No.1,3,3\n幅,$next,5,5")
+            assertEquals(warned, res.warnings.any { "つないでいます" in it.message }, next)
+            assertTrue(res.canReplace)
+        }
+    }
+
+    @Test
+    fun thePromptExplainsHowToSeparateFigures() {
+        assertTrue("`図,<番号>," in SketchText.PROMPT_JA)
+        assertFalse(SketchText.looksLikeAnswer(SketchText.PROMPT_JA))
+    }
 }

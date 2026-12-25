@@ -28,6 +28,9 @@ data class SketchParseResult(
     val canReplace: Boolean get() = triangleCount + rectangleCount > 0 && !hasErrors
 }
 
+/** 1 枚の写真に描いてあった、互いにつながっていない図の 1 つ。[no] は答えの中の順番 (1 から)。 */
+class SketchFigure(val no: Int, val name: String, val result: SketchParseResult)
+
 object SketchText {
 
     /** 指示文を写真に書き込む時、いちばん上に置く一文。 */
@@ -38,7 +41,8 @@ object SketchText {
             "注意:\n" +
             "- 写真が横向き・逆向きの場合は、文字が正立する向きに頭の中で回転して読んでください。\n" +
             "- 対角線や面積の計算はしないでください。図に書いてある数字だけを正確に写してください。\n" +
-            "- 小数点の抜け（例: `350` → `3.50`）は補ってよいですが、補ったこと・迷う点・読めない数字は推測で確定せず、必ず `不明` 行に書いてください。\n\n" +
+            "- 小数点の抜け（例: `350` → `3.50`）は補ってよいですが、補ったこと・迷う点・読めない数字は推測で確定せず、必ず `不明` 行に書いてください。\n" +
+            "- つながっていない図が2つ以上ある時は、図ごとに分けて書いてください。それぞれの図の行の前に `図,<番号>,<その図に書いてある名前（無ければ ->）>` を1行置き、三角・四角の番号は図ごとに1から数え直します。同じ路線でも、途中が離れていて線がつながっていなければ別の図です。図が1つだけなら `図` の行は書きません。\n\n" +
             "出力形式（1行1要素）:\n" +
             "1. 測点ごとの幅員（起点 No.0 から順に）:\n" +
             "   `幅,<測点>,<手前側の幅>,<先側の幅>`\n" +
@@ -60,6 +64,9 @@ object SketchText {
             "   - `<道の向き>`: その四角の中を道がどちらへ進むか。親の辺から離れる向きなら `縦`、親の辺に沿う向き（交差する別の道など）なら `横`、分からなければ `-`。\n\n" +
             "4. 不明・確認事項:\n" +
             "   `不明,<何が読めないか・迷うか>`"
+
+    /** 測点の間がこれ以上空いていたら知らせる。測点は 20 m ごとなので、間の測点が 1 つ以上抜けている。 */
+    private const val WIDE_GAP_M = 40.0
 
     private data class WidthRow(
         val lineNo: Int,
@@ -132,8 +139,74 @@ object SketchText {
         drawingNumber: String = "1/1",
     ): SketchParseResult {
         val issues = mutableListOf<SketchIssue>()
+        return parseLines(extractActiveLines(input, issues), issues, projectName, routeName, contractor, drawingNumber)
+    }
+
+    /**
+     * 答えを、つながっていない図ごとに分けて読む。`図` の行で区切り、区切りの中でも親の無い図形が
+     * 2 つ目に出てきたら別の図にする (1 つの図面に入れると同じ場所に重なる)。
+     */
+    fun parseFigures(
+        input: String,
+        projectName: String = "",
+        routeName: String = "",
+        contractor: String = "",
+        drawingNumber: String = "1/1",
+    ): List<SketchFigure> {
+        val outside = mutableListOf<SketchIssue>()
+        val sections = mutableListOf("" to mutableListOf<Pair<Int, String>>())
+        for (line in extractActiveLines(input, outside)) {
+            val parts = fields(normalizeLine(line.second))
+            if (parts.first() == "図") {
+                sections += parts.drop(2).joinToString(",").takeIf { it != "-" }.orEmpty() to mutableListOf()
+            } else sections.last().second += line
+        }
+        val parts = sections.flatMap { (name, lines) -> splitByRoot(lines).map { name to it } }
+            .filter { (_, lines) -> lines.any { it.second.isNotBlank() } }
+            .ifEmpty { listOf("" to emptyList()) }
+        return parts.mapIndexed { i, (name, lines) ->
+            val issues = if (i == 0) outside.toMutableList() else mutableListOf()
+            SketchFigure(i + 1, name, parseLines(lines, issues, projectName, name.ifEmpty { routeName }, contractor, drawingNumber))
+        }
+    }
+
+    private fun splitByRoot(lines: List<Pair<Int, String>>): List<List<Pair<Int, String>>> {
+        val rows = lines.map { it to fields(normalizeLine(it.second)) }
+        val figures = mutableListOf(mutableListOf<Pair<Int, String>>())
+        val figureOf = mutableMapOf<String, Int>() // 図形の番号 → 何番目の図か
+        // 幅の行は 2 つ揃って初めて図になる
+        var started = rows.count { (_, p) -> p.first() == "幅" } >= 2
+        var current = 0
+        for ((line, p) in rows) {
+            when (p.first()) {
+                "幅" -> current = 0
+                "三角", "四角" -> {
+                    val parent = p.getOrElse(5) { "" }
+                    current = when {
+                        parent == "幅" -> 0
+                        parent != "-" -> figureOf[parent] ?: current
+                        started -> figures.apply { add(mutableListOf()) }.lastIndex
+                        else -> 0
+                    }
+                    started = true
+                    figureOf[p.getOrElse(1) { "" }] = current
+                }
+            }
+            figures[current] += line
+        }
+        return figures
+    }
+
+    private fun parseLines(
+        lines: List<Pair<Int, String>>,
+        issues: MutableList<SketchIssue>,
+        projectName: String,
+        routeName: String,
+        contractor: String,
+        drawingNumber: String,
+    ): SketchParseResult {
         // 幅の行は図形の後に書いてあっても先に読む (図形は幅の区間の先につながる)
-        val activeLines = extractActiveLines(input, issues).partition { (_, s) -> fields(normalizeLine(s)).first() == "幅" }
+        val activeLines = lines.partition { (_, s) -> fields(normalizeLine(s)).first() == "幅" }
             .let { (widthLines, others) -> widthLines + others }
 
         val widths = mutableListOf<WidthRow>()
@@ -202,6 +275,10 @@ object SketchText {
                             ),
                         )
                         continue
+                    }
+                    widths.lastOrNull()?.takeIf { dist - it.distance >= WIDE_GAP_M }?.let {
+                        issues.add(SketchIssue(lineNo, SketchIssueSeverity.WARNING,
+                            "${it.stationName} から $stName までの ${fmt(dist - it.distance)} m をつないでいます。離れた別の図なら、図を分けて書くよう AI に頼んでください", raw))
                     }
                     widths.add(WidthRow(lineNo, stName, dist, wBack, wFwd))
                 }
@@ -465,12 +542,12 @@ object SketchText {
     }
 
     private fun isAnswerRow(line: String): Boolean =
-        fields(normalizeLine(line)).let { it.size > 1 && it.first() in setOf("幅", "三角", "四角", "不明") }
+        fields(normalizeLine(line)).let { it.size > 1 && it.first() in setOf("図", "幅", "三角", "四角", "不明") }
 
     /** 囲みの始まりの印と、それに付く言語名 (```csv など)。 */
     private val FENCE_HEAD = Regex("^`{3,}\\s*[A-Za-z]*")
 
-    private val LIST_MARK = Regex("^(?:[-*・•]|\\d+[.)])\\s*(?=(?:幅|三角|四角|不明)\\s*,)")
+    private val LIST_MARK = Regex("^(?:[-*・•]|\\d+[.)])\\s*(?=(?:図|幅|三角|四角|不明)\\s*,)")
 
     /** 1 行を欄に分ける。箇条書きの印や `…` で囲む癖を外し、省いた末尾の欄は「-」で補う。 */
     private fun fields(norm: String): List<String> {

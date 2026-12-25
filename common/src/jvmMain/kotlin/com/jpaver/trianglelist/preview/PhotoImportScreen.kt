@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,20 +28,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.MixedShapes
+import com.jpaver.trianglelist.datamanager.SketchFigure
 import com.jpaver.trianglelist.datamanager.SketchIssueSeverity
 import com.jpaver.trianglelist.datamanager.SketchParseResult
 import com.jpaver.trianglelist.datamanager.SketchText
@@ -68,23 +76,74 @@ data class PhotoImportStrings(
     val areaLabel: String = "面積",
     val replace: String = "置き換える",
     val close: String = "閉じる",
+    val figureLabel: (Int, Int) -> String = { i, n -> "図 $i / $n" },
+    val figureApplied: String = "反映済み",
+    val discard: String = "この図を捨てる",
+    val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n" },
+    val zoomLabel: (Int) -> String = { "拡大率 $it%" },
 )
+
+/** 答えの中の図 1 つ。画面に出したもの ([applied]) も、全部片付くまでは選び直せる。 */
+class PhotoFigure(val source: SketchFigure, val applied: Boolean = false) {
+    val no get() = source.no
+    val name get() = source.name
+    val result get() = source.result
+    /** 紙面ができるまで見せる輪郭。 */
+    val previewTris: List<PhotoPreviewTri> by lazy {
+        runCatching {
+            val doc = CsvCodec.parse(result.csvText)
+            val list = CsvCodec.build(doc)
+            val shapes = (1..list.size()).map { list.getBy(it) } + MixedShapes.of(doc, list).all
+            shapes.map { s -> PhotoPreviewTri(s.vertices().map { it.x.toFloat() to it.y.toFloat() }) }
+        }.getOrDefault(emptyList())
+    }
+}
 
 class PhotoImportState(photoSent: Boolean = false) {
     /** 写真を AI アプリに渡した後。次にすることは答えの貼り付け。 */
     var photoSent by mutableStateOf(photoSent)
-    var result by mutableStateOf<SketchParseResult?>(null)
-    var previewTris by mutableStateOf<List<PhotoPreviewTri>>(emptyList())
+    var figures by mutableStateOf<List<PhotoFigure>>(emptyList())
+        private set
+    var shown by mutableStateOf(0)
+    val figure: PhotoFigure? get() = figures.getOrNull(shown)
+    val result: SketchParseResult? get() = figure?.result
+    /** 図の番号 → 紙面のページ。図面出力のプレビューと同じ絵。 */
+    val pages = mutableStateMapOf<Int, List<ImageBitmap>>()
+    /** 貼り付けた答え。続きを後でできるように残す。 */
+    var answer = ""
+        private set
     var pastedEmpty by mutableStateOf(false)
     var pastedOther by mutableStateOf(false)
 
     /** 写真を選ぶ所まで戻る。 */
     fun startOver() {
         photoSent = false
-        result = null
-        previewTris = emptyList()
+        clearFigures()
         pastedEmpty = false
         pastedOther = false
+    }
+
+    private fun clearFigures() {
+        answer = ""
+        figures = emptyList()
+        shown = 0
+        pages.clear()
+    }
+
+    fun markApplied(no: Int) {
+        figures = figures.map { if (it.no == no) PhotoFigure(it.source, applied = true) else it }
+    }
+
+    fun discardShown() {
+        figures = figures.filterIndexed { i, _ -> i != shown }
+        shown = shown.coerceIn(0, figures.lastIndex.coerceAtLeast(0))
+    }
+
+    /** 前に残した答えの続き。まだ画面に出していない図から見せる。 */
+    fun restore(raw: String, kept: Set<Int>, applied: Set<Int>, route: String) {
+        applyPastedText(raw, "", route, "", "1/1")
+        figures = figures.filter { it.no in kept }.map { PhotoFigure(it.source, it.no in applied) }
+        shown = figures.indexOfFirst { !it.applied && it.result.canReplace }.coerceAtLeast(0)
     }
 
     fun applyPastedText(
@@ -96,23 +155,10 @@ class PhotoImportState(photoSent: Boolean = false) {
     ) {
         pastedEmpty = raw.isBlank()
         pastedOther = !pastedEmpty && !SketchText.looksLikeAnswer(raw)
-        if (pastedEmpty || pastedOther) {
-            result = null
-            previewTris = emptyList()
-            return
-        }
-        val parsed = SketchText.parseToCsv(raw, projectName, routeName, contractor, drawingNumber)
-        result = parsed
-        previewTris = if (parsed.triangleCount + parsed.rectangleCount > 0) {
-            runCatching {
-                val doc = CsvCodec.parse(parsed.csvText)
-                val list = CsvCodec.build(doc)
-                val shapes = (1..list.size()).map { list.getBy(it) } + MixedShapes.of(doc, list).all
-                shapes.map { s -> PhotoPreviewTri(s.vertices().map { it.x.toFloat() to it.y.toFloat() }) }
-            }.getOrDefault(emptyList())
-        } else {
-            emptyList()
-        }
+        clearFigures()
+        if (pastedEmpty || pastedOther) return
+        answer = raw
+        figures = SketchText.parseFigures(raw, projectName, routeName, contractor, drawingNumber).map { PhotoFigure(it) }
     }
 }
 
@@ -125,8 +171,13 @@ fun PhotoImportScreen(
     onPasteAnswer: () -> Unit,
     onReplace: () -> Unit,
     onClose: () -> Unit,
+    onStartOver: () -> Unit = state::startOver,
+    onDiscard: () -> Unit = state::discardShown,
+    onPreview: (PhotoFigure) -> Unit = {},
 ) {
-    val res = state.result
+    val figure = state.figure
+    val res = figure?.result
+    LaunchedEffect(figure?.source) { if (figure != null && figure.no !in state.pages) onPreview(figure) }
     val canReplace = res?.canReplace == true
 
     AppMaterialTheme {
@@ -161,16 +212,34 @@ fun PhotoImportScreen(
                 } else if (res == null) {
                     Steps(strings.steps, current = 1)
                     Button(onClick = onPasteAnswer, modifier = Modifier.fillMaxWidth()) { Text(strings.pasteAnswer) }
-                } else if (state.previewTris.isNotEmpty()) {
+                }
+
+                if (figure != null && state.figures.size > 1) {
+                    FigureChooser(state, figure, strings)
+                }
+
+                val pages = figure?.let { state.pages[it.no] }.orEmpty()
+                if (figure != null && pages.isNotEmpty()) {
+                    key(figure.source) {
+                        var page by remember { mutableStateOf(0) }
+                        ZoomablePaperPage(
+                            image = pages[page],
+                            page = page,
+                            zoomLabel = strings.zoomLabel,
+                            onNext = if (pages.size > 1) ({ page = (page + 1) % pages.size }) else null,
+                        )
+                        Text(strings.pageLabel(page + 1, pages.size), style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (figure != null && figure.previewTris.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(200.dp)
+                            .aspectRatio(420f / 297f) // 紙面と同じ形。できあがっても下の物が動かない
                             .background(Color(0xFFF7F7F7), RoundedCornerShape(8.dp))
                             .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp)),
                     ) {
                         PhotoSketchPreviewCanvas(
-                            tris = state.previewTris,
+                            tris = figure.previewTris,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(12.dp),
@@ -210,6 +279,10 @@ fun PhotoImportScreen(
                     }
                 }
 
+                if (state.figures.size > 1) {
+                    TextButton(onClick = onDiscard) { Text(strings.discard, color = Color(0xFFD32F2F)) }
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Row(
@@ -217,7 +290,7 @@ fun PhotoImportScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (res != null || state.photoSent) {
-                        TextButton(onClick = state::startOver) { Text(strings.anotherPhoto) }
+                        TextButton(onClick = onStartOver) { Text(strings.anotherPhoto) }
                     } else {
                         TextButton(onClick = onPasteAnswer) { Text(strings.pasteAnswer) }
                     }
@@ -233,6 +306,25 @@ fun PhotoImportScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 答えに図が 2 つ以上ある時の送り。 */
+@Composable
+private fun FigureChooser(state: PhotoImportState, figure: PhotoFigure, strings: PhotoImportStrings) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val last = state.figures.lastIndex
+        TextButton(onClick = { state.shown-- }, enabled = state.shown > 0, modifier = Modifier.testTag("photo_figure_previous")) {
+            Text("◀", fontSize = 22.sp)
+        }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(strings.figureLabel(state.shown + 1, last + 1), fontWeight = FontWeight.Bold)
+            if (figure.name.isNotEmpty()) Text(figure.name)
+            if (figure.applied) Text("✓ ${strings.figureApplied}", color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+        }
+        TextButton(onClick = { state.shown++ }, enabled = state.shown < last, modifier = Modifier.testTag("photo_figure_next")) {
+            Text("▶", fontSize = 22.sp)
         }
     }
 }
