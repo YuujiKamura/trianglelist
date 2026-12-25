@@ -46,8 +46,9 @@ data class WhatsNewContent(
 ) {
     companion object {
         val defaultFeatures = listOf(
-            WhatsNewFeature("📷", "写真から作る（試作）", "AIアプリが読んだ寸法を貼り付けて図面にします"),
-            WhatsNewFeature("🛣️", "台形で道を入力（試作）", "幅と延長で入力。メニューの「試作機能を使う」をオンにしてください"),
+            WhatsNewFeature("📷", "写真から作る（試験機能β）", "AIアプリが読んだ寸法を貼り付けて図面にします。最初から使えます"),
+            WhatsNewFeature("🛣️", "台形で道を入力（試験機能β）", "幅と延長で入力。最初から使えます（メニューの「試作機能を使う」でオフにもできます）"),
+            WhatsNewFeature("💬", "気づいたことを教えてください", "βの機能は調整中です。不具合や気づきがあれば、ぜひ教えてください"),
             WhatsNewFeature("🔧", "分岐編集・控除・Undoの修正", "枝分かれした図形の編集、控除の削除や逆順、接続スライドの戻すを直しました"),
             WhatsNewFeature("🌙", "ダークテーマ切替と出力の改善", "切替で入力中の値が消えないようにし、寸法の旗揚げやExcel・DXF/SFC出力を改善しました"),
         )

@@ -299,6 +299,20 @@ class TrapezoidDrawingRobolectricTest {
     }
 
     @Test
+    fun experimentalFeaturesAreOnByDefault() {
+        put(trapezoids)
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+            .edit().remove("experimental_features").commit()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            idle()
+            scenario.onActivity {
+                assertEquals(true, it.experimental)
+                assertEquals(android.view.View.VISIBLE, it.findViewById<android.view.View>(R.id.fab_camera).visibility)
+            }
+        }
+    }
+
+    @Test
     fun turningExperimentalFeaturesOnAsksFirst() = launched(trapezoids, on = false) { _, act ->
         fun toggle() = act().onOptionsItemSelected(org.robolectric.fakes.RoboMenuItem(R.id.action_experimental))
         fun press(which: Int) { (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog).getButton(which).performClick(); idle() }

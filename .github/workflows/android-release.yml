@@ -2,6 +2,7 @@
 #   internal   … main の Android CI が通ったコミットを内部テストへ出し、tag internal/<versionCode> を付ける
 #   production … 実機で確かめた印 (tag checked/<versionCode>) がある時だけ、内部テストの物をそのまま一般公開へ上げ、
 #                tag v<versionName> を付ける。この tag が付いた版を安定版と呼ぶ
+#   both (既定) … internal から production までを 1 回で続けて行い、tag を両方付ける。実機の印 (checked/) は確かめない
 #
 # Secrets: trianglelistfirebase (Play の service account)、RELEASE_KEYSTORE_BASE64、RELEASE_KEYSTORE_PASSWORD
 
@@ -11,13 +12,14 @@ on:
   workflow_dispatch:
     inputs:
       step:
-        description: "internal = 内部テストへ出す / production = 確かめ終えた内部テストの版を一般公開へ上げる"
+        description: "both = 内部テストから一般公開まで一度に (実機の印は確かめない) / internal = 内部テストへ出す / production = 確かめ終えた内部テストの版を一般公開へ上げる"
         required: true
         type: choice
         options:
+          - both
           - internal
           - production
-        default: internal
+        default: both
 
 concurrency:
   group: play-release
@@ -58,7 +60,7 @@ jobs:
           git merge-base --is-ancestor "$sha" origin/main || stop "main に入っていないコミットは公開しない"
           ci=$(gh run list --workflow android-ci.yml --commit "$sha" --event push --json conclusion --jq '.[0].conclusion')
           [ "$ci" = success ] || stop "Android CI が通っていない ($ci)"
-          if [ "$STEP" = internal ]; then
+          if [ "$STEP" != production ]; then
             [ "$code" -gt "${newest:-0}" ] || stop "versionCode $code は内部テストに出した $newest より大きくない"
           else
             [ "$code" = "$newest" ] || stop "内部テストの最新は $newest。$code は上げられない"
@@ -87,18 +89,18 @@ jobs:
 
       # 片方だけ作れない時に、もう片方だけ出てしまわないよう、先に両方作る
       - name: Build both apps
-        if: inputs.step == 'internal'
+        if: inputs.step != 'production'
         run: ./gradlew :app:bundleFreeRelease :app:bundleFullRelease --build-cache
 
       # gradle の --track などは直前の task にだけ効く。両方の task に 1 つずつ書く
       - name: Publish both to internal testing
-        if: inputs.step == 'internal'
+        if: inputs.step != 'production'
         env:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
         run: ./gradlew :app:publishFreeReleaseBundle --track internal :app:publishFullReleaseBundle --track internal --build-cache
 
       - name: Promote both to production
-        if: inputs.step == 'production'
+        if: inputs.step != 'internal'
         env:
           ANDROID_PUBLISHER_CREDENTIALS: ${{ secrets.trianglelistfirebase }}
         run: >-
@@ -114,12 +116,22 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q google-auth requests
-          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/play_track.py" "$TRACK" "$CODE"
+          if [ "$TRACK" = both ]; then tracks="internal production"; else tracks="$TRACK"; fi
+          for t in $tracks; do "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/play_track.py" "$t" "$CODE"; done
 
       - name: Tag
         env:
-          TAG: ${{ inputs.step == 'internal' && format('internal/{0}', steps.gate.outputs.code) || format('v{0}', steps.gate.outputs.name) }}
+          STEP: ${{ inputs.step }}
+          CODE: ${{ steps.gate.outputs.code }}
+          NAME: ${{ steps.gate.outputs.name }}
         run: |
-          # やり直した時は、同じコミットに付いていればそのままでよい
-          if [ "$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)" ]; then exit 0; fi
-          git tag "$TAG" && git push origin "$TAG"
+          case "$STEP" in
+            internal) tags="internal/$CODE" ;;
+            production) tags="v$NAME" ;;
+            both) tags="internal/$CODE v$NAME" ;;
+          esac
+          for tag in $tags; do
+            # やり直した時は、同じコミットに付いていればそのままでよい
+            if [ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}")" = "$(git rev-parse HEAD)" ]; then continue; fi
+            git tag "$tag" && git push origin "$tag" || exit 1
+          done

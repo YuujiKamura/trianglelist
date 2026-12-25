@@ -281,11 +281,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 試作機能 (台形の入力・編集と、写真から作る) を使うか。最初はオフ。
+     * 試作機能 (台形の入力・編集と、写真から作る) を使うか。最初はオン。メニューからオフにできる。
      * オフでも、台形の入った図面を開く・見る・計算する・出力することはできる。
      */
     internal var experimental: Boolean
-        get() = PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PREF_EXPERIMENTAL, false)
+        get() = PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PREF_EXPERIMENTAL, true)
         private set(value) {
             PreferenceManager.getDefaultSharedPreferences(this).edit { putBoolean(PREF_EXPERIMENTAL, value) }
             entryKind = null
