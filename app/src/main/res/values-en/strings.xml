@@ -136,4 +136,5 @@
     <string name="replace_unsaved_discard">Don\'t save</string>
     <string name="replace_unsaved_cancel">Cancel</string>
     <string name="drawing_save_unconfirmed">The saved file could not be read back and verified. It may not have been saved correctly. Please save again to another location.</string>
+    <string name="received_file_unreadable">The file could not be read. The current drawing was not changed. Please open the file again.</string>
 </resources>

@@ -2,16 +2,20 @@ package com.jpaver.trianglelist
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +23,8 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 
 /** ほかのアプリから渡された CSV が開くこと。編集中の図面を、同じ intent の渡し直しで上書きしないこと。 */
@@ -65,8 +71,10 @@ class IncomingCsvRobolectricTest {
             runCatching {
                 if (running) ActivityScenario.launch(MainActivity::class.java).use { s ->
                     s.read { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, received) }
+                    answerReplaceWithoutSaving()
                     assertEquals(listOf("甲"), s.read(::names))
                 } else ActivityScenario.launch<MainActivity>(received).use { s ->
+                    answerReplaceWithoutSaving()
                     assertEquals(listOf("甲"), s.read(::names))
                 }
                 assertEquals("次の起動", listOf("甲"), relaunchedNames())
@@ -85,6 +93,7 @@ class IncomingCsvRobolectricTest {
                 it.trianglelist.getBy(1).name = "直した"
                 InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, incoming(Intent.ACTION_VIEW, csv("甲")))
             }
+            answerReplaceWithoutSaving()
             assertEquals(listOf("甲"), s.read(::names))
         }
         assertTrue(kept().toString(), kept().any { "直した" in it })
@@ -101,6 +110,7 @@ class IncomingCsvRobolectricTest {
         for (action in listOf(Intent.ACTION_VIEW, Intent.ACTION_SEND)) {
             autosave.writeBytes(mine.toByteArray(sjis))
             ActivityScenario.launch<MainActivity>(incoming(action, csv("甲"))).use { s ->
+                answerReplaceWithoutSaving()
                 s.read(::editAndSave)
                 s.recreate()
                 assertEquals(action, listOf("直した"), s.read(::names))
@@ -122,7 +132,9 @@ class IncomingCsvRobolectricTest {
             autosave.writeBytes(mine.toByteArray(sjis))
             val received = incoming(action, csv("甲"))
             val first = Robolectric.buildActivity(MainActivity::class.java, received)
-            editAndSave(show(first, null))
+            val shown = show(first, null)
+            answerReplaceWithoutSaving()
+            editAndSave(shown)
             val state = Bundle()
             first.pause().stop().saveInstanceState(state).destroy()
 
@@ -139,10 +151,61 @@ class IncomingCsvRobolectricTest {
         autosave.writeBytes(mine.toByteArray(sjis))
         val c = Robolectric.buildActivity(MainActivity::class.java, incoming(Intent.ACTION_VIEW, csv("甲")))
         c.create(Bundle()).start().newIntent(incoming(Intent.ACTION_VIEW, csv("乙", "next.csv"))).resume().visible()
+        answerReplaceWithoutSaving()
         idle()
         assertEquals(listOf("乙"), names(c.get()))
         c.pause().stop().destroy()
         assertEquals(listOf("乙"), relaunchedNames())
+    }
+
+    private fun question() = (ShadowDialog.getLatestDialog() as? AlertDialog)?.takeIf { it.isShowing }
+
+    /** ファイルから起動しても、前の図面が画面に戻った上で尋ねる。答える前に画面が作り直されても問いは消えない。 */
+    @Test
+    fun startingFromAFileAsksOverThePreviousDrawing() {
+        for (action in listOf(Intent.ACTION_VIEW, Intent.ACTION_SEND)) for (recreated in listOf(false, true)) for (open in listOf(false, true)) {
+            val case = "$action 作り直し=$recreated 開く=$open"
+            ShadowDialog.reset()
+            autosave.writeBytes(mine.toByteArray(sjis))
+            ActivityScenario.launch<MainActivity>(incoming(action, csv("甲"))).use { s ->
+                assertEquals(case, listOf("自分", "自分2"), s.read(::names))
+                if (recreated) { ShadowDialog.reset(); s.recreate(); idle() }
+                val dialog = checkNotNull(question()) { "$case: 尋ねていない" }
+                dialog.getButton(if (open) DialogInterface.BUTTON_NEGATIVE else DialogInterface.BUTTON_NEUTRAL).performClick()
+                assertEquals(case, if (open) listOf("甲") else listOf("自分", "自分2"), s.read(::names))
+                ShadowDialog.reset(); s.recreate(); idle()
+                assertNull("$case: 答えた後にまた尋ねた", question())
+            }
+        }
+    }
+
+    /** 答える前に次のファイルが届いたら、新しい方だけを尋ねる。 */
+    @Test
+    fun onlyTheNewestFileIsAskedAbout() {
+        autosave.writeBytes(mine.toByteArray(sjis))
+        ActivityScenario.launch<MainActivity>(incoming(Intent.ACTION_VIEW, csv("甲"))).use { s ->
+            idle()
+            val old = question()!!
+            s.read { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, incoming(Intent.ACTION_VIEW, csv("乙", "next.csv"))) }
+            idle()
+            assertFalse(old.isShowing)
+            s.recreate()
+            answerReplaceWithoutSaving()
+            assertEquals(listOf("乙"), s.read(::names))
+        }
+    }
+
+    /** 答えるまでの間に、渡されたファイルが消えた。 */
+    @Test
+    fun aFileThatVanishedLeavesTheDrawing() {
+        autosave.writeBytes(mine.toByteArray(sjis))
+        ActivityScenario.launch<MainActivity>(incoming(Intent.ACTION_VIEW, csv("甲"))).use { s ->
+            idle()
+            File(context.cacheDir, "other.csv").delete()
+            answerReplaceWithoutSaving()
+            assertEquals(context.getString(R.string.received_file_unreadable), ShadowToast.getTextOfLatestToast())
+            assertEquals(listOf("自分", "自分2"), s.read(::names))
+        }
     }
 
     @Test

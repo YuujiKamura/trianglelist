@@ -36,6 +36,7 @@ class UnusableRowRestoreRobolectricTest {
 
     private fun open(act: MainActivity, uri: Uri) {
         InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(act, Intent(Intent.ACTION_VIEW, uri))
+        answerReplaceWithoutSaving()
         idle()
     }
 

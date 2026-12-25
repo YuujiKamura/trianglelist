@@ -4,10 +4,12 @@ import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,7 +32,7 @@ internal fun answerReplaceWithoutSaving() {
 
 /**
  * 図面を別の図面に置き換える前に、いつも保存するかを尋ねる。
- * 入り口 (写真・新規・CSV を開く) × 答え × 保存先を選ぶ間に画面が作り直されたか、の全組。
+ * 入り口 (写真・新規・CSV を開く・ほかのアプリから受け取る) × 答え × 保存先を選ぶ間に画面が作り直されたか、の全組。
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(qualifiers = "ja-rJP")
@@ -53,6 +55,8 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
     private fun replace() {
         when (way) {
             PHOTO -> act.replaceAfterAskingToSave(photo)
+            RECEIVED -> InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(act, Intent(Intent.ACTION_VIEW, Uri.fromFile(
+                File(act.cacheDir, "received.csv").apply { writeBytes(photo.replace("写真", "届いた").toByteArray(sjis)) })))
             NEW -> assertTrue(shadowOf(act).clickMenuItem(R.id.action_new))
             else -> assertTrue(shadowOf(act).clickMenuItem(R.id.action_load_csv))
         }
@@ -61,6 +65,7 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
 
     private fun assertReplaced() = when (way) {
         PHOTO -> assertEquals(listOf("写真"), names())
+        RECEIVED -> assertEquals(listOf("届いた"), names())
         NEW -> assertEquals(listOf(""), names())
         else -> assertTrue("ファイルを選ぶ画面が出ない", generateSequence { shadowOf(act).nextStartedActivity }.any { it.action == Intent.ACTION_OPEN_DOCUMENT })
     }
@@ -116,6 +121,7 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
     companion object {
         private const val PHOTO = "写真"
         private const val NEW = "新規"
+        private const val RECEIVED = "受け取る"
         private const val OPEN = "開く"
         private const val SAVED = "保存できた"
         private const val FAILED = "保存に失敗"
@@ -127,7 +133,7 @@ class ReplaceUnsavedDrawingTest(private val way: String, private val answer: Str
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}-作り直し={2}")
-        fun cases(): List<Array<Any>> = listOf(PHOTO, NEW, OPEN).flatMap { w ->
+        fun cases(): List<Array<Any>> = listOf(PHOTO, NEW, OPEN, RECEIVED).flatMap { w ->
             listOf(SAVED, FAILED, DROPPED, UNREADABLE, PICKER_CLOSED).flatMap { a -> listOf(false, true).map { arrayOf<Any>(w, a, it) } } +
                 listOf(DISCARD, CANCEL).map { arrayOf<Any>(w, it, false) }
         }

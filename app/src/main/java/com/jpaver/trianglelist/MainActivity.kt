@@ -620,6 +620,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
             pendingReplacement = it.getString("pendingReplacement")
+            questionToRepeat = it.getString("replaceQuestion")
             if (it.containsKey("pendingDrawingFormat")) {
                 fileType = checkNotNull(it.getString("pendingDrawingFormat"))
                 filename = checkNotNull(it.getString("exportFilename"))
@@ -703,13 +704,7 @@ class MainActivity : AppCompatActivity() {
         loadTitleParameters()
 
         initSpinner(connectionChoices()) // 選択肢を入れ直すと選択が消えるので、図面を読む前に
-        val openedFromIntent = pendingIncomingIntent?.let { incoming ->
-            pendingIncomingIntent = null
-            handleIncomingIntent(incoming)
-        } == true
-        if (!openedFromIntent) {
-            resumeCSV()
-        }
+        resumeCSV()
         setTitles()
 
         pendingSaveAfterRestore?.let { (uri, format) ->
@@ -729,6 +724,13 @@ class MainActivity : AppCompatActivity() {
         Log.d("MainActivity", "OnAttachedToWindow Process Done.")
 
         checkInitialAffordance()
+
+        // ほかのアプリから渡された CSV は、前の図面を戻してから、置き換えてよいか尋ねる
+        val question = questionToRepeat
+        questionToRepeat = null
+        val incoming = pendingIncomingIntent
+        pendingIncomingIntent = null
+        if (!handleIncomingIntent(incoming)) question?.let(::replaceAfterAskingToSave)
     }
 
     /** 初回状態では、操作通知を重ねず、辺のパルス表示で接続先を示す。 */
@@ -1050,11 +1052,16 @@ class MainActivity : AppCompatActivity() {
     /** 保存の後に行う、今の図面の置き換え。保存先を選ぶ間に画面が作り直されても続けられるよう文字で持つ。 */
     internal var pendingReplacement: String? = null
 
+    /** 答え待ちの問い。画面が作り直されたら、同じ問いを出し直す。 */
+    private var replaceQuestion: Pair<String, androidx.appcompat.app.AlertDialog>? = null
+    private var questionToRepeat: String? = null
+
     private fun csvFileBytes() = com.jpaver.trianglelist.datamanager.Cp932Text.forCsv(bakeCsvText()).toByteArray(charset("windows-31j"))
 
     /** 今の図面を別の図面に置き換える入り口。保存済みかどうかは推測せず、いつも尋ねる。 */
     internal fun replaceAfterAskingToSave(replacement: String) {
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        replaceQuestion?.second?.dismiss() // 答える前に次のファイルが届いたら、新しい方だけを尋ねる
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.savecurrent)
             .setMessage(R.string.replace_unsaved_message)
             .setPositiveButton(R.string.replace_unsaved_save) { _, _ ->
@@ -1065,6 +1072,8 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.replace_unsaved_discard) { _, _ -> replaceDrawing(replacement) }
             .setNeutralButton(R.string.replace_unsaved_cancel, null)
             .show()
+        replaceQuestion = replacement to dialog
+        dialog.setOnDismissListener { if (replaceQuestion?.second === dialog) replaceQuestion = null }
     }
 
     internal fun replaceDrawing(replacement: String) {
@@ -1074,7 +1083,9 @@ class MainActivity : AppCompatActivity() {
                 createNew()
             }
             REPLACE_WITH_FILE -> openDocumentPicker()
-            else -> {
+            else -> if (replacement.startsWith(REPLACE_WITH_RECEIVED)) {
+                openReceivedCsv(replacement.removePrefix(REPLACE_WITH_RECEIVED).toUri())
+            } else {
                 replaceDrawingFromSketch(replacement)
                 photoImport?.first?.dismiss()
             }
@@ -3253,6 +3264,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pendingReplacement", pendingReplacement)
+        outState.putString("replaceQuestion", replaceQuestion?.first ?: questionToRepeat)
         if (fileType != "notyet") {
             outState.putString("pendingDrawingFormat", fileType)
             outState.putString("exportFilename", filename)
@@ -3357,6 +3369,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQUESTPERMISSION = 1000
         internal const val REPLACE_WITH_NEW = "new"
         internal const val REPLACE_WITH_FILE = "file"
+        private const val REPLACE_WITH_RECEIVED = "received:"
     }
 
     private fun checkPermission() {
@@ -4295,25 +4308,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIncomingIntent(incoming: Intent?): Boolean {
         val uri = extractIncomingCsvUri(incoming) ?: return false
-        return processCsvUri(uri)
+        // CSV ファイル以外は無視
+        if (!getFileName(uri).endsWith(".csv", ignoreCase = true)) return false
+        replaceAfterAskingToSave(REPLACE_WITH_RECEIVED + uri)
+        return true
     }
 
-    private fun processCsvUri(uri: Uri): Boolean {
-        // CSV ファイル以外は無視
-        val fileName = getFileName(uri)
-        if (!fileName.endsWith(".csv", ignoreCase = true)) return false
-        var loaded = false
-        try {
-            loadFileWithEncoding(uri) { reader ->
-                if (parseCSV(reader)) {
-                    setTitles()
-                    loaded = true
-                }
-            }
-        } catch (e: IOException) {
-            e.printStackTrace()
+    private fun openReceivedCsv(uri: Uri) {
+        // 答えるまでの間に、渡した側がファイルを消したり閲覧の許可を取り消したりしていることがある
+        val bytes = readUriBytes(uri)
+        if (bytes == null) {
+            Toast.makeText(this, R.string.received_file_unreadable, Toast.LENGTH_LONG).show()
+            return
         }
-        return loaded
+        if (parseCSV(bytes.inputStream().bufferedReader(charset("windows-31j")))) setTitles()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -51,6 +51,7 @@ class AutosaveSafetyRobolectricTest {
     private fun open(act: MainActivity, text: String) {
         val f = File(context.cacheDir, "other.csv").apply { writeBytes(text.toByteArray(sjis)) }
         InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(act, Intent(Intent.ACTION_VIEW, Uri.fromFile(f)))
+        answerReplaceWithoutSaving()
         idle()
     }
 

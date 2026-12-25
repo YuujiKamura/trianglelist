@@ -270,4 +270,5 @@
     <string name="replace_unsaved_discard">保存しない</string>
     <string name="replace_unsaved_cancel">やめる</string>
     <string name="drawing_save_unconfirmed">保存したファイルを読み返して確かめられませんでした。正しく保存できていない可能性があります。別の場所に保存し直してください。</string>
+    <string name="received_file_unreadable">ファイルを読めませんでした。今の図面はそのままです。もう一度開いてください。</string>
 </resources>
