@@ -713,6 +713,24 @@ class SketchTextTest {
         assertEquals(listOf("路線5-1", "路線5-2"), routes("-", "-", current = "路線5"))
     }
 
+    /** 2026-12-25 に実機の Gemini が、幅の違う 2 つの四角が片側でそろう展開図を読んだ答え。名前の行は後から足した。 */
+    @Test
+    fun aStepAlignedOnOneSideReadByGemini() {
+        val got = SketchText.parseFigures("""
+            図,1,中央橋
+            四角,1,1.00,9.00,1.00,,,,縦
+            四角,2,3.20,5.50,3.20,1,D,左,縦
+        """.trimIndent(), routeName = "今の路線").single()
+        assertEquals("中央橋", got.routeName, "図が 1 つなら番号は付けない")
+        assertEquals(emptyList(), got.result.issues)
+        assertEquals(26.6, got.result.totalArea, 0.001)
+        // 左の端は 14.5m の一直線、右は 2.2m の段
+        val points = shapes(got.result.csvText).flatten()
+        val distances = points.flatMap { a -> points.map { b -> hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) } }
+        for (want in listOf(14.5, 2.2, hypot(14.5, 3.2))) assertTrue(distances.any { kotlin.math.abs(it - want) < 0.01 }, "$want")
+        assertEquals(hypot(14.5, 3.2), distances.max(), 0.01)
+    }
+
     @Test
     fun aNumberIsNotARouteName() {
         for (n in listOf("①", "2", "（3）", "No.4", "図5", "⑳", "")) assertEquals("", SketchText.routeNameOf(n), n)

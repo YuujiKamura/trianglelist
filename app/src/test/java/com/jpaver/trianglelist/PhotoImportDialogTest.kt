@@ -26,6 +26,7 @@ import com.jpaver.trianglelist.editmodel.Deduction
 import com.jpaver.trianglelist.preview.PhotoImportState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -157,9 +158,16 @@ class PhotoImportDialogTest {
             Thread.getAllStackTraces().keys.filter { it.name == "photo-import" }.forEach { it.join(20_000) }
             shadowOf(Looper.getMainLooper()).idle()
             composeRule.waitForIdle()
-            assertTrue(File(act.filesDir, "photo_import_share.jpg").exists())
+            assertEquals(1, act.filesDir.list()!!.count { it.startsWith(SHARED_PHOTO) })
             assertNull(shadowOf(act).nextStartedActivity)
             assertTrue(act.photoImport!!.first.isShowing.not())
+
+            // 次の写真は別の名前で渡す (同じ名前だと AI アプリが前の写真の見本を出す)。前の画像は残さない
+            val first = act.filesDir.list()!!.single { it.startsWith(SHARED_PHOTO) }
+            Thread.sleep(5)
+            val second = act.writePhotoWithPrompt(Uri.fromFile(source))
+            assertNotEquals(first, second.name)
+            assertEquals(listOf(second.name), act.filesDir.list()!!.filter { it.startsWith(SHARED_PHOTO) })
         }
     }
 

@@ -125,7 +125,7 @@ class PhotoImportFlowTest(private val source: String, private val photo: String,
             @Suppress("DEPRECATION")
             val sent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
             @Suppress("DEPRECATION")
-            assertTrue(sent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM).toString().endsWith("photo_import_share.jpg"))
+            assertTrue(sent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM).toString().contains(SHARED_PHOTO))
             assertEquals(SketchText.IMAGE_NOTE_JA, sent.getStringExtra(Intent.EXTRA_TEXT))
 
             // 戻ると貼り付けの段階。先に関係ない文、次に正しい答え

@@ -257,7 +257,9 @@ internal fun Context.writePhotoWithPrompt(photoUri: Uri): File {
         layout.draw(this)
     }
     photo.recycle()
-    val file = File(filesDir, "photo_import_share.jpg")
+    // 名前を毎回変える。同じ名前だと AI アプリが前の写真の見本を出し、違う写真を送ったように見える
+    filesDir.listFiles { f -> f.name.startsWith(SHARED_PHOTO) }?.forEach { it.delete() }
+    val file = File(filesDir, "$SHARED_PHOTO-${System.currentTimeMillis()}.jpg")
     file.outputStream().use { check(page.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
     page.recycle()
     return file
@@ -291,6 +293,7 @@ private fun Context.decodePhoto(uri: Uri): Bitmap {
 }
 
 private const val PHOTO_LONG_SIDE = 2400
+internal const val SHARED_PHOTO = "photo_import_share"
 
 internal fun MainActivity.replaceDrawingFromSketch(csvText: String, route: String = ""): Boolean {
     val doc = CsvCodec.parse(csvText)
