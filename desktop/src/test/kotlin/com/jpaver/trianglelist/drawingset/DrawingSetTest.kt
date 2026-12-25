@@ -83,4 +83,63 @@ class DrawingSetTest {
             assertTrue("col1 width too narrow: ${sheet.getColumnWidth(1) / 256}", sheet.getColumnWidth(1) / 256 >= 23)
         }
     }
+
+    @Test fun independentFigures() {
+        val input = folder.newFile("two.txt")
+        input.writeText("図,1,A\n三角,1,3,4,5,-,-,-\n図,2,B\n三角,1,6,8,10,-,-,-")
+        val result = DrawingSet.run(input, folder.root, dpi = 36.0)
+        assertFalse(result.issues.toString(), result.hasErrors)
+        assertEquals(30.0, result.totalAreaM2, 0.001)
+        assertEquals(30.0, result.workbookAreaM2, 0.001)
+        assertEquals(2, result.outputs.count { it.extension == "xlsx" })
+        assertEquals(2, result.outputs.count { it.extension == "dxf" })
+        assertEquals(2, result.outputs.count { it.extension == "sfc" })
+        assertEquals(2, result.outputs.count { it.extension == "pdf" })
+        assertTrue(result.outputs.any { it.name == "two-1.xlsx" })
+        assertTrue(result.outputs.any { it.name == "two-2.xlsx" })
+        assertEquals(listOf(6.0, 24.0), result.figureSummaries.map { it.totalAreaM2 })
+    }
+
+    @Test fun missingNumber() {
+        val input = folder.newFile("gap.txt")
+        input.writeText("三角,1,3,4,5,-,-,-\n三角,3,4,3,5,1,B,-")
+        assertTrue(DrawingSet.run(input, folder.root, dpi = 36.0).hasErrors)
+    }
+
+    @Test fun sketchContradictionsAndGapsExitNonZero() {
+        val badCases = listOf(
+            "unclosed" to "三角,1,1,2,9,-,-,-",
+            "degenerate" to "三角,1,3,4,7,-,-,-",
+            "missing-parent" to "三角,1,3,4,5,9,B,-",
+            "missing-width-parent" to "三角,1,3,4,5,幅,-,-",
+            "duplicate-number" to "三角,1,3,4,5,-,-,-\n三角,1,4,5,6,1,B,-",
+            "unit-suffix" to "三角,1,3000mm,4000mm,5000mm,-,-,-",
+            "unit-mm-width" to "幅,No.0,3250,3250\n幅,No.1,3250,3250",
+            "unit-cm-triangle" to "三角,1,300,400,500,-,-,-",
+            "missing-figure-num" to "図,1,A\n三角,1,3,4,5,-,-,-\n図,3,C\n三角,1,6,8,10,-,-,-",
+            "single-width-dropped" to "幅,No.0,3.25,3.25\n三角,1,3,4,5,-,-,-",
+            "outside-fence" to "三角,2,4,3,5,1,B,-\n```\n三角,1,3,4,5,-,-,-\n```",
+        )
+        for ((name, text) in badCases) {
+            val outDir = folder.newFolder("bad-$name")
+            val input = java.io.File(outDir, "$name.txt")
+            input.writeText(text, Charsets.UTF_8)
+            val summary = DrawingSet.run(input, outDir, dpi = 36.0)
+            assertTrue("$name should fail: ${summary.issues}", summary.hasErrors)
+            assertTrue("$name should write no outputs", summary.outputs.isEmpty())
+        }
+
+        // CLI が非 0 で終了することを確認
+        val outDir = folder.newFolder("cli-gap")
+        val input = java.io.File(outDir, "gap.txt")
+        input.writeText("三角,1,3,4,5,-,-,-\n三角,3,4,3,5,1,B,-", Charsets.UTF_8)
+        val process = ProcessBuilder(
+            java.io.File(System.getProperty("java.home"), "bin/java").path,
+            "-cp", System.getProperty("java.class.path"),
+            "com.jpaver.trianglelist.drawingset.DrawingSetMainKt", input.path, outDir.path, "--dpi=36"
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(output, 1, process.waitFor())
+        assertTrue(output, "[ERROR]" in output)
+    }
 }
