@@ -44,9 +44,7 @@ class DrawingSetTest {
         input.writeText("1,1,2,9,-1,-1\n")
         val process = ProcessBuilder(
             java.io.File(System.getProperty("java.home"), "bin/java").path,
-            "-cp", (javaClass.classLoader as java.net.URLClassLoader).urLs.joinToString(java.io.File.pathSeparator) {
-                java.io.File(it.toURI()).path
-            },
+            "-cp", System.getProperty("java.class.path"),
             "com.jpaver.trianglelist.drawingset.DrawingSetMainKt", input.path, folder.root.path
         ).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()

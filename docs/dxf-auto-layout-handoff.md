@@ -522,3 +522,8 @@ Common Desktop 538件、Desktop 34件、Android 242件が合格。失敗0件、A
 4. 実施した検証、未確認事項、次の作業を「現在地」に反映する。実データの詳細と証跡はローカル記録に追記する。
 
 実装参照は `PaperLayoutPlanner.kt` と `DxfFileWriter.kt`。両方とも `common/src/commonMain/kotlin/com/jpaver/trianglelist/datamanager/` にある。
+
+### 2026-12-25 Desktop の drawingSet
+
+- CSV 6件と写真の読み取り結果1件から DXF、SFC、XLSX、PDF、PNG を生成。基準5件の面積を照合。共通の書き出しとの比較、合成した読み取り結果、閉じない三角形の終了コードの3件が成功。
+- app の対象テストは共有操作の応答時間で1件失敗し、途中で停止。次回はこのテストの単独実行と紙面の細部確認。証跡はローカル記録に記載。
