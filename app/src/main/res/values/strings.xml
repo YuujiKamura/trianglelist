@@ -278,4 +278,5 @@
     <string name="photo_import_discard_all">まだ使っていない図が %1$d つあります。全部捨ててやり直しますか？</string>
     <string name="photo_import_discard_yes">捨てる</string>
     <string name="photo_import_figures_left">残りの図は %1$d つです。「写真から作る」を開くと続きから出ます</string>
+    <string name="deduction_tap_position_first">図面をタップして配置位置を指定してください</string>
 </resources>

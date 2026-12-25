@@ -2764,12 +2764,15 @@ class MainActivity : AppCompatActivity() {
         // 使用するActivityまたはFragmentに適した参照を渡す
         val strAddLine = getStrAddLineFromActivity(this)  // この`this`はActivityのインスタンスを指す
 
-        when(editmode){
-            false -> processTriEditMode( strAddLine.b, strAddLine.c, inputLines.add, inputLines.edit )
+        val shouldFinalize = when(editmode){
+            false -> {
+                processTriEditMode( strAddLine.b, strAddLine.c, inputLines.add, inputLines.edit )
+                true
+            }
             true  -> processDedEditMode( strAddLine.a, inputLines.add, inputLines.edit )
         }
 
-        finalizeReplace()
+        if (shouldFinalize) finalizeReplace()
     }
 
     fun preloadInputLines( forceParameter: InputParameter? = null ):InputLines {
@@ -2824,20 +2827,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun processDedEditMode(strTopA: String, readedFirst: InputParameter, readedSecond: InputParameter ) {
-        when {
+    private fun processDedEditMode(strTopA: String, readedFirst: InputParameter, readedSecond: InputParameter ): Boolean {
+        val succeeded = when {
             strTopA.isEmpty() -> {
-                resetDeductionsBy(readedSecond)
-                showToast("Rewrite Deduction")
-                logDeductionPoint(readedSecond.number)
+                val updated = resetDeductionsBy(readedSecond)
+                if (updated) {
+                    showToast("Rewrite Deduction")
+                    logDeductionPoint(readedSecond.number)
+                }
+                updated
             }
             else -> {
-                addDeductionBy(readedFirst)
-                showToast("Add Deduction")
-                logDeductionPoint(readedFirst.number)
+                if (validDeduction(readedFirst) && myview.pressedInModel == PointXY(0f, 0f)) {
+                    showToast(getString(R.string.deduction_tap_position_first))
+                    false
+                } else {
+                    val added = addDeductionBy(readedFirst)
+                    if (added) {
+                        showToast("Add Deduction")
+                        logDeductionPoint(readedFirst.number)
+                    }
+                    added
+                }
             }
         }
-        findViewById<EditText>(R.id.editName1).requestFocus()
+        if (succeeded) {
+            findViewById<EditText>(R.id.editName1).requestFocus()
+        }
+        return succeeded
     }
 
     private fun logDeductionPoint(number: Int) {

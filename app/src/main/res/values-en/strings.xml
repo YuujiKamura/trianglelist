@@ -144,4 +144,5 @@
     <string name="photo_import_discard_all">%1$d drawings have not been used yet. Discard them all and start over?</string>
     <string name="photo_import_discard_yes">Discard</string>
     <string name="photo_import_figures_left">%1$d drawings left. Open Create from Photo to continue</string>
+    <string name="deduction_tap_position_first">Tap the drawing to set the position first</string>
 </resources>
