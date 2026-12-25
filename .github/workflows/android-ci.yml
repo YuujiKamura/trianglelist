@@ -22,7 +22,7 @@ jobs:
 
   test:
     name: test (${{ matrix.module }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +31,9 @@ jobs:
             task: ":common:desktopTest"
           - module: app
             task: ":app:testDevDebugUnitTest"
+          # 実際の字 (MS Gothic) の幅と、画面の絵を見比べるので、その字がある Windows で走らせる
           - module: desktop
+            os: windows-latest
             task: ":desktop:test :common:compileKotlinWasmJs"
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +50,7 @@ jobs:
             robolectric-${{ runner.os }}-
       - uses: gradle/actions/setup-gradle@v4
       - name: Run tests
+        shell: bash
         run: ./gradlew ${{ matrix.task }} --build-cache --continue
       - name: Keep the results
         if: always()
