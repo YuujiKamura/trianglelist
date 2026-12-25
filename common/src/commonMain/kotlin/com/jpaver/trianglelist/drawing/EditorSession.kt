@@ -99,6 +99,9 @@ data class EditorSession(
     )
 
     companion object {
+        /** 測点ごとの区間から図面を組んだ状態。戻す履歴は空から始まる。 */
+        fun fromStationRoad(road: StationRoad): EditorSession = EditorSession(History(road.toDrawing()))
+
         /** CSV を開いた状態。戻す履歴は空から始まる。 */
         fun fromCsv(csv: String): EditorSession = EditorSession(History(DrawingFile.read(CsvCodec.parse(csv))))
     }

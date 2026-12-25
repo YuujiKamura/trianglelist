@@ -20,6 +20,33 @@ object EditorSessionBridge {
         } catch (e: Exception) {
             return reply("BadCsv", e.message)
         }
+        return register(session)
+    }
+
+    /**
+     * 測点の区間からセッションを作る。[spans] は起点から順に 1 行 1 区間で、
+     * `測点名,延長,左起点幅,左終点幅[,右起点幅,右終点幅[,寄せ]]` ([StationSpan])。空行は飛ばす。
+     */
+    fun createFromStationSpans(spans: String): String {
+        val session = try {
+            EditorSession.fromStationRoad(StationRoad(spans.lines().filter { it.isNotBlank() }.map(::parseSpan)))
+        } catch (e: IllegalArgumentException) {
+            return reply("BadSpans", e.message)
+        }
+        if (session.drawing.figures.isEmpty()) return reply("BadSpans", "区間がありません")
+        return register(session)
+    }
+
+    private fun parseSpan(line: String): StationSpan {
+        val cells = line.split(',').map { it.trim() }
+        require(cells.size == 4 || cells.size == 6 || cells.size == 7) { "列の数は 4, 6, 7: $line" }
+        fun number(i: Int): Float = cells[i].toFloat().also { require(it.isFinite()) { "数値が不正: $line" } }
+        val span = StationSpan(cells[0], number(1), number(2), number(3))
+        if (cells.size == 4) return span
+        return span.copy(rightStart = number(4), rightEnd = number(5), align = if (cells.size == 7) cells[6].toInt() else span.align)
+    }
+
+    private fun register(session: EditorSession): String {
         val id = ++lastId
         sessions[id] = session
         return reply(id = id)

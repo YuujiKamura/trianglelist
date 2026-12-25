@@ -172,6 +172,12 @@ fun unwritableInDrawing(text: String): String = Cp932Text.unwritable(text)
 fun editorSessionCreate(csv: String): String =
     EditorSessionBridge.create(csv)
 
+/** 測点の区間 (1 行 1 区間) からセッションを作る。形式は [EditorSessionBridge.createFromStationSpans]。 */
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+fun editorSessionCreateFromStationSpans(spans: String): String =
+    EditorSessionBridge.createFromStationSpans(spans)
+
 @OptIn(ExperimentalJsExport::class)
 @JsExport
 fun editorSessionStateJson(id: Int): String =

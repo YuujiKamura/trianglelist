@@ -65,6 +65,40 @@ class EditorSessionBridgeTest {
     }
 
     @Test
+    fun stationSpansCreateASession() {
+        val json = EditorSessionBridge.createFromStationSpans("No.0,10,3,3,3,3\nNo.1, 10, 3, 4, 3, 3.5\n")
+        assertContains(json, "\"ok\":true")
+        assertContains(json, "\"figureCount\":4")
+        assertContains(json, "\"area\":127.5")
+        assertContains(json, "\"canUndo\":false")
+
+        val s = id(json)
+        val road = StationRoad(listOf(
+            StationSpan("No.0", 10f, 3f, 3f, 3f, 3f),
+            StationSpan("No.1", 10f, 3f, 4f, 3f, 3.5f),
+        ))
+        val opened = EditorSession.fromStationRoad(road)
+        assertEquals(road.toDrawing(), opened.drawing)
+        assertEquals(road.toDrawing(), EditorSession.fromCsv(opened.toCsv()).drawing)
+
+        EditorSessionBridge.toggleMode(s)
+        EditorSessionBridge.tapCanvas(s, 1.0, 1.0)
+        assertContains(EditorSessionBridge.addDeduction(s, "人孔", 0.5f, 0f), "\"deductionCount\":1")
+        val undone = EditorSessionBridge.undo(s)
+        assertContains(undone, "\"deductionCount\":0")
+        assertContains(undone, "\"figureCount\":4")
+    }
+
+    @Test
+    fun badStationSpansAreReportedAsJson() {
+        listOf("", "No.0,10,3", "No.0,x,3,3", "No.0,0,3,3", "No.0,Infinity,3,3", "No.0,10,3,3,2", "No.0,10,3,3,0,0,3").forEach {
+            val json = EditorSessionBridge.createFromStationSpans(it)
+            assertContains(json, "\"error\":\"BadSpans\"", message = it)
+            assertContains(json, "\"state\":null", message = it)
+        }
+    }
+
+    @Test
     fun sessionsAreIndependentAndClosable() {
         val a = open()
         val b = open()
