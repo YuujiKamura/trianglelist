@@ -15,7 +15,7 @@
         android:icon="@mipmap/ic_trilist_b">
         <activity
             android:name="com.jpaver.trianglelist.MainActivity"
-            android:configChanges="orientation|screenSize"
+            android:configChanges="orientation|screenSize|uiMode"
             android:theme="@style/AppTheme.Splash"
             android:exported="true">
             <intent-filter>

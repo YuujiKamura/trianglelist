@@ -37,7 +37,7 @@
         android:icon="@mipmap/ic_trilist">
         <activity
             android:name="com.jpaver.trianglelist.MainActivity"
-            android:configChanges="orientation|screenSize"
+            android:configChanges="orientation|screenSize|uiMode"
             android:launchMode="singleTask"
             android:exported="true">
             <!-- Main launcher intent filter -->

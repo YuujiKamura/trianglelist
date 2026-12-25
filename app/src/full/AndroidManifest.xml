@@ -10,7 +10,7 @@
         <activity
             android:name="com.jpaver.trianglelist.MainActivity"
 
-            android:configChanges="orientation|screenSize"
+            android:configChanges="orientation|screenSize|uiMode"
             android:theme="@style/AppTheme.Splash_y"
             android:exported="true">
             <intent-filter>
