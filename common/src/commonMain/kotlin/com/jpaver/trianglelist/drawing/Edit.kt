@@ -10,6 +10,9 @@ sealed interface Edit {
     /** 幅と延長の入れ替え (形も場所も変えない)。 */
     data class SwapWidthAndLength(val id: ItemId) : Edit
 
+    /** 横腹でつながる台形の進む向きを逆にする (形も場所も変えない)。起点側の先に続ける時に使う。断る時は [Refusal.CannotSwap]。 */
+    data class ReverseDirection(val id: ItemId) : Edit
+
     /** 二重断面の寄せを次へ送る。 */
     data class NextPlace(val id: ItemId) : Edit
     data class Paint(val id: ItemId, val color: Int) : Edit
