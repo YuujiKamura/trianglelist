@@ -22,6 +22,7 @@ class ObjectsBuilder(private val h: HandleGen) {
         val name: String,
         val description: String,
         val entityHandles: List<String>,
+        val handle: String? = null,
     )
 
     data class SortentsSpec(
@@ -64,7 +65,7 @@ class ObjectsBuilder(private val h: HandleGen) {
         // TABLES/BLOCK_RECORD(340) が 35 (*Paper_Space) / 39 (*Model_Space) を参照しているため一致させる
         val layout = if (useLegacyLayoutHandles) h.new() else "35"
         val modelLayout = if (useLegacyLayoutHandles) h.new() else "39"
-        val groupHandles = groups.map { h.new() }
+        val groupHandles = groups.map { it.handle ?: h.new() }
         
         // Material handles
         val materialByBlock = h.new()

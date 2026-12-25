@@ -12,6 +12,7 @@ class DxfEntity(
     private var ownerHandle: String = "36"
     private var isPaperSpace: Boolean = false
     private var handleSink: MutableList<String>? = null
+    private var reactorHandle: String? = null
     private var offsetXMm: Double = 0.0
     private var offsetYMm: Double = 0.0
 
@@ -19,6 +20,7 @@ class DxfEntity(
     private fun toDxfY(y: Double): Double = y * unitscale_ + offsetYMm
 
     private fun paperSpacePrefix(): String = if (isPaperSpace) "67\n1\n" else ""
+    private fun reactorBlock(): String = reactorHandle?.let { "102\n{ACAD_REACTORS\n330\n$it\n102\n}\n" } ?: ""
 
     fun writeTextHV(
         writer: Appendable,
@@ -47,7 +49,7 @@ class DxfEntity(
         val heightStr = if (isPaperSpace || preciseModelTextHeight) ts.formattedString(2) else ts.formattedString(0)
 
         val styleName = if (isPaperSpace) "Standard" else "DimStandard"
-        writer.append("0\nTEXT\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        writer.append("0\nTEXT\n5\n$handle\n${reactorBlock()}330\n$ownerHandle\n100\nAcDbEntity\n")
         if (isPaperSpace) writer.append("67\n1\n")
         writer.append("8\n$activeLayer\n62\n$color\n100\nAcDbText\n10\n$x\n20\n$y\n30\n0.0\n40\n$heightStr\n1\n$text\n41\n1.00\n7\n$styleName\n72\n$alignH\n11\n$x\n21\n$y\n31\n0.0\n50\n$angle\n51\n0.0\n100\nAcDbText\n73\n$alignV\n")
     }
@@ -66,7 +68,7 @@ class DxfEntity(
         val handle = handleGen.new()
         handleSink?.add(handle)
 
-        writer.append("0\nLINE\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        writer.append("0\nLINE\n5\n$handle\n${reactorBlock()}330\n$ownerHandle\n100\nAcDbEntity\n")
         if (isPaperSpace) writer.append("67\n1\n")
         writer.append("8\n$activeLayer\n100\nAcDbLine\n370\n-3\n10\n$ax\n20\n$ay\n30\n0.0\n11\n$bx\n21\n$by\n31\n0.0\n62\n$color\n")
     }
@@ -84,7 +86,7 @@ class DxfEntity(
         val handle = handleGen.new()
         handleSink?.add(handle)
 
-        writer.append("0\nCIRCLE\n5\n$handle\n330\n$ownerHandle\n100\nAcDbEntity\n")
+        writer.append("0\nCIRCLE\n5\n$handle\n${reactorBlock()}330\n$ownerHandle\n100\nAcDbEntity\n")
         if (isPaperSpace) writer.append("67\n1\n")
         writer.append("8\n$activeLayer\n62\n$color\n370\n13\n100\nAcDbCircle\n10\n$x\n20\n$y\n30\n0.0\n40\n$s\n")
     }
@@ -230,10 +232,11 @@ class DxfEntity(
         this.activeLayer = layer
     }
 
-    fun setPaperSpaceContext(owner: String, paperSpace: Boolean, sink: MutableList<String>? = null) {
+    fun setPaperSpaceContext(owner: String, paperSpace: Boolean, sink: MutableList<String>? = null, reactor: String? = null) {
         this.ownerHandle = owner
         this.isPaperSpace = paperSpace
         this.handleSink = sink
+        this.reactorHandle = reactor
     }
 
     fun setModelOffsetMm(xMm: Double = 0.0, yMm: Double = 0.0) {
