@@ -299,15 +299,15 @@ class TrapezoidDrawingRobolectricTest {
     }
 
     @Test
-    fun experimentalFeaturesAreOnByDefault() {
+    fun experimentalFeaturesAreOffByDefault() {
         put(trapezoids)
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
             .edit().remove("experimental_features").commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             idle()
             scenario.onActivity {
-                assertEquals(true, it.experimental)
-                assertEquals(android.view.View.VISIBLE, it.findViewById<android.view.View>(R.id.fab_camera).visibility)
+                assertEquals(false, it.experimental)
+                assertEquals(android.view.View.GONE, it.findViewById<android.view.View>(R.id.fab_camera).visibility)
             }
         }
     }

@@ -281,11 +281,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 試作機能 (台形の入力・編集と、写真から作る) を使うか。最初はオン。メニューからオフにできる。
+     * 試作機能 (台形の入力・編集と、写真から作る) を使うか。最初はオフ。
      * オフでも、台形の入った図面を開く・見る・計算する・出力することはできる。
      */
     internal var experimental: Boolean
-        get() = PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PREF_EXPERIMENTAL, true)
+        get() = PreferenceManager.getDefaultSharedPreferences(this).getBoolean(PREF_EXPERIMENTAL, false)
         private set(value) {
             PreferenceManager.getDefaultSharedPreferences(this).edit { putBoolean(PREF_EXPERIMENTAL, value) }
             entryKind = null
@@ -748,9 +748,6 @@ class MainActivity : AppCompatActivity() {
         val incoming = pendingIncomingIntent
         pendingIncomingIntent = null
         if (!handleIncomingIntent(incoming)) question?.let(::replaceAfterAskingToSave)
-
-        // 受け取った CSV の問いには案内を重ねない (次の通常起動で出す)
-        if (question == null && extractIncomingCsvUri(intent) == null) showWhatsNewIfUpdated()
     }
 
     /** 初回状態では、操作通知を重ねず、辺のパルス表示で接続先を示す。 */
