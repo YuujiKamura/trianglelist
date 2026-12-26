@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jpaver.trianglelist.datamanager.CombineDirection
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.MixedShapes
 import com.jpaver.trianglelist.datamanager.SketchFigure
@@ -80,7 +81,16 @@ data class PhotoImportStrings(
     val figureLabel: (Int, Int) -> String = { i, n -> "図 $i / $n" },
     val figureApplied: String = "反映済み",
     val discard: String = "この図を捨てる",
+    val rotateFigure: (Int) -> String = { deg -> "向き ${deg}° ↻" },
     val combineAll: (Int) -> String = { n -> "全 $n 図を 1 枚にまとめる" },
+    val directionLabel: (CombineDirection) -> String = { dir ->
+        when (dir) {
+            CombineDirection.LEFT_TO_RIGHT -> "左→右"
+            CombineDirection.RIGHT_TO_LEFT -> "右→左"
+            CombineDirection.TOP_TO_BOTTOM -> "上→下"
+            CombineDirection.BOTTOM_TO_TOP -> "下→上"
+        }
+    },
     val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n" },
     val zoomLabel: (Int) -> String = { "拡大率 $it%" },
 )
@@ -113,6 +123,10 @@ class PhotoImportState(photoSent: Boolean = false) {
     val left: Int get() = figures.count { !it.applied && it.result.canReplace }
     /** 図の番号 → 紙面のページ。図面出力のプレビューと同じ絵。 */
     val pages = mutableStateMapOf<Int, List<ImageBitmap>>()
+    /** 図の番号 → 個別の回転角 (0 / 90 / 180 / 270 度)。 */
+    val rotations = mutableStateMapOf<Int, Int>()
+    /** 複数図を 1 枚にまとめる時の並べ方向。既定は若番が左の LEFT_TO_RIGHT。 */
+    var combineDirection by mutableStateOf(CombineDirection.LEFT_TO_RIGHT)
     /** 貼り付けた答え。続きを後でできるように残す。 */
     var answer = ""
         private set
@@ -135,6 +149,24 @@ class PhotoImportState(photoSent: Boolean = false) {
         figures = emptyList()
         shown = 0
         pages.clear()
+        rotations.clear()
+        combineDirection = CombineDirection.LEFT_TO_RIGHT
+    }
+
+    fun rotationOf(no: Int): Int = rotations[no] ?: 0
+
+    fun rotationSnapshot(): Map<Int, Int> = rotations.toMap()
+
+    fun rotateShown() {
+        val fig = figure ?: return
+        rotations[fig.no] = (rotationOf(fig.no) + 90) % 360
+        pages.remove(fig.no)
+    }
+
+    fun csvFor(fig: PhotoFigure): String {
+        val rot = rotationOf(fig.no)
+        if (rot == 0) return fig.result.csvText
+        return CsvCodec.serialize(SketchText.applyFigureRotation(CsvCodec.parse(fig.result.csvText), rot))
     }
 
     fun markApplied(no: Int) {
@@ -187,7 +219,8 @@ fun PhotoImportScreen(
     val figure = state.figure
     val res = figure?.result
     val usableCount = state.figures.count { it.result.canReplace }
-    LaunchedEffect(figure?.source) { if (figure != null && figure.no !in state.pages) onPreview(figure) }
+    val shownRotation = figure?.let { state.rotationOf(it.no) } ?: 0
+    LaunchedEffect(figure?.source, shownRotation) { if (figure != null && figure.no !in state.pages) onPreview(figure) }
     val canReplace = res?.canReplace == true
 
     AppMaterialTheme {
@@ -266,11 +299,25 @@ fun PhotoImportScreen(
 
                 if (res != null) {
                     val areaRounded = round(res.totalArea * 100.0) / 100.0
-                    Text(
-                        text = "${strings.trapezoidCountLabel}: ${res.rectangleCount} / ${strings.triangleCountLabel}: ${res.triangleCount} / ${strings.areaLabel}: $areaRounded m^2",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${strings.trapezoidCountLabel}: ${res.rectangleCount} / ${strings.triangleCountLabel}: ${res.triangleCount} / ${strings.areaLabel}: $areaRounded m^2",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (canReplace) {
+                            TextButton(
+                                onClick = { state.rotateShown() },
+                                modifier = Modifier.testTag("photo_figure_rotate"),
+                            ) {
+                                Text(strings.rotateFigure(shownRotation), maxLines = 1)
+                            }
+                        }
+                    }
 
                     if (res.issues.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -296,6 +343,30 @@ fun PhotoImportScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (usableCount >= 2 && onCombineAll != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        CombineDirection.entries.forEach { dir ->
+                            val selected = state.combineDirection == dir
+                            OutlinedButton(
+                                onClick = { state.combineDirection = dir },
+                                modifier = Modifier.weight(1f).testTag("combine_dir_${dir.name}"),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                colors = if (selected) {
+                                    ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                } else {
+                                    ButtonDefaults.outlinedButtonColors()
+                                },
+                            ) {
+                                Text(strings.directionLabel(dir), fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                     OutlinedButton(
                         onClick = onCombineAll,
                         modifier = Modifier.fillMaxWidth().testTag("photo_figure_combine_all"),

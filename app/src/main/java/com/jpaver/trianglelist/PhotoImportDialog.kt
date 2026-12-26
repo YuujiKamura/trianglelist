@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.preference.PreferenceManager
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.jpaver.trianglelist.datamanager.CombineDirection
 import com.jpaver.trianglelist.datamanager.CsvCodec
 import com.jpaver.trianglelist.datamanager.MixedShapes
 import com.jpaver.trianglelist.datamanager.PaperLayout
@@ -59,7 +60,16 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
         figureLabel = { i, n -> getString(R.string.photo_import_figure, i, n) },
         figureApplied = getString(R.string.photo_import_figure_applied),
         discard = getString(R.string.photo_import_discard),
+        rotateFigure = { deg -> getString(R.string.photo_import_rotate_figure, deg) },
         combineAll = { n -> getString(R.string.photo_import_combine_all, n) },
+        directionLabel = { dir ->
+            when (dir) {
+                CombineDirection.LEFT_TO_RIGHT -> getString(R.string.photo_import_dir_lr)
+                CombineDirection.RIGHT_TO_LEFT -> getString(R.string.photo_import_dir_rl)
+                CombineDirection.TOP_TO_BOTTOM -> getString(R.string.photo_import_dir_tb)
+                CombineDirection.BOTTOM_TO_TOP -> getString(R.string.photo_import_dir_bt)
+            }
+        },
         pageLabel = { i, n ->
             if (n == 1) getString(R.string.paper_output_single_page) else getString(R.string.paper_output_page, i, n)
         },
@@ -108,7 +118,7 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
         },
         onPreview = { figure ->
             lifecycleScope.launch {
-                val pages = photoFigurePages(figure)
+                val pages = photoFigurePages(figure, state.csvFor(figure))
                 if (dialog.isShowing) state.showPages(figure, pages)
             }
         },
@@ -172,9 +182,13 @@ internal fun MainActivity.remainingPhotoFigures(): PhotoImportState = PhotoImpor
 
 /** 残してある図の 1 つを画面に出す。 */
 internal fun MainActivity.showPhotoFigure(no: Int) {
+    val openState = photoImport?.second
     val state = remainingPhotoFigures()
     val figure = state.figures.firstOrNull { it.no == no } ?: return
-    if (!replaceDrawingFromSketch(figure.result.csvText, figure.source.routeName)) return
+    val rot = openState?.rotationOf(no) ?: 0
+    val csv = if (rot == 0) figure.result.csvText
+    else CsvCodec.serialize(SketchText.applyFigureRotation(CsvCodec.parse(figure.result.csvText), rot))
+    if (!replaceDrawingFromSketch(csv, figure.source.routeName)) return
     state.markApplied(no)
     keepPhotoFigures(state)
     photoImport?.first?.dismiss()
@@ -183,15 +197,20 @@ internal fun MainActivity.showPhotoFigure(no: Int) {
 
 /** 使える図をすべて重ならないように整列配置し、1 つの図面として画面に出す。 */
 internal fun MainActivity.showAllPhotoFigures() {
+    val openState = photoImport?.second
     val state = remainingPhotoFigures()
     val usable = state.figures.filter { it.result.canReplace }
     if (usable.size < 2) return
+    val direction = openState?.combineDirection ?: CombineDirection.LEFT_TO_RIGHT
+    val rotations = openState?.rotationSnapshot().orEmpty()
     val combined = SketchText.combineFigures(
         figures = usable.map { it.source },
         projectName = koujiname,
         routeName = state.route.ifEmpty { rosenname },
         contractor = gyousyaname,
         drawingNumber = zumennum,
+        direction = direction,
+        rotations = rotations,
     )
     if (!combined.canReplace) return
     if (!replaceDrawingFromSketch(combined.csvText, state.route)) return
@@ -201,9 +220,9 @@ internal fun MainActivity.showAllPhotoFigures() {
 }
 
 /** 図面出力と同じ紙面。まだ画面に出していない図なので、今の図面の紙面 (保持している 1 枚) には触らない。 */
-private suspend fun MainActivity.photoFigurePages(figure: PhotoFigure): List<Bitmap> {
+private suspend fun MainActivity.photoFigurePages(figure: PhotoFigure, csvText: String = figure.result.csvText): List<Bitmap> {
     val params = currentPaperOutputForm().params(singleBandPerSheet = false)?.copy(areaTable = false) ?: return emptyList()
-    val doc = CsvCodec.parse(figure.result.csvText)
+    val doc = CsvCodec.parse(csvText)
     val list = CsvCodec.build(doc)
     if (list.size() == 0 && MixedShapes.of(doc, list).isEmpty) return emptyList()
     val snap = drawingSnapshot(params, list, DeductionList(), figure.source.routeName.ifEmpty { rosenname }, doc.takeIf { it.hasRectangles })

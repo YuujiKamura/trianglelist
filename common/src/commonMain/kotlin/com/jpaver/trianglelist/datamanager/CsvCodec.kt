@@ -321,7 +321,8 @@ object CsvCodec {
             val conn = c.getOrNull(5)?.toIntOrNull() ?: -1
             val parent = figure.parent
             val tri = if (parent == null) {
-                val origin = independentOrigin(c)?.rotate(PointXY(0f, 0f), -listLocal.toDouble()) ?: PointXY(0f, 0f)
+                val ownLocal = c.getOrNull(25)?.toFloatOrNull() ?: listLocal
+                val origin = independentOrigin(c)?.rotate(PointXY(0f, 0f), -ownLocal.toDouble()) ?: PointXY(0f, 0f)
                 Triangle(lengthA, lengthB, lengthC, origin, 180f)
             } else Triangle(trilist.getBy(parent.listNumber!!), connParam(c, conn, lengthA)!!, lengthB, lengthC)
             trilist.add(tri, true)
@@ -379,9 +380,11 @@ object CsvCodec {
                     val h = height * s; val wa = widthA * s; val wb = widthB * s
                     fun indep(): Rectangle {
                         val listAngle = (doc.listAngle ?: 0f).toDouble()
+                        val ownTurn = c.getOrNull(25)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                        val totalTurn = listAngle + ownTurn
                         val rawBp = independentOrigin(c, sf) ?: PointXY(0f, 0f)
                         val bp = if (listAngle != 0.0 && (rawBp.x != 0.0 || rawBp.y != 0.0)) rawBp.rotate(PointXY(0f, 0f), listAngle) else rawBp
-                        return Rectangle(h, wa, wb, angle = INDEP_TRAP_ANGLE + listAngle, basepoint = bp, alignment = align).also { it.turn = listAngle }
+                        return Rectangle(h, wa, wb, angle = INDEP_TRAP_ANGLE + totalTurn, basepoint = bp, alignment = align).also { it.turn = totalTurn }
                     }
                     val rect = if (pObj == null) indep()
                     else Rectangle(h, wa, wb, nodeA = pObj, side = side, alignment = align)
@@ -714,7 +717,7 @@ object CsvCodec {
             if (figure.isRectangle) {
                 if (obj is Rectangle) {
                     val number = row.chunks.getOrNull(1)?.toIntOrNull() ?: obj.mynumber
-                    rowForRectangle(obj, number)
+                    rowForRectangle(obj, number, listAngle ?: original.listAngle ?: 0f)
                 } else {
                     row
                 }
@@ -755,7 +758,7 @@ object CsvCodec {
         )
     }
 
-    private fun rowForRectangle(mr: Rectangle, number: Int): CsvRow {
+    private fun rowForRectangle(mr: Rectangle, number: Int, listAngle: Float = 0f): CsvRow {
         val sf = mr.dimScale.toDouble()
         val rawH = if (sf > 0.0) mr.height / sf else mr.height
         val rawWA = if (sf > 0.0) mr.widthA / sf else mr.widthA
@@ -777,18 +780,20 @@ object CsvCodec {
         chunks.add("") // 13
         chunks.add("${mr.mycolor}") // 14
         // 15..25。19 は親の辺への寄せで、上底の寄せ (列7) と違う時だけ書く。20 は横腹でつながる時の自分の辺
-        // 23-24 は独立台形の原点オフセット (複数独立図形の配置用)。原点 (0,0) なら従来通り空欄
+        // 23-24 は独立台形の原点オフセット、25 は独立台形の個別回転角 (listAngle からの差分)
         val rawBp = if (mr.nodeA == null) {
-            val unrotated = if (mr.turn != 0.0) mr.basepoint.rotate(PointXY(0f, 0f), -mr.turn) else mr.basepoint
+            val unrotated = if (listAngle != 0f) mr.basepoint.rotate(PointXY(0f, 0f), -listAngle.toDouble()) else mr.basepoint
             val bx = if (sf > 0.0) unrotated.x / sf else unrotated.x
             val by = if (sf > 0.0) unrotated.y / sf else unrotated.y
             if (kotlin.math.abs(bx) > 1e-4 || kotlin.math.abs(by) > 1e-4) PointXY(bx.toFloat(), by.toFloat()) else null
         } else null
+        val ownTurn = if (mr.nodeA == null) (mr.turn - listAngle.toDouble()).takeIf { kotlin.math.abs(it) > 1e-4 } else null
         for (i in 15..25) chunks.add(when {
             i == 19 && mr.cParam_.lcr != mr.alignment -> "${mr.cParam_.lcr}"
             i == 20 && mr.ownSide != 0 -> "${mr.ownSide}"
             i == 23 && rawBp != null -> "${rawBp.x}"
             i == 24 && rawBp != null -> "${rawBp.y}"
+            i == 25 && ownTurn != null -> "$ownTurn"
             else -> ""
         })
         

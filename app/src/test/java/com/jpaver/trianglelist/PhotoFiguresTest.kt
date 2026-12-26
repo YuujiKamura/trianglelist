@@ -245,6 +245,15 @@ class PhotoFiguresTest {
             paste(answer)
             composeRule.onNodeWithTag("photo_figure_combine_all").assertIsDisplayed()
             composeRule.onNodeWithText("全 2 図を 1 枚にまとめる").assertIsDisplayed()
+            composeRule.onNodeWithTag("photo_figure_rotate").assertIsDisplayed()
+            composeRule.onNodeWithTag("combine_dir_LEFT_TO_RIGHT").assertIsDisplayed()
+            composeRule.onNodeWithTag("combine_dir_RIGHT_TO_LEFT").assertIsDisplayed()
+            // 図1の向きを 90° 回転し、並べ方向を右→左に切替
+            composeRule.onNodeWithTag("photo_figure_rotate").performClick()
+            settle()
+            assertEquals(90, state.rotationOf(1))
+            composeRule.onNodeWithTag("combine_dir_RIGHT_TO_LEFT").performClick()
+            settle()
             save("photo-figures-combine.png")
 
             press("全 2 図を 1 枚にまとめる")

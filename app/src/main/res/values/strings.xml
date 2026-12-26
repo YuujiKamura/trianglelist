@@ -279,5 +279,10 @@
     <string name="photo_import_discard_yes">捨てる</string>
     <string name="photo_import_figures_left">残りの図は %1$d つです。「写真から作る」を開くと続きから出ます</string>
     <string name="photo_import_combine_all">全 %1$d 図を 1 枚にまとめる</string>
+    <string name="photo_import_rotate_figure">向き %1$d° ↻</string>
+    <string name="photo_import_dir_lr">左→右</string>
+    <string name="photo_import_dir_rl">右→左</string>
+    <string name="photo_import_dir_tb">上→下</string>
+    <string name="photo_import_dir_bt">下→上</string>
     <string name="deduction_tap_position_first">図面をタップして配置位置を指定してください</string>
 </resources>

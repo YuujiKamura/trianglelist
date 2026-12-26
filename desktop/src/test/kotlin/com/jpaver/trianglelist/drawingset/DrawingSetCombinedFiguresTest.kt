@@ -30,7 +30,15 @@ class DrawingSetCombinedFiguresTest {
         val figures = SketchText.parseFigures(answer, projectName = "舗装補修工事", routeName = "サンプル路線", contractor = "サンプル建設")
         assertEquals(3, figures.size)
 
-        val combined = SketchText.combineFigures(figures, projectName = "舗装補修工事", routeName = "サンプル路線", contractor = "サンプル建設")
+        // 若番 (三角=1,2) が左、箇所A (台形=3,5) が中、箇所C (台形=4,6) が右。図2(三角)は180°反転して測点正立、図3(台形)は90°横向き
+        val combined = SketchText.combineFigures(
+            figures = figures,
+            projectName = "舗装補修工事",
+            routeName = "サンプル路線",
+            contractor = "サンプル建設",
+            direction = com.jpaver.trianglelist.datamanager.CombineDirection.LEFT_TO_RIGHT,
+            rotations = mapOf(2 to 180, 3 to 90),
+        )
         assertTrue(combined.canReplace, "issues: ${combined.issues}")
 
         val outDir = File("build/reports/combined-preview").apply { mkdirs() }

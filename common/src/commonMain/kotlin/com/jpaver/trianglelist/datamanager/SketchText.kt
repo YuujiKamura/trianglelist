@@ -28,6 +28,14 @@ data class SketchParseResult(
     val canReplace: Boolean get() = triangleCount + rectangleCount > 0 && !hasErrors
 }
 
+/** 複数図を 1 枚にまとめる時の並べ方向。既定は若番が左から並ぶ [LEFT_TO_RIGHT]。 */
+enum class CombineDirection {
+    LEFT_TO_RIGHT,
+    RIGHT_TO_LEFT,
+    TOP_TO_BOTTOM,
+    BOTTOM_TO_TOP,
+}
+
 /**
  * 1 枚の写真に描いてあった、互いにつながっていない図の 1 つ。[no] は答えの中の順番 (1 から)。
  * [routeName] は路線名にする名前。同じ名前の図が並ぶ時は番号が付く。今の路線名のままでよければ空。
@@ -179,7 +187,9 @@ object SketchText {
 
     /**
      * 複数の独立した図を重ならないように整列配置し、1 つの図面 CSV にまとめる。
-     * 各図の外接矩形を実寸で計算し、横並び（幅が長すぎる場合は複数段に折り返し）でオフセットする。
+     * [direction] で全体の並べ方向（既定: 若番が左から並ぶ [CombineDirection.LEFT_TO_RIGHT]）、
+     * [rotations] で各図 ([SketchFigure.no] -> 回転角・度) の個別向きを指定できる。
+     * 混在時は採番順（三角形一覧→台形）に合わせて並べるため、若番が先頭側に揃う。
      */
     fun combineFigures(
         figures: List<SketchFigure>,
@@ -187,16 +197,25 @@ object SketchText {
         routeName: String = "",
         contractor: String = "",
         drawingNumber: String = "1/1",
+        direction: CombineDirection = CombineDirection.LEFT_TO_RIGHT,
+        rotations: Map<Int, Int> = emptyMap(),
     ): SketchParseResult {
         val usable = figures.filter { it.result.canReplace }
         if (usable.isEmpty()) {
             return SketchParseResult("", 0, 0.0, figures.flatMap { it.result.issues }.distinctBy { it.severity to it.message })
         }
-        if (usable.size == 1) return usable.first().result
+        if (usable.size == 1) {
+            val single = usable.first()
+            val turn = normalizeTurn(rotations[single.no] ?: 0)
+            if (turn == 0) return single.result
+            val doc = applyFigureRotation(CsvCodec.parse(single.result.csvText), turn)
+            return single.result.copy(csvText = CsvCodec.serialize(doc))
+        }
 
         data class MeasuredFigure(
             val figure: SketchFigure,
             val doc: CsvCodec.CsvDoc,
+            val startsWithTriangle: Boolean,
             val minX: Double,
             val maxX: Double,
             val minY: Double,
@@ -206,45 +225,63 @@ object SketchText {
             val height: Double get() = (maxY - minY).coerceAtLeast(0.5)
         }
 
-        val measured = usable.mapNotNull { fig ->
-            val doc = CsvCodec.parse(fig.result.csvText)
+        val measuredRaw = usable.mapNotNull { fig ->
+            val turn = normalizeTurn(rotations[fig.no] ?: 0)
+            val doc = applyFigureRotation(CsvCodec.parse(fig.result.csvText), turn)
             val list = CsvCodec.build(doc)
             val shapes = (1..list.size()).map { list.getBy(it) } + MixedShapes.of(doc, list).all
             val pts = shapes.flatMap { it.vertices() }
+            val startsWithTriangle = doc.figureRows.firstOrNull()?.chunks?.firstOrNull() != "Rectangle"
             if (pts.isEmpty()) null
             else MeasuredFigure(
                 figure = fig,
                 doc = doc,
+                startsWithTriangle = startsWithTriangle,
                 minX = pts.minOf { it.x.toDouble() },
                 maxX = pts.maxOf { it.x.toDouble() },
                 minY = pts.minOf { it.y.toDouble() },
                 maxY = pts.maxOf { it.y.toDouble() },
             )
         }
-        if (measured.isEmpty()) {
+        if (measuredRaw.isEmpty()) {
             return SketchParseResult("", 0, 0.0, usable.flatMap { it.result.issues }.distinctBy { it.severity to it.message })
         }
-        if (measured.size == 1) return measured.first().figure.result
+        if (measuredRaw.size == 1) return measuredRaw.first().figure.result
+
+        // 採番順 (TriangleList 先行 -> MixedShapes 後続) に合わせて並べることで、常に若番が先頭に来る
+        val measured = measuredRaw.sortedBy { if (it.startsWithTriangle) 0 else 1 }
 
         val spans = measured.map { maxOf(it.width, it.height) }.sorted()
         val medianSpan = spans[spans.size / 2]
         val gap = (medianSpan * 0.25).coerceIn(2.0, 6.0)
-        val totalWidth = measured.sumOf { it.width } + gap * (measured.size - 1)
-        val avgHeight = measured.sumOf { it.height } / measured.size
-        // 横長になりすぎる時だけ複数段に折り返す (3図まで基本1列、それ以上も縦横比で自動折り返し)
-        val maxRowWidth = if (measured.size >= 4 && totalWidth > avgHeight * 3.5) {
-            val cols = kotlin.math.ceil(kotlin.math.sqrt(measured.size.toDouble())).toInt().coerceAtLeast(2)
-            (totalWidth / cols * 1.35).coerceAtLeast(measured.maxOf { it.width })
+
+        val horizontal = direction == CombineDirection.LEFT_TO_RIGHT || direction == CombineDirection.RIGHT_TO_LEFT
+        val totalPrimary = measured.sumOf { if (horizontal) it.width else it.height } + gap * (measured.size - 1)
+        val avgSecondary = measured.sumOf { if (horizontal) it.height else it.width } / measured.size
+        // 横長・縦長になりすぎる時だけ複数段・複数列に折り返す
+        val maxLineSpan = if (measured.size >= 4 && totalPrimary > avgSecondary * 3.5) {
+            val lines = kotlin.math.ceil(kotlin.math.sqrt(measured.size.toDouble())).toInt().coerceAtLeast(2)
+            val maxItem = measured.maxOf { if (horizontal) it.width else it.height }
+            (totalPrimary / lines * 1.35).coerceAtLeast(maxItem)
         } else {
             Double.POSITIVE_INFINITY
         }
 
         val combinedRows = mutableListOf<CsvCodec.CsvRow>()
         var rowOffset = 0
-        var cursorX = measured.first().minX
-        var rowTopY = measured.first().maxY
-        var rowMaxHeight = 0.0
-        var colInRow = 0
+        val first = measured.first()
+        var cursorX = when (direction) {
+            CombineDirection.LEFT_TO_RIGHT -> first.minX
+            CombineDirection.RIGHT_TO_LEFT -> first.maxX
+            else -> first.minX
+        }
+        var cursorY = when (direction) {
+            CombineDirection.TOP_TO_BOTTOM -> first.maxY
+            CombineDirection.BOTTOM_TO_TOP -> first.minY
+            else -> first.maxY
+        }
+        var lineSecondaryMax = 0.0
+        var countInLine = 0
 
         for ((index, m) in measured.withIndex()) {
             val dx: Double
@@ -252,22 +289,77 @@ object SketchText {
             if (index == 0) {
                 dx = 0.0
                 dy = 0.0
-                cursorX = m.maxX + gap
-                rowMaxHeight = m.height
-                colInRow = 1
-            } else {
-                val wouldExceed = colInRow > 0 && (cursorX - measured.first().minX + m.width) > maxRowWidth
-                if (wouldExceed) {
-                    cursorX = measured.first().minX
-                    rowTopY -= rowMaxHeight + gap
-                    rowMaxHeight = 0.0
-                    colInRow = 0
+                when (direction) {
+                    CombineDirection.LEFT_TO_RIGHT -> {
+                        cursorX = m.maxX + gap
+                        lineSecondaryMax = m.height
+                    }
+                    CombineDirection.RIGHT_TO_LEFT -> {
+                        cursorX = m.minX - gap
+                        lineSecondaryMax = m.height
+                    }
+                    CombineDirection.TOP_TO_BOTTOM -> {
+                        cursorY = m.minY - gap
+                        lineSecondaryMax = m.width
+                    }
+                    CombineDirection.BOTTOM_TO_TOP -> {
+                        cursorY = m.maxY + gap
+                        lineSecondaryMax = m.width
+                    }
                 }
-                dx = cursorX - m.minX
-                dy = rowTopY - m.maxY
-                cursorX += m.width + gap
-                rowMaxHeight = maxOf(rowMaxHeight, m.height)
-                colInRow++
+                countInLine = 1
+            } else {
+                when (direction) {
+                    CombineDirection.LEFT_TO_RIGHT -> {
+                        if (countInLine > 0 && (cursorX - first.minX + m.width) > maxLineSpan) {
+                            cursorX = first.minX
+                            cursorY -= lineSecondaryMax + gap
+                            lineSecondaryMax = 0.0
+                            countInLine = 0
+                        }
+                        dx = cursorX - m.minX
+                        dy = cursorY - m.maxY
+                        cursorX += m.width + gap
+                        lineSecondaryMax = maxOf(lineSecondaryMax, m.height)
+                    }
+                    CombineDirection.RIGHT_TO_LEFT -> {
+                        if (countInLine > 0 && (first.maxX - cursorX + m.width) > maxLineSpan) {
+                            cursorX = first.maxX
+                            cursorY -= lineSecondaryMax + gap
+                            lineSecondaryMax = 0.0
+                            countInLine = 0
+                        }
+                        dx = cursorX - m.maxX
+                        dy = cursorY - m.maxY
+                        cursorX -= m.width + gap
+                        lineSecondaryMax = maxOf(lineSecondaryMax, m.height)
+                    }
+                    CombineDirection.TOP_TO_BOTTOM -> {
+                        if (countInLine > 0 && (first.maxY - cursorY + m.height) > maxLineSpan) {
+                            cursorY = first.maxY
+                            cursorX += lineSecondaryMax + gap
+                            lineSecondaryMax = 0.0
+                            countInLine = 0
+                        }
+                        dx = cursorX - m.minX
+                        dy = cursorY - m.maxY
+                        cursorY -= m.height + gap
+                        lineSecondaryMax = maxOf(lineSecondaryMax, m.width)
+                    }
+                    CombineDirection.BOTTOM_TO_TOP -> {
+                        if (countInLine > 0 && (cursorY - first.minY + m.height) > maxLineSpan) {
+                            cursorY = first.minY
+                            cursorX += lineSecondaryMax + gap
+                            lineSecondaryMax = 0.0
+                            countInLine = 0
+                        }
+                        dx = cursorX - m.minX
+                        dy = cursorY - m.minY
+                        cursorY += m.height + gap
+                        lineSecondaryMax = maxOf(lineSecondaryMax, m.width)
+                    }
+                }
+                countInLine++
             }
 
             var appliedLabel = false
@@ -328,6 +420,27 @@ object SketchText {
             issues = allIssues,
             rectangleCount = usable.sumOf { it.result.rectangleCount },
         )
+    }
+
+    private fun normalizeTurn(deg: Int): Int = ((deg % 360) + 360) % 360
+
+    /** 単一図の独立ルート行に個別回転角 (列 25) を適用する。 */
+    fun applyFigureRotation(doc: CsvCodec.CsvDoc, turnDegrees: Int): CsvCodec.CsvDoc {
+        val turn = normalizeTurn(turnDegrees)
+        if (turn == 0) return doc
+        val listAngle = (doc.listAngle ?: 0f).toDouble()
+        val updatedRows = doc.figureRows.map { row ->
+            val chunks = row.chunks.toMutableList()
+            val isRect = chunks.firstOrNull() == "Rectangle"
+            val parentCol = if (isRect) 5 else 4
+            val parentNum = chunks.getOrNull(parentCol)?.toIntOrNull() ?: -1
+            if (parentNum >= 1) return@map row
+            while (chunks.size <= 25) chunks.add("")
+            val baseVal = chunks[25].toDoubleOrNull() ?: if (isRect) 0.0 else (listAngle - 180.0)
+            chunks[25] = fmt(baseVal + turn)
+            CsvCodec.CsvRow(chunks)
+        }
+        return doc.copy(figureRows = updatedRows)
     }
 
     /** `図,<番号>,<名前>` の名前。書いてあるままにする (数字用の置き換えを掛けると「センター」の「ー」が「-」になる)。 */

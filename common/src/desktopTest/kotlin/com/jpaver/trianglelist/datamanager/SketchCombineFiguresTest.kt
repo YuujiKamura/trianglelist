@@ -108,12 +108,14 @@ class SketchCombineFiguresTest {
         val shapes = (1..mixed.size()).map { mixed.get(it) }
         assertEquals(5, shapes.size)
 
-        val g1 = boxOf(shapes.subList(0, 2))
-        val g2 = boxOf(shapes.subList(2, 3))
+        // 若番順 (TriangleList 先行) で並ぶため: [0]=図2(三角1), [1..2]=図1(台形+三角), [3..4]=図3(台形+三角)
+        val g1 = boxOf(shapes.subList(0, 1))
+        val g2 = boxOf(shapes.subList(1, 3))
         val g3 = boxOf(shapes.subList(3, 5))
         assertFalse(g1.overlaps(g2), "g1=$g1 overlaps g2=$g2")
         assertFalse(g2.overlaps(g3), "g2=$g2 overlaps g3=$g3")
         assertFalse(g1.overlaps(g3), "g1=$g1 overlaps g3=$g3")
+        assertTrue(g1.maxX < g2.minX && g2.maxX < g3.minX, "young number should be on the left: g1=$g1, g2=$g2, g3=$g3")
 
         val actualArea = shapes.sumOf { it.getArea().toDouble() }
         assertEquals(expectedArea, actualArea, 0.05)
@@ -130,8 +132,8 @@ class SketchCombineFiguresTest {
         val rotList = CsvCodec.build(rotDoc)
         val rotMixed = CsvCodec.buildMixed(rotDoc, rotList, 1f)
         val rotShapes = (1..rotMixed.size()).map { rotMixed.get(it) }
-        val rg1 = boxOf(rotShapes.subList(0, 2))
-        val rg2 = boxOf(rotShapes.subList(2, 3))
+        val rg1 = boxOf(rotShapes.subList(0, 1))
+        val rg2 = boxOf(rotShapes.subList(1, 3))
         val rg3 = boxOf(rotShapes.subList(3, 5))
         assertFalse(rg1.overlaps(rg2), "rotated g1=$rg1 overlaps g2=$rg2")
         assertFalse(rg2.overlaps(rg3), "rotated g2=$rg2 overlaps g3=$rg3")
@@ -167,5 +169,68 @@ class SketchCombineFiguresTest {
         val distinctYs = boxes.map { kotlin.math.round(it.maxY * 10.0) / 10.0 }.distinct()
         assertTrue(distinctYs.size >= 2, "expected multiple rows, got Y bands: $distinctYs")
         assertTrue(abs(combined.totalArea - shapes.sumOf { it.getArea().toDouble() }) < 0.05)
+    }
+
+    @Test
+    fun supportsAllFourDirectionsAndPerFigureRotation() {
+        val answer = """
+            ```
+            図,1,帯A
+            四角,1,4.0,10.0,4.0,-,-,-,-
+            図,2,三角B
+            三角,1,6.0,5.0,4.5,-,-,-
+            ```
+        """.trimIndent()
+        val figures = SketchText.parseFigures(answer, routeName = "方向テスト")
+        assertEquals(2, figures.size)
+
+        // 既定 (LEFT_TO_RIGHT): 若番 (三角形=1番) が左、台形 (=2番) が右に並ぶ
+        val lr = SketchText.combineFigures(figures, direction = CombineDirection.LEFT_TO_RIGHT)
+        val lrShapes = allShapes(lr.csvText)
+        val triBoxLr = boxOf(listOf(lrShapes[0]))
+        val rectBoxLr = boxOf(listOf(lrShapes[1]))
+        assertTrue(triBoxLr.maxX < rectBoxLr.minX, "LEFT_TO_RIGHT: young number(tri) must be left of rect")
+
+        // RIGHT_TO_LEFT: 若番 (三角形) が右、台形が左に並ぶ
+        val rl = SketchText.combineFigures(figures, direction = CombineDirection.RIGHT_TO_LEFT)
+        val rlShapes = allShapes(rl.csvText)
+        val triBoxRl = boxOf(listOf(rlShapes[0]))
+        val rectBoxRl = boxOf(listOf(rlShapes[1]))
+        assertTrue(rectBoxRl.maxX < triBoxRl.minX, "RIGHT_TO_LEFT: young number(tri) must be right of rect")
+
+        // TOP_TO_BOTTOM: 若番が上、次が下
+        val tb = SketchText.combineFigures(figures, direction = CombineDirection.TOP_TO_BOTTOM)
+        val tbShapes = allShapes(tb.csvText)
+        assertTrue(boxOf(listOf(tbShapes[1])).maxY < boxOf(listOf(tbShapes[0])).minY, "TOP_TO_BOTTOM: second must be below first")
+
+        // BOTTOM_TO_TOP: 若番が下、次が上
+        val bt = SketchText.combineFigures(figures, direction = CombineDirection.BOTTOM_TO_TOP)
+        val btShapes = allShapes(bt.csvText)
+        assertTrue(boxOf(listOf(btShapes[0])).maxY < boxOf(listOf(btShapes[1])).minY, "BOTTOM_TO_TOP: second must be above first")
+
+        // 切り身ごとの個別回転 (図1の縦長台形を 90° 横倒し、図2の三角形を 180° 反転)
+        val rotated = SketchText.combineFigures(
+            figures = figures,
+            direction = CombineDirection.LEFT_TO_RIGHT,
+            rotations = mapOf(1 to 90, 2 to 180),
+        )
+        val doc = CsvCodec.parse(rotated.csvText)
+        val list = CsvCodec.build(doc)
+        val mixed = CsvCodec.buildMixed(doc, list, 1f)
+        val rotShapes = (1..mixed.size()).map { mixed.get(it) }
+        val rotTriBox = boxOf(listOf(rotShapes[0]))
+        val rotRectBox = boxOf(listOf(rotShapes[1]))
+        assertFalse(rotTriBox.overlaps(rotRectBox), "rotated shapes must not overlap")
+        // 縦長 (幅4 x 高10) の台形が 90° 回転して横長 (幅10 x 高4) になっていること
+        val rectWidth = rotRectBox.maxX - rotRectBox.minX
+        val rectHeight = rotRectBox.maxY - rotRectBox.minY
+        assertTrue(rectWidth > rectHeight + 4.0, "rotated trapezoid should be landscape: w=$rectWidth, h=$rectHeight")
+
+        // bakeMixed 往復後も回転と位置が保持される
+        val baked = CsvCodec.serialize(CsvCodec.bakeMixed(mixed, doc, list.angle, list.scale))
+        val reloaded = allShapes(baked)
+        val reloadedRect = boxOf(listOf(reloaded[1]))
+        assertEquals(rotRectBox.minX, reloadedRect.minX, 0.05)
+        assertEquals(rotRectBox.maxX - rotRectBox.minX, reloadedRect.maxX - reloadedRect.minX, 0.05)
     }
 }

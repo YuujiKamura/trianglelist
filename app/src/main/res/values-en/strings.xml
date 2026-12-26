@@ -145,5 +145,10 @@
     <string name="photo_import_discard_yes">Discard</string>
     <string name="photo_import_figures_left">%1$d drawings left. Open Create from Photo to continue</string>
     <string name="photo_import_combine_all">Combine all %1$d into one drawing</string>
+    <string name="photo_import_rotate_figure">Turn %1$d° ↻</string>
+    <string name="photo_import_dir_lr">L→R</string>
+    <string name="photo_import_dir_rl">R→L</string>
+    <string name="photo_import_dir_tb">T→B</string>
+    <string name="photo_import_dir_bt">B→T</string>
     <string name="deduction_tap_position_first">Tap the drawing to set the position first</string>
 </resources>
