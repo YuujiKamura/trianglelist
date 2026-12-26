@@ -20,6 +20,8 @@ open class CycleShape() {
     open var parentnumber = -1 // 0:root, -1:independent
     open var connectionSide = -1 // 0:not use, 1:B, 2:C, 3:D...
     open var name = ""
+    /** 複数独立図形を 1 枚にまとめた時の、切り身ごとの見出し（路線名・箇所名）。 */
+    open var groupTitle = ""
     open var mycolor = 4
     open var isColored = false
     open var isFloating = false

@@ -440,7 +440,9 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
             val figures = triangles.flatMap { buildTriangleHatchPrims(it) } + traps_.flatMap { buildRectangleHatchPrims(it) } +
                 triangles.flatMap { buildTrianglePrims(it) } +
                 traps_.flatMapIndexed { i, rect -> buildRectanglePrims(rect, number(i)) }
-            return figures.map { it.place(twist, origin).fromPaperAlignment(twist) } + mixedFlags(deductions, twist)
+            return figures.map { it.place(twist, origin).fromPaperAlignment(twist) } +
+                mixedFlags(deductions, twist) +
+                buildGroupTitlePrims(triangles + traps_, twist)
         } finally {
             viewRight = previous
         }
@@ -968,7 +970,8 @@ class DxfFileWriter(override var trilist_: TriangleList = TriangleList(),
                     else {
                         // 単一図の寸法は保存時に確定した配置をそのまま転写する。
                         val ink = triangles.flatMap { buildTriangleHatchPrims(it) } +
-                            triangles.flatMap { buildTrianglePrims(it) }
+                            triangles.flatMap { buildTrianglePrims(it) } +
+                            buildGroupTitlePrims(triangles, band.twistAngleDeg)
                         drawScene(ink.map { it.place(band.twistAngleDeg, offset) })
                         val moved = deductions.clone()
                         moved.move(offset)

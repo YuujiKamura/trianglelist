@@ -54,5 +54,10 @@ class DrawingSetCombinedFiguresTest {
         assertTrue(summary.outputs.any { it.extension == "xlsx" })
         assertTrue(summary.outputs.any { it.extension == "pdf" })
         assertTrue(summary.outputs.any { it.extension == "png" })
+
+        val dxfText = summary.outputs.first { it.extension == "dxf" }.readText(java.nio.charset.Charset.forName("MS932"))
+        assertTrue(dxfText.contains("箇所B  A=19.56"), "DXF must contain 箇所B subtotal 19.56")
+        assertTrue(dxfText.contains("箇所A  A=47.25"), "DXF must contain 箇所A subtotal 47.25")
+        assertTrue(dxfText.contains("箇所C  A=37.47"), "DXF must contain 箇所C subtotal 37.47")
     }
 }

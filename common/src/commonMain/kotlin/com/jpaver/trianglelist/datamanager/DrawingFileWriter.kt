@@ -525,6 +525,55 @@ open class DrawingFileWriter {
         for (t in trapTris) {
             writeTriangle(t)
         }
+        drawScene(buildGroupTitlePrims(trilistNumbered.trilist + traps + trapTris))
+    }
+
+    /**
+     * 複数独立図形を 1 枚にまとめた時の、切り身ごとの見出し（路線名＋小計面積）を描く。
+     * 各切り身の上側中央に水平・正立で配置する。単一図（groupTitle がすべて空）の時は空リストを返す。
+     */
+    protected fun buildGroupTitlePrims(shapes: List<CycleShape>, twist: Double = 0.0): List<DrawPrim> {
+        if (shapes.none { it.groupTitle.isNotBlank() }) return emptyList()
+        val byNumber = shapes.associateBy { it.mynumber }
+        val inShapes = shapes.toHashSet()
+        fun rootOf(s: CycleShape): CycleShape {
+            var cur = s
+            val seen = HashSet<CycleShape>()
+            while (seen.add(cur)) {
+                val p: CycleShape? = when (cur) {
+                    is Triangle -> cur.nodeA?.takeIf { it in inShapes }
+                        ?: cur.node.a?.takeIf { it in inShapes }
+                        ?: cur.parentnumber.takeIf { it >= 1 && cur.connectionSide < 9 }?.let { byNumber[it] }
+                    is Rectangle -> cur.nodeA?.takeIf { it in inShapes }
+                        ?: cur.node.a?.takeIf { it in inShapes }
+                        ?: cur.parentnumber.takeIf { it >= 1 }?.let { byNumber[it] }
+                    else -> null
+                }
+                if (p == null || p === cur) break
+                cur = p
+            }
+            return cur
+        }
+        val groups = linkedMapOf<CycleShape, MutableList<CycleShape>>()
+        for (s in shapes) groups.getOrPut(rootOf(s)) { mutableListOf() }.add(s)
+
+        val origin = com.example.trilib.PointXY(0.0, 0.0)
+        val titleHeight = textscale_ * 1.4f
+        val gap = textscale_ * 1.2
+        val out = mutableListOf<DrawPrim>()
+        for (group in groups.values) {
+            val title = group.firstNotNullOfOrNull { it.groupTitle.takeIf(String::isNotBlank) } ?: continue
+            val pts = group.flatMap { it.vertices() }.map { if (twist != 0.0) it.rotate(origin, twist) else it }
+            if (pts.isEmpty()) continue
+            val cx = (pts.minOf { it.x } + pts.maxOf { it.x }) * 0.5
+            val topY = pts.maxOf { it.y } + gap
+            val areaCent = kotlin.math.round(group.sumOf { it.getArea().toDouble() } * 100.0).toLong()
+            val areaStr = "${areaCent / 100}.${(kotlin.math.abs(areaCent) % 100).toString().padStart(2, '0')}"
+            val label = "$title  A=${areaStr}㎡"
+            val pos = com.example.trilib.PointXY(cx, topY).let { if (twist != 0.0) it.rotate(origin, -twist) else it }
+            out += DrawPrim.Text(label, pos, WHITE, titleHeight, 1, 1, -twist, 1f)
+        }
+        return out
     }
 
     /** 改行付きテキスト (題字の工事名) を DrawPrim.Text 群に展開 (旧 writeTextWithKaigyou/splitAndWriteText の純粋版)

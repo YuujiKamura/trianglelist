@@ -143,7 +143,7 @@ object DrawingSet {
             issues += IssueOut("ERROR", 0, "図形が1つもない")
         }
 
-        val metadata = setOf("koujiname", "rosenname", "gyousyaname", "zumennum", "ListAngle", "ListScale", "TextSize", "TextSizeMm")
+        val metadata = setOf("koujiname", "rosenname", "gyousyaname", "zumennum", "ListAngle", "ListScale", "TextSize", "TextSizeMm", "GroupTitle")
         csvText.lineSequence().forEachIndexed { index, line ->
             val fields = line.split(",").map { it.trim() }
             val key = fields.first()

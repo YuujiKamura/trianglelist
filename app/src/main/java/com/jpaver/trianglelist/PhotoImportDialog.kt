@@ -361,7 +361,7 @@ internal fun MainActivity.replaceDrawingFromSketch(csvText: String, route: Strin
     zumennum = savedNumber
 
     // 図形の行だけを入れ替える。文字の大きさなどの指定は今の図面のまま
-    currentDoc = docBackup.copy(figureRows = doc.figureRows, listAngle = doc.listAngle, dedRows = emptyList())
+    currentDoc = docBackup.copy(figureRows = doc.figureRows, listAngle = doc.listAngle, dedRows = emptyList(), groupTitles = doc.groupTitles)
     setEditLists(newList, DeductionList())
     trilistUndo = undoBackup
     docUndo = docBackup

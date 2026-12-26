@@ -169,6 +169,13 @@ class SketchCombineFiguresTest {
         val distinctYs = boxes.map { kotlin.math.round(it.maxY * 10.0) / 10.0 }.distinct()
         assertTrue(distinctYs.size >= 2, "expected multiple rows, got Y bands: $distinctYs")
         assertTrue(abs(combined.totalArea - shapes.sumOf { it.getArea().toDouble() }) < 0.05)
+
+        // 名前・路線名ともに空の時は "図1", "図2" へフォールバックする
+        val unnamed = SketchText.combineFigures(
+            SketchText.parseFigures("```\n図,1,-\n三角,1,6,5,4,-,-,-\n図,2,-\n三角,1,5,4,3,-,-,-\n```"),
+        )
+        val unnamedDoc = CsvCodec.parse(unnamed.csvText)
+        assertEquals(mapOf(1 to "図1", 2 to "図2"), unnamedDoc.groupTitles)
     }
 
     @Test

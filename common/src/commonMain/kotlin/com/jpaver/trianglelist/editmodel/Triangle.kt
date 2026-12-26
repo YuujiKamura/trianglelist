@@ -60,6 +60,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
             b.angleAB = angleAB
             b.angleBC = angleBC
             b.name = name
+            b.groupTitle = groupTitle
             b.mynumber = mynumber
             b.connectionSide = connectionSide
             b.parentnumber = parentnumber
@@ -82,6 +83,7 @@ class Triangle : CycleShape, Cloneable<Triangle> {
             b.nodeA = nodeA
             b.nodeB = nodeB
             b.nodeC = nodeC
+            b.node.a = node.a
             b.childSide_ = childSide_
             b.mycolor = mycolor
             b.connectionLCR_ = connectionLCR_

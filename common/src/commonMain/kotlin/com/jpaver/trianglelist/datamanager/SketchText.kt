@@ -268,6 +268,7 @@ object SketchText {
         }
 
         val combinedRows = mutableListOf<CsvCodec.CsvRow>()
+        val groupTitles = linkedMapOf<Int, String>()
         var rowOffset = 0
         val first = measured.first()
         var cursorX = when (direction) {
@@ -362,14 +363,13 @@ object SketchText {
                 countInLine++
             }
 
-            var appliedLabel = false
-            val figLabel = m.figure.name.ifEmpty { m.figure.routeName }
-            for (row in m.doc.figureRows) {
+            var recordedTitle = false
+            val figLabel = m.figure.name.ifEmpty { m.figure.routeName }.ifEmpty { "図${index + 1}" }
+            for ((localIdx, row) in m.doc.figureRows.withIndex()) {
                 val chunks = row.chunks.toMutableList()
                 val isRect = chunks.firstOrNull() == "Rectangle"
                 val numCol = if (isRect) 1 else 0
                 val parentCol = if (isRect) 5 else 4
-                val nameCol = if (isRect) 10 else 6
 
                 chunks.getOrNull(numCol)?.toIntOrNull()?.let { n ->
                     chunks[numCol] = "${n + rowOffset}"
@@ -378,10 +378,9 @@ object SketchText {
                 if (parentNum >= 1) {
                     chunks[parentCol] = "${parentNum + rowOffset}"
                 } else {
-                    if (!appliedLabel && figLabel.isNotEmpty()) {
-                        while (chunks.size <= nameCol) chunks.add("")
-                        if (chunks[nameCol].isBlank()) chunks[nameCol] = figLabel
-                        appliedLabel = true
+                    if (!recordedTitle && figLabel.isNotEmpty()) {
+                        groupTitles[rowOffset + localIdx + 1] = figLabel
+                        recordedTitle = true
                     }
                     if (abs(dx) > 1e-4 || abs(dy) > 1e-4) {
                         while (chunks.size <= 24) chunks.add("")
@@ -410,6 +409,7 @@ object SketchText {
             listAngle = null,
             postLines = emptyList(),
             figureRows = combinedRows,
+            groupTitles = groupTitles,
         )
         val csv = CsvCodec.serialize(combinedDoc)
         val allIssues = usable.flatMap { it.result.issues }.distinctBy { it.severity to it.message }

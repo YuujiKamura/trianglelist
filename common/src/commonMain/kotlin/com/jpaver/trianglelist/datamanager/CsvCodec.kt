@@ -80,6 +80,8 @@ object CsvCodec {
         // 全図形行 (三角形 + 台形 + 台形子三角形) を CSV 出現順で保持する。種別は chunks[0] で判断。
         val figureRows: List<CsvRow> = emptyList(),
         val textSizeMm: Float? = null,
+        /** 複数独立図形を 1 枚にまとめた時の、切り身ごとの見出し (図形行の 1 始まり番号 -> 路線名・箇所名)。 */
+        val groupTitles: Map<Int, String> = emptyMap(),
     )
 
     /**
@@ -95,6 +97,7 @@ object CsvCodec {
         val postLines = mutableListOf<String>()
         val dedRows = mutableListOf<CsvRow>()
         val figureRows = mutableListOf<CsvRow>()
+        val groupTitles = linkedMapOf<Int, String>()
         var listAngle: Float? = null
         var textSize: Float? = null
         var textSizeMm: Float? = null
@@ -125,6 +128,12 @@ object CsvCodec {
                 dedRows.add(CsvRow(chunks))
                 continue
             }
+            if (chunks.firstOrNull() == "GroupTitle") {
+                val idx = chunks.getOrNull(1)?.toIntOrNull()
+                val title = chunks.getOrNull(2)?.trim().orEmpty()
+                if (idx != null && idx >= 1 && title.isNotEmpty()) groupTitles[idx] = title
+                continue
+            }
             if (chunks.firstOrNull() == "Rectangle") {
                 hasFigure = true
                 figureRows.add(CsvRow(chunks))
@@ -142,7 +151,7 @@ object CsvCodec {
             // どの行が一覧に入り、親がどの図形かは figures が決める。
             figureRows.add(CsvRow(chunks))
         }
-        return CsvDoc(preLines, listAngle, postLines, dedRows, textSize, listScale, figureRows, textSizeMm)
+        return CsvDoc(preLines, listAngle, postLines, dedRows, textSize, listScale, figureRows, textSizeMm, groupTitles)
     }
 
     fun serialize(doc: CsvDoc): String {
@@ -163,6 +172,9 @@ object CsvCodec {
         doc.textSizeMm?.let { sb.append("TextSizeMm, ").append(it).append('\n') }
         // アプリ writeCSV:2789-2797 と同じく末尾 (ListScale/TextSize の後) に書く
         doc.dedRows.forEach { sb.append(it.chunks.joinToString(",", transform = ::csvField)).append('\n') }
+        doc.groupTitles.forEach { (idx, title) ->
+            if (title.isNotBlank()) sb.append("GroupTitle, ").append(idx).append(", ").append(csvField(title)).append('\n')
+        }
         return sb.toString()
     }
 
@@ -314,7 +326,7 @@ object CsvCodec {
         // phase 1: 幾何構築 (CsvLoader.buildTriangle と同じ分岐)
         // 一覧に入る行だけを組む (台形と、台形から先の三角形は buildMixed() が扱う)
         val listLocal = (doc.listAngle ?: 0f) - 180f
-        for (figure in figures(doc)) {
+        for ((rowIdx, figure) in figures(doc).withIndex()) {
             if (figure.listNumber == null) continue
             val c = figure.row.chunks
             val (lengthA, lengthB, lengthC) = (1..3).map { c[it].toFloat() }
@@ -325,6 +337,7 @@ object CsvCodec {
                 val origin = independentOrigin(c)?.rotate(PointXY(0f, 0f), -ownLocal.toDouble()) ?: PointXY(0f, 0f)
                 Triangle(lengthA, lengthB, lengthC, origin, 180f)
             } else Triangle(trilist.getBy(parent.listNumber!!), connParam(c, conn, lengthA)!!, lengthB, lengthC)
+            doc.groupTitles[rowIdx + 1]?.let { tri.groupTitle = it }
             trilist.add(tri, true)
             tri.connectionSide = if (parent == null && conn >= 1) 0 else conn
             built.add(figure.row to tri)
@@ -358,10 +371,12 @@ object CsvCodec {
         val sf = if (scale > 0f) scale else 1f
         val built = mutableMapOf<Figure, CycleShape>()
 
-        for (figure in figures(doc)) {
+        for ((rowIdx, figure) in figures(doc).withIndex()) {
             if (!figure.drawn) continue
             val c = figure.row.chunks
+            val groupTitle = doc.groupTitles[rowIdx + 1]
             fun append(obj: CycleShape) {
+                if (groupTitle != null && obj.groupTitle.isBlank()) obj.groupTitle = groupTitle
                 mixed.add(obj)
                 built[figure] = obj
             }
@@ -696,6 +711,7 @@ object CsvCodec {
             trilist.scale,  // listScale
             newFigureRows,
             original.textSizeMm,
+            original.groupTitles,
         )
     }
 
@@ -733,6 +749,7 @@ object CsvCodec {
             original.preLines, listAngle ?: original.listAngle, original.postLines, original.dedRows,
             original.textSize, listScale ?: original.listScale, newFigureRows,
             original.textSizeMm,
+            original.groupTitles,
         )
     }
 
