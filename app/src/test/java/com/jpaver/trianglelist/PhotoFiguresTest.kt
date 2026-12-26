@@ -232,4 +232,39 @@ class PhotoFiguresTest {
             composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
         }
     }
+
+    /** 複数図がある時は「全 N 図を 1 枚にまとめる」で 1 つの図面へ重ならず配置できる。 */
+    @Test
+    fun combinesAllUsableFiguresIntoOneDrawing() {
+        ActivityScenario.launch(MainActivity::class.java).use { s ->
+            s.attach()
+            act.rosenname = "まとめ路線"
+            act.findViewById<EditText>(R.id.rosenname).setText("まとめ路線")
+            val before = area()
+            s.open()
+            paste(answer)
+            composeRule.onNodeWithTag("photo_figure_combine_all").assertIsDisplayed()
+            composeRule.onNodeWithText("全 2 図を 1 枚にまとめる").assertIsDisplayed()
+            save("photo-figures-combine.png")
+
+            press("全 2 図を 1 枚にまとめる")
+            answerAlert(DialogInterface.BUTTON_NEGATIVE)
+
+            // 図1 (台形2 + 三角1 = 139.92) + 図2 (三角2 = 15.92) が 1 図面に統合される
+            val expectedArea = (3.5f * 20 + 4f * 15 + 9.92f) + 15.92f
+            assertEquals(5, act.trianglelist.size() + act.mixedShapes().size)
+            assertEquals(expectedArea, area(), 0.05f)
+            assertTrue(act.photoImport!!.first.isShowing.not())
+
+            // 全図反映済みなのでキャッシュは消え、開き直すと最初から
+            s.open()
+            composeRule.onNodeWithText("カメラで撮影").assertIsEnabled()
+            act.photoImport!!.first.dismiss()
+
+            // Undo で元の図面に戻る
+            s.onActivity { it.fab_undo.performClick() }
+            settle()
+            assertEquals(before, area(), 0.01f)
+        }
+    }
 }

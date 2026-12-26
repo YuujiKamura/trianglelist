@@ -1107,6 +1107,7 @@ class MainActivity : AppCompatActivity() {
                 createNew()
             }
             REPLACE_WITH_FILE -> openDocumentPicker()
+            REPLACE_WITH_ALL_FIGURES -> showAllPhotoFigures()
             else -> if (replacement.startsWith(REPLACE_WITH_FIGURE)) {
                 showPhotoFigure(replacement.removePrefix(REPLACE_WITH_FIGURE).toInt())
             } else {
@@ -3507,6 +3508,7 @@ class MainActivity : AppCompatActivity() {
         internal const val REPLACE_WITH_FILE = "file"
         private const val REPLACE_WITH_RECEIVED = "received:"
         internal const val REPLACE_WITH_FIGURE = "figure:"
+        internal const val REPLACE_WITH_ALL_FIGURES = "figures:all"
     }
 
     private fun checkPermission() {

@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +80,7 @@ data class PhotoImportStrings(
     val figureLabel: (Int, Int) -> String = { i, n -> "図 $i / $n" },
     val figureApplied: String = "反映済み",
     val discard: String = "この図を捨てる",
+    val combineAll: (Int) -> String = { n -> "全 $n 図を 1 枚にまとめる" },
     val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n" },
     val zoomLabel: (Int) -> String = { "拡大率 $it%" },
 )
@@ -180,9 +182,11 @@ fun PhotoImportScreen(
     onStartOver: () -> Unit = state::startOver,
     onDiscard: () -> Unit = state::discardShown,
     onPreview: (PhotoFigure) -> Unit = {},
+    onCombineAll: (() -> Unit)? = null,
 ) {
     val figure = state.figure
     val res = figure?.result
+    val usableCount = state.figures.count { it.result.canReplace }
     LaunchedEffect(figure?.source) { if (figure != null && figure.no !in state.pages) onPreview(figure) }
     val canReplace = res?.canReplace == true
 
@@ -290,6 +294,16 @@ fun PhotoImportScreen(
 
             }
                 Spacer(modifier = Modifier.height(8.dp))
+
+                if (usableCount >= 2 && onCombineAll != null) {
+                    OutlinedButton(
+                        onClick = onCombineAll,
+                        modifier = Modifier.fillMaxWidth().testTag("photo_figure_combine_all"),
+                    ) {
+                        Text(strings.combineAll(usableCount), maxLines = 1)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

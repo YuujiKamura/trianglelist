@@ -59,6 +59,7 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
         figureLabel = { i, n -> getString(R.string.photo_import_figure, i, n) },
         figureApplied = getString(R.string.photo_import_figure_applied),
         discard = getString(R.string.photo_import_discard),
+        combineAll = { n -> getString(R.string.photo_import_combine_all, n) },
         pageLabel = { i, n ->
             if (n == 1) getString(R.string.paper_output_single_page) else getString(R.string.paper_output_page, i, n)
         },
@@ -109,6 +110,11 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
             lifecycleScope.launch {
                 val pages = photoFigurePages(figure)
                 if (dialog.isShowing) state.showPages(figure, pages)
+            }
+        },
+        onCombineAll = {
+            if (state.figures.count { it.result.canReplace } >= 2) {
+                replaceAfterAskingToSave(MainActivity.REPLACE_WITH_ALL_FIGURES)
             }
         },
     )
@@ -173,6 +179,25 @@ internal fun MainActivity.showPhotoFigure(no: Int) {
     keepPhotoFigures(state)
     photoImport?.first?.dismiss()
     if (state.left > 0) Toast.makeText(this, getString(R.string.photo_import_figures_left, state.left), Toast.LENGTH_LONG).show()
+}
+
+/** 使える図をすべて重ならないように整列配置し、1 つの図面として画面に出す。 */
+internal fun MainActivity.showAllPhotoFigures() {
+    val state = remainingPhotoFigures()
+    val usable = state.figures.filter { it.result.canReplace }
+    if (usable.size < 2) return
+    val combined = SketchText.combineFigures(
+        figures = usable.map { it.source },
+        projectName = koujiname,
+        routeName = state.route.ifEmpty { rosenname },
+        contractor = gyousyaname,
+        drawingNumber = zumennum,
+    )
+    if (!combined.canReplace) return
+    if (!replaceDrawingFromSketch(combined.csvText, state.route)) return
+    usable.forEach { state.markApplied(it.no) }
+    keepPhotoFigures(state)
+    photoImport?.first?.dismiss()
 }
 
 /** 図面出力と同じ紙面。まだ画面に出していない図なので、今の図面の紙面 (保持している 1 枚) には触らない。 */

@@ -17,9 +17,10 @@ fun createPhotoImportView(
     onStartOver: () -> Unit,
     onDiscard: () -> Unit,
     onPreview: (PhotoFigure) -> Unit,
+    onCombineAll: (() -> Unit)? = null,
 ): View = ComposeView(context).apply {
     setContent {
-        PhotoImportScreen(state, strings, onTakePhoto, onPickPhoto, onPasteAnswer, onReplace, onClose, onStartOver, onDiscard, onPreview)
+        PhotoImportScreen(state, strings, onTakePhoto, onPickPhoto, onPasteAnswer, onReplace, onClose, onStartOver, onDiscard, onPreview, onCombineAll)
     }
 }
 
