@@ -177,6 +177,159 @@ object SketchText {
         }
     }
 
+    /**
+     * 複数の独立した図を重ならないように整列配置し、1 つの図面 CSV にまとめる。
+     * 各図の外接矩形を実寸で計算し、横並び（幅が長すぎる場合は複数段に折り返し）でオフセットする。
+     */
+    fun combineFigures(
+        figures: List<SketchFigure>,
+        projectName: String = "",
+        routeName: String = "",
+        contractor: String = "",
+        drawingNumber: String = "1/1",
+    ): SketchParseResult {
+        val usable = figures.filter { it.result.canReplace }
+        if (usable.isEmpty()) {
+            return SketchParseResult("", 0, 0.0, figures.flatMap { it.result.issues }.distinctBy { it.severity to it.message })
+        }
+        if (usable.size == 1) return usable.first().result
+
+        data class MeasuredFigure(
+            val figure: SketchFigure,
+            val doc: CsvCodec.CsvDoc,
+            val minX: Double,
+            val maxX: Double,
+            val minY: Double,
+            val maxY: Double,
+        ) {
+            val width: Double get() = (maxX - minX).coerceAtLeast(0.5)
+            val height: Double get() = (maxY - minY).coerceAtLeast(0.5)
+        }
+
+        val measured = usable.mapNotNull { fig ->
+            val doc = CsvCodec.parse(fig.result.csvText)
+            val list = CsvCodec.build(doc)
+            val shapes = (1..list.size()).map { list.getBy(it) } + MixedShapes.of(doc, list).all
+            val pts = shapes.flatMap { it.vertices() }
+            if (pts.isEmpty()) null
+            else MeasuredFigure(
+                figure = fig,
+                doc = doc,
+                minX = pts.minOf { it.x.toDouble() },
+                maxX = pts.maxOf { it.x.toDouble() },
+                minY = pts.minOf { it.y.toDouble() },
+                maxY = pts.maxOf { it.y.toDouble() },
+            )
+        }
+        if (measured.isEmpty()) {
+            return SketchParseResult("", 0, 0.0, usable.flatMap { it.result.issues }.distinctBy { it.severity to it.message })
+        }
+        if (measured.size == 1) return measured.first().figure.result
+
+        val spans = measured.map { maxOf(it.width, it.height) }.sorted()
+        val medianSpan = spans[spans.size / 2]
+        val gap = (medianSpan * 0.25).coerceIn(2.0, 6.0)
+        val totalWidth = measured.sumOf { it.width } + gap * (measured.size - 1)
+        val avgHeight = measured.sumOf { it.height } / measured.size
+        // 横長になりすぎる時だけ複数段に折り返す (3図まで基本1列、それ以上も縦横比で自動折り返し)
+        val maxRowWidth = if (measured.size >= 4 && totalWidth > avgHeight * 3.5) {
+            val cols = kotlin.math.ceil(kotlin.math.sqrt(measured.size.toDouble())).toInt().coerceAtLeast(2)
+            (totalWidth / cols * 1.35).coerceAtLeast(measured.maxOf { it.width })
+        } else {
+            Double.POSITIVE_INFINITY
+        }
+
+        val combinedRows = mutableListOf<CsvCodec.CsvRow>()
+        var rowOffset = 0
+        var cursorX = measured.first().minX
+        var rowTopY = measured.first().maxY
+        var rowMaxHeight = 0.0
+        var colInRow = 0
+
+        for ((index, m) in measured.withIndex()) {
+            val dx: Double
+            val dy: Double
+            if (index == 0) {
+                dx = 0.0
+                dy = 0.0
+                cursorX = m.maxX + gap
+                rowMaxHeight = m.height
+                colInRow = 1
+            } else {
+                val wouldExceed = colInRow > 0 && (cursorX - measured.first().minX + m.width) > maxRowWidth
+                if (wouldExceed) {
+                    cursorX = measured.first().minX
+                    rowTopY -= rowMaxHeight + gap
+                    rowMaxHeight = 0.0
+                    colInRow = 0
+                }
+                dx = cursorX - m.minX
+                dy = rowTopY - m.maxY
+                cursorX += m.width + gap
+                rowMaxHeight = maxOf(rowMaxHeight, m.height)
+                colInRow++
+            }
+
+            var appliedLabel = false
+            val figLabel = m.figure.name.ifEmpty { m.figure.routeName }
+            for (row in m.doc.figureRows) {
+                val chunks = row.chunks.toMutableList()
+                val isRect = chunks.firstOrNull() == "Rectangle"
+                val numCol = if (isRect) 1 else 0
+                val parentCol = if (isRect) 5 else 4
+                val nameCol = if (isRect) 10 else 6
+
+                chunks.getOrNull(numCol)?.toIntOrNull()?.let { n ->
+                    chunks[numCol] = "${n + rowOffset}"
+                }
+                val parentNum = chunks.getOrNull(parentCol)?.toIntOrNull() ?: -1
+                if (parentNum >= 1) {
+                    chunks[parentCol] = "${parentNum + rowOffset}"
+                } else {
+                    if (!appliedLabel && figLabel.isNotEmpty()) {
+                        while (chunks.size <= nameCol) chunks.add("")
+                        if (chunks[nameCol].isBlank()) chunks[nameCol] = figLabel
+                        appliedLabel = true
+                    }
+                    if (abs(dx) > 1e-4 || abs(dy) > 1e-4) {
+                        while (chunks.size <= 24) chunks.add("")
+                        val origX = chunks[23].toDoubleOrNull() ?: 0.0
+                        val origY = chunks[24].toDoubleOrNull() ?: 0.0
+                        chunks[23] = fmt(origX + dx)
+                        chunks[24] = fmt(origY + dy)
+                    }
+                }
+                combinedRows += CsvCodec.CsvRow(chunks)
+            }
+            rowOffset += m.doc.figureRows.size
+        }
+
+        val effectiveRoute = routeName.ifEmpty {
+            usable.mapNotNull { it.routeName.ifEmpty { it.name }.ifEmpty { null } }.distinct().firstOrNull().orEmpty()
+        }
+        val header = listOf(
+            "koujiname, ${csvField(projectName)}",
+            "rosenname, ${csvField(effectiveRoute)}",
+            "gyousyaname, ${csvField(contractor)}",
+            "zumennum, ${csvField(drawingNumber)}",
+        )
+        val combinedDoc = CsvCodec.CsvDoc(
+            preLines = header,
+            listAngle = null,
+            postLines = emptyList(),
+            figureRows = combinedRows,
+        )
+        val csv = CsvCodec.serialize(combinedDoc)
+        val allIssues = usable.flatMap { it.result.issues }.distinctBy { it.severity to it.message }
+        return SketchParseResult(
+            csvText = csv,
+            triangleCount = usable.sumOf { it.result.triangleCount },
+            totalArea = usable.sumOf { it.result.totalArea },
+            issues = allIssues,
+            rectangleCount = usable.sumOf { it.result.rectangleCount },
+        )
+    }
+
     /** `図,<番号>,<名前>` の名前。書いてあるままにする (数字用の置き換えを掛けると「センター」の「ー」が「-」になる)。 */
     private fun figureName(line: String): String =
         line.split(',', '，', '、', limit = 3).getOrElse(2) { "" }.trim { it.isWhitespace() || it in "`,，、" }

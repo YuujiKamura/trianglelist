@@ -313,14 +313,17 @@ object CsvCodec {
 
         // phase 1: 幾何構築 (CsvLoader.buildTriangle と同じ分岐)
         // 一覧に入る行だけを組む (台形と、台形から先の三角形は buildMixed() が扱う)
+        val listLocal = (doc.listAngle ?: 0f) - 180f
         for (figure in figures(doc)) {
             if (figure.listNumber == null) continue
             val c = figure.row.chunks
             val (lengthA, lengthB, lengthC) = (1..3).map { c[it].toFloat() }
             val conn = c.getOrNull(5)?.toIntOrNull() ?: -1
             val parent = figure.parent
-            val tri = if (parent == null) Triangle(lengthA, lengthB, lengthC, PointXY(0f, 0f), 180f)
-            else Triangle(trilist.getBy(parent.listNumber!!), connParam(c, conn, lengthA)!!, lengthB, lengthC)
+            val tri = if (parent == null) {
+                val origin = independentOrigin(c)?.rotate(PointXY(0f, 0f), -listLocal.toDouble()) ?: PointXY(0f, 0f)
+                Triangle(lengthA, lengthB, lengthC, origin, 180f)
+            } else Triangle(trilist.getBy(parent.listNumber!!), connParam(c, conn, lengthA)!!, lengthB, lengthC)
             trilist.add(tri, true)
             tri.connectionSide = if (parent == null && conn >= 1) 0 else conn
             built.add(figure.row to tri)
@@ -374,7 +377,12 @@ object CsvCodec {
                     // 列7 は上底の寄せ。親の辺のどちらに寄せるかが違う時だけ列19 にある (三角形の cp.lcr と同じ列)
                     val lcr = c.getOrNull(19)?.toIntOrNull() ?: align
                     val h = height * s; val wa = widthA * s; val wb = widthB * s
-                    fun indep() = Rectangle(h, wa, wb, angle = INDEP_TRAP_ANGLE + (doc.listAngle ?: 0f), basepoint = PointXY(0f, 0f), alignment = align).also { it.turn = (doc.listAngle ?: 0f).toDouble() }
+                    fun indep(): Rectangle {
+                        val listAngle = (doc.listAngle ?: 0f).toDouble()
+                        val rawBp = independentOrigin(c, sf) ?: PointXY(0f, 0f)
+                        val bp = if (listAngle != 0.0 && (rawBp.x != 0.0 || rawBp.y != 0.0)) rawBp.rotate(PointXY(0f, 0f), listAngle) else rawBp
+                        return Rectangle(h, wa, wb, angle = INDEP_TRAP_ANGLE + listAngle, basepoint = bp, alignment = align).also { it.turn = listAngle }
+                    }
                     val rect = if (pObj == null) indep()
                     else Rectangle(h, wa, wb, nodeA = pObj, side = side, alignment = align)
                     rect.cParam_ = ConnParam(side, type, lcr, widthA)
@@ -393,7 +401,10 @@ object CsvCodec {
                     if (inList != null) {
                         append(inList)
                     } else {
-                        fun indep() = Triangle(lengthA * sf, lengthB * sf, lengthC * sf, PointXY(0f, 0f), 180f)
+                        fun indep(): Triangle {
+                            val origin = independentOrigin(c, sf) ?: PointXY(0f, 0f)
+                            return Triangle(lengthA * sf, lengthB * sf, lengthC * sf, origin, 180f)
+                        }
                         val tri = if (conn < 1 || parent < 1) {
                             indep()
                         } else {
@@ -593,6 +604,15 @@ object CsvCodec {
         scale?.let { trilist.setScale(PointXY(0f, 0f), it) }
     }
 
+    /** 独立図形の配置原点 (列 23-24)。省略時または原点 (0, 0) なら null。 */
+    private fun independentOrigin(c: List<String>, scale: Float = 1f): PointXY? {
+        val px = c.getOrNull(23)?.toFloatOrNull() ?: return null
+        val py = c.getOrNull(24)?.toFloatOrNull() ?: return null
+        if (!px.isFinite() || !py.isFinite()) return null
+        if (kotlin.math.abs(px) <= 1e-4f && kotlin.math.abs(py) <= 1e-4f) return null
+        return PointXY(px * scale, py * scale)
+    }
+
     /** MainActivity.typeToInt:924-929 と同写像 */
     fun typeToInt(type: String): Int = when (type) {
         "Box" -> 1
@@ -757,9 +777,18 @@ object CsvCodec {
         chunks.add("") // 13
         chunks.add("${mr.mycolor}") // 14
         // 15..25。19 は親の辺への寄せで、上底の寄せ (列7) と違う時だけ書く。20 は横腹でつながる時の自分の辺
+        // 23-24 は独立台形の原点オフセット (複数独立図形の配置用)。原点 (0,0) なら従来通り空欄
+        val rawBp = if (mr.nodeA == null) {
+            val unrotated = if (mr.turn != 0.0) mr.basepoint.rotate(PointXY(0f, 0f), -mr.turn) else mr.basepoint
+            val bx = if (sf > 0.0) unrotated.x / sf else unrotated.x
+            val by = if (sf > 0.0) unrotated.y / sf else unrotated.y
+            if (kotlin.math.abs(bx) > 1e-4 || kotlin.math.abs(by) > 1e-4) PointXY(bx.toFloat(), by.toFloat()) else null
+        } else null
         for (i in 15..25) chunks.add(when {
             i == 19 && mr.cParam_.lcr != mr.alignment -> "${mr.cParam_.lcr}"
             i == 20 && mr.ownSide != 0 -> "${mr.ownSide}"
+            i == 23 && rawBp != null -> "${rawBp.x}"
+            i == 24 && rawBp != null -> "${rawBp.y}"
             else -> ""
         })
         
