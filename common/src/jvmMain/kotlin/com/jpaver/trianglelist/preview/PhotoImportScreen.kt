@@ -2,8 +2,11 @@ package com.jpaver.trianglelist.preview
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,13 +41,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jpaver.trianglelist.datamanager.CombineDirection
@@ -57,6 +63,12 @@ import com.jpaver.trianglelist.datamanager.SketchText
 import kotlin.math.round
 
 data class PhotoPreviewTri(val pts: List<Pair<Float, Float>>)
+
+data class SavedPhoto(
+    val id: String,
+    val label: String,
+    val thumbnail: ImageBitmap? = null,
+)
 
 data class PhotoImportStrings(
     val title: String = "写真から作る",
@@ -93,6 +105,9 @@ data class PhotoImportStrings(
     },
     val pageLabel: (Int, Int) -> String = { i, n -> "$i / $n" },
     val zoomLabel: (Int) -> String = { "拡大率 $it%" },
+    val savedPhotosTitle: (Int) -> String = { n -> "登録済みの写真 ($n)" },
+    val savedPhotosHint: String = "タップすると再撮影なしで AI へ送れます",
+    val savedPhotoDelete: String = "削除",
 )
 
 /** 答えの中の図 1 つ。画面に出したもの ([applied]) も、全部片付くまでは選び直せる。 */
@@ -135,6 +150,8 @@ class PhotoImportState(photoSent: Boolean = false) {
         private set
     var pastedEmpty by mutableStateOf(false)
     var pastedOther by mutableStateOf(false)
+    /** アプリ内に登録済みの写真一覧（新しい順）。 */
+    var savedPhotos by mutableStateOf<List<SavedPhoto>>(emptyList())
 
     /** 写真を選ぶ所まで戻る。 */
     fun startOver() {
@@ -215,6 +232,8 @@ fun PhotoImportScreen(
     onDiscard: () -> Unit = state::discardShown,
     onPreview: (PhotoFigure) -> Unit = {},
     onCombineAll: (() -> Unit)? = null,
+    onSelectSavedPhoto: (SavedPhoto) -> Unit = {},
+    onDeleteSavedPhoto: (SavedPhoto) -> Unit = {},
 ) {
     val figure = state.figure
     val res = figure?.result
@@ -248,6 +267,14 @@ fun PhotoImportScreen(
                     ) {
                         SourceButton("\uD83D\uDCF7", strings.takePhoto, onTakePhoto, Modifier.weight(1f))
                         SourceButton("\uD83D\uDDBC\uFE0F", strings.pickPhoto, onPickPhoto, Modifier.weight(1f))
+                    }
+                    if (state.savedPhotos.isNotEmpty()) {
+                        SavedPhotoStrip(
+                            photos = state.savedPhotos,
+                            strings = strings,
+                            onSelect = onSelectSavedPhoto,
+                            onDelete = onDeleteSavedPhoto,
+                        )
                     }
                     Steps(strings.steps, current = 0)
                     Text(strings.photoTip, color = Color(0xFF666666), style = MaterialTheme.typography.bodySmall)
@@ -416,6 +443,83 @@ private fun FigureChooser(state: PhotoImportState, figure: PhotoFigure, strings:
         }
         TextButton(onClick = { state.shown++ }, enabled = state.shown < last, modifier = Modifier.testTag("photo_figure_next")) {
             Text("▶", fontSize = 22.sp)
+        }
+    }
+}
+
+/** アプリ内に登録済みの写真サムネイル横スクロール一覧。タップで再撮影せずに AI 送信できる。 */
+@Composable
+private fun SavedPhotoStrip(
+    photos: List<SavedPhoto>,
+    strings: PhotoImportStrings,
+    onSelect: (SavedPhoto) -> Unit,
+    onDelete: (SavedPhoto) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = strings.savedPhotosTitle(photos.size),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = strings.savedPhotosHint,
+            color = Color(0xFF666666),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            photos.forEach { photo ->
+                Column(
+                    modifier = Modifier
+                        .width(104.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFFAFAFA))
+                        .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp))
+                        .testTag("saved_photo_${photo.id}")
+                        .clickable { onSelect(photo) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(84.dp)
+                            .background(Color(0xFFEEEEEE)),
+                    ) {
+                        if (photo.thumbnail != null) {
+                            Image(
+                                bitmap = photo.thumbnail,
+                                contentDescription = photo.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xAA000000))
+                                .testTag("saved_photo_delete_${photo.id}")
+                                .clickable { onDelete(photo) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("×", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(
+                        text = photo.label,
+                        fontSize = 11.sp,
+                        color = Color(0xFF333333),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+            }
         }
     }
 }

@@ -284,5 +284,9 @@
     <string name="photo_import_dir_rl">右→左</string>
     <string name="photo_import_dir_tb">上→下</string>
     <string name="photo_import_dir_bt">下→上</string>
+    <string name="photo_import_saved_title">登録済みの写真 (%1$d)</string>
+    <string name="photo_import_saved_hint">タップすると再撮影なしで AI へ送れます</string>
+    <string name="photo_import_saved_delete">削除</string>
+    <string name="photo_import_saved_delete_confirm">%1$s に登録した写真を削除しますか？</string>
     <string name="deduction_tap_position_first">図面をタップして配置位置を指定してください</string>
 </resources>

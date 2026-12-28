@@ -34,6 +34,7 @@ import com.jpaver.trianglelist.preview.PhotoImportState
 import com.jpaver.trianglelist.preview.PhotoImportStrings
 import com.jpaver.trianglelist.preview.createPhotoImportView
 import com.jpaver.trianglelist.preview.showPages
+import com.jpaver.trianglelist.preview.showSavedPhotos
 import java.io.File
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,11 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
             if (n == 1) getString(R.string.paper_output_single_page) else getString(R.string.paper_output_page, i, n)
         },
         zoomLabel = { getString(R.string.paper_output_zoom, it) },
+        savedPhotosTitle = { n -> getString(R.string.photo_import_saved_title, n) },
+        savedPhotosHint = getString(R.string.photo_import_saved_hint),
+        savedPhotoDelete = getString(R.string.photo_import_saved_delete),
     )
+    refreshSavedPhotos(state)
     val dialog = AlertDialog.Builder(this).create()
     val view = createPhotoImportView(
         context = this,
@@ -127,6 +132,21 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
                 replaceAfterAskingToSave(MainActivity.REPLACE_WITH_ALL_FIGURES)
             }
         },
+        onSelectSavedPhoto = { saved ->
+            val file = PhotoImportLibrary.fileFor(this, saved.id)
+            if (file == null) {
+                Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
+                refreshSavedPhotos(state)
+            } else {
+                sharePhotoWithPrompt(Uri.fromFile(file), register = false)
+            }
+        },
+        onDeleteSavedPhoto = { saved ->
+            confirmDeleteSavedPhoto(saved.label) {
+                PhotoImportLibrary.delete(this, saved.id)
+                refreshSavedPhotos(state)
+            }
+        },
     )
     dialog.setView(view)
     // Compose は窓の根元 (decorView) から探すので、中の view に付けても見つからず落ちる
@@ -150,6 +170,20 @@ private fun MainActivity.confirmDiscard(message: String, discard: () -> Unit) {
         .setPositiveButton(R.string.photo_import_discard_yes) { _, _ -> discard() }
         .setNegativeButton(R.string.replace_unsaved_cancel, null)
         .show()
+}
+
+private fun MainActivity.confirmDeleteSavedPhoto(label: String, delete: () -> Unit) {
+    AlertDialog.Builder(this)
+        .setMessage(getString(R.string.photo_import_saved_delete_confirm, label))
+        .setPositiveButton(R.string.photo_import_saved_delete) { _, _ -> delete() }
+        .setNegativeButton(R.string.replace_unsaved_cancel, null)
+        .show()
+}
+
+internal fun MainActivity.refreshSavedPhotos(state: PhotoImportState) {
+    state.showSavedPhotos(
+        PhotoImportLibrary.loadSavedEntries(this).map { Triple(it.id, it.label, it.thumbnail) },
+    )
 }
 
 private const val PREF_ANSWER = "photo_answer"
@@ -237,22 +271,32 @@ private suspend fun MainActivity.photoFigurePages(figure: PhotoFigure, csvText: 
 internal fun MainActivity.cameraPhotoUri(): Uri =
     shareableUri(File(filesDir, "photo_import_capture.jpg"))
 
-/** 写真に指示文を書き込み、AI アプリを選ぶ画面を出す。 */
-internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri) {
+/** 写真に指示文を書き込み、AI アプリを選ぶ画面を出す。[register] が true ならアプリ内にも登録する。 */
+internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri, register: Boolean = true) {
     thread(name = "photo-import") {
-        val shared = runCatching {
-            shareableUri(writePhotoWithPrompt(photoUri))
+        val prepared = runCatching {
+            val photo = decodePhoto(photoUri)
+            try {
+                if (register) {
+                    runCatching { PhotoImportLibrary.registerBitmap(this, photo) }
+                        .onFailure { android.util.Log.w("PhotoImport", "could not save the photo", it) }
+                }
+                shareableUri(renderPhotoWithPrompt(photo))
+            } finally {
+                photo.recycle()
+            }
         }
             .onFailure { android.util.Log.w("PhotoImport", "could not prepare the photo", it) }
             .getOrNull()
         runOnUiThread {
+            photoImport?.second?.let { if (register && prepared != null) refreshSavedPhotos(it) }
             // 用意している間に画面を閉じたら、やめたということ
             if (isFinishing || isDestroyed || photoImport?.first?.isShowing == false) return@runOnUiThread
-            if (shared == null) {
+            if (prepared == null) {
                 Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
             } else {
                 waitForAnswer()
-                startActivity(photoShareIntent(shared))
+                startActivity(photoShareIntent(prepared))
             }
         }
     }
@@ -282,6 +326,14 @@ internal fun MainActivity.photoShareIntent(uri: Uri): Intent {
  */
 internal fun Context.writePhotoWithPrompt(photoUri: Uri): File {
     val photo = decodePhoto(photoUri)
+    return try {
+        renderPhotoWithPrompt(photo)
+    } finally {
+        photo.recycle()
+    }
+}
+
+private fun Context.renderPhotoWithPrompt(photo: Bitmap): File {
     val margin = photo.width / 45
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
@@ -299,7 +351,6 @@ internal fun Context.writePhotoWithPrompt(photoUri: Uri): File {
         translate(margin.toFloat(), margin.toFloat())
         layout.draw(this)
     }
-    photo.recycle()
     // 名前を毎回変える。同じ名前だと AI アプリが前の写真の見本を出し、違う写真を送ったように見える
     filesDir.listFiles { f -> f.name.startsWith(SHARED_PHOTO) }?.forEach { it.delete() }
     val file = File(filesDir, "$SHARED_PHOTO-${System.currentTimeMillis()}.jpg")
