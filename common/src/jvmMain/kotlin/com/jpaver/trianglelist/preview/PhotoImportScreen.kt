@@ -150,6 +150,8 @@ class PhotoImportState(photoSent: Boolean = false) {
         private set
     var pastedEmpty by mutableStateOf(false)
     var pastedOther by mutableStateOf(false)
+    /** 写真を AI 共有用に準備している間は true（連打・多重起動防止）。 */
+    var isPreparingPhoto by mutableStateOf(false)
     /** アプリ内に登録済みの写真一覧（新しい順）。 */
     var savedPhotos by mutableStateOf<List<SavedPhoto>>(emptyList())
 
@@ -265,13 +267,14 @@ fun PhotoImportScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        SourceButton("\uD83D\uDCF7", strings.takePhoto, onTakePhoto, Modifier.weight(1f))
-                        SourceButton("\uD83D\uDDBC\uFE0F", strings.pickPhoto, onPickPhoto, Modifier.weight(1f))
+                        SourceButton("\uD83D\uDCF7", strings.takePhoto, onTakePhoto, Modifier.weight(1f), enabled = !state.isPreparingPhoto)
+                        SourceButton("\uD83D\uDDBC\uFE0F", strings.pickPhoto, onPickPhoto, Modifier.weight(1f), enabled = !state.isPreparingPhoto)
                     }
                     if (state.savedPhotos.isNotEmpty()) {
                         SavedPhotoStrip(
                             photos = state.savedPhotos,
                             strings = strings,
+                            enabled = !state.isPreparingPhoto,
                             onSelect = onSelectSavedPhoto,
                             onDelete = onDeleteSavedPhoto,
                         )
@@ -452,6 +455,7 @@ private fun FigureChooser(state: PhotoImportState, figure: PhotoFigure, strings:
 private fun SavedPhotoStrip(
     photos: List<SavedPhoto>,
     strings: PhotoImportStrings,
+    enabled: Boolean = true,
     onSelect: (SavedPhoto) -> Unit,
     onDelete: (SavedPhoto) -> Unit,
 ) {
@@ -480,7 +484,7 @@ private fun SavedPhotoStrip(
                         .background(Color(0xFFFAFAFA))
                         .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp))
                         .testTag("saved_photo_${photo.id}")
-                        .clickable { onSelect(photo) },
+                        .clickable(enabled = enabled) { onSelect(photo) },
                 ) {
                     Box(
                         modifier = Modifier
@@ -504,7 +508,7 @@ private fun SavedPhotoStrip(
                                 .clip(CircleShape)
                                 .background(Color(0xAA000000))
                                 .testTag("saved_photo_delete_${photo.id}")
-                                .clickable { onDelete(photo) },
+                                .clickable(enabled = enabled) { onDelete(photo) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("×", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -526,9 +530,10 @@ private fun SavedPhotoStrip(
 
 /** 主画面のカメラボタンと同じ黄色。 */
 @Composable
-private fun SourceButton(icon: String, label: String, onClick: () -> Unit, modifier: Modifier) {
+private fun SourceButton(icon: String, label: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean = true) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.height(120.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFFF99), contentColor = Color.Black),

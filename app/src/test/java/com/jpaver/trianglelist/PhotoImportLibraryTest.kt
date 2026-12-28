@@ -305,4 +305,57 @@ class PhotoImportLibraryTest {
             assertEquals(2, PhotoImportLibrary.count(act))
         }
     }
+
+    /** 連打しても二重送信されず、同一ダイアログで「やり直す」に戻ると登録済み一覧が出て、ファイル消失時は安全にフォールバックする。 */
+    @Test
+    fun rapidShareIsDebouncedStartOverShowsLibraryAndMissingFileRecovers() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity {
+                act = it
+                it.shareableUri = { f -> Uri.fromFile(f) }
+            }
+            settle()
+
+            val bmp = createDistinctBitmap(320, 240, 888)
+            val savedFile = PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_000_000L)
+            bmp.recycle()
+
+            lateinit var firstDialog: AlertDialog
+            lateinit var secondDialog: AlertDialog
+            scenario.onActivity {
+                firstDialog = act.openPhotoImport()
+                secondDialog = act.openPhotoImport()
+            }
+            settle()
+            assertFalse("多重起動時は前のダイアログが閉じられる", firstDialog.isShowing)
+            assertTrue(secondDialog.isShowing)
+
+            // 連続呼び出ししても 1 回だけ共有が走る
+            while (shadowOf(act).nextStartedActivity != null) Unit
+            scenario.onActivity {
+                act.shareSavedPhotoWithPrompt(savedFile)
+                act.shareSavedPhotoWithPrompt(savedFile)
+            }
+            waitForPhotoImportThreads()
+            settle()
+
+            val firstChooser = shadowOf(act).nextStartedActivity
+            assertEquals(Intent.ACTION_CHOOSER, firstChooser.action)
+            assertNull("連打による二重 Chooser 起動が起きない", shadowOf(act).nextStartedActivity)
+            assertFalse("準備完了後は isPreparingPhoto が false に戻る", act.photoImport!!.second.isPreparingPhoto)
+
+            // 同一ダイアログで「やり直す」を押すと登録済み一覧に戻る
+            composeRule.onNodeWithText("やり直す").performClick()
+            settle()
+            composeRule.onNodeWithText("登録済みの写真 (1)").assertExists()
+
+            // 裏でファイルが消えていた状態でタップしても落ちずに一覧が更新される
+            assertTrue(savedFile.delete())
+            composeRule.onNodeWithTag("saved_photo_${savedFile.name}").performClick()
+            settle()
+            assertEquals("写真を開けませんでした", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            composeRule.onNodeWithText("登録済みの写真 (1)").assertDoesNotExist()
+        }
+    }
 }
