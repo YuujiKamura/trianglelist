@@ -138,7 +138,7 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
                 Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
                 refreshSavedPhotos(state)
             } else {
-                sharePhotoWithPrompt(Uri.fromFile(file), register = false)
+                shareSavedPhotoWithPrompt(file)
             }
         },
         onDeleteSavedPhoto = { saved ->
@@ -268,18 +268,23 @@ private suspend fun MainActivity.photoFigurePages(figure: PhotoFigure, csvText: 
 }
 
 /** 撮った写真の置き場所。毎回同じなので、撮影中にアプリが閉じられても戻ってから渡せる。 */
+private fun MainActivity.cameraPhotoFile(): File = File(filesDir, "photo_import_capture.jpg")
+
 internal fun MainActivity.cameraPhotoUri(): Uri =
-    shareableUri(File(filesDir, "photo_import_capture.jpg"))
+    shareableUri(cameraPhotoFile())
 
 /** 写真に指示文を書き込み、AI アプリを選ぶ画面を出す。[register] が true ならアプリ内にも登録する。 */
 internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri, register: Boolean = true) {
+    val isCameraCapture = photoUri == cameraPhotoUri()
     thread(name = "photo-import") {
         val prepared = runCatching {
             val photo = decodePhoto(photoUri)
             try {
                 if (register) {
-                    runCatching { PhotoImportLibrary.registerBitmap(this, photo) }
+                    val saved = runCatching { PhotoImportLibrary.registerBitmap(this, photo) }
                         .onFailure { android.util.Log.w("PhotoImport", "could not save the photo", it) }
+                        .isSuccess
+                    if (saved && isCameraCapture) cameraPhotoFile().delete()
                 }
                 shareableUri(renderPhotoWithPrompt(photo))
             } finally {
@@ -291,6 +296,31 @@ internal fun MainActivity.sharePhotoWithPrompt(photoUri: Uri, register: Boolean 
         runOnUiThread {
             photoImport?.second?.let { if (register && prepared != null) refreshSavedPhotos(it) }
             // 用意している間に画面を閉じたら、やめたということ
+            if (isFinishing || isDestroyed || photoImport?.first?.isShowing == false) return@runOnUiThread
+            if (prepared == null) {
+                Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
+            } else {
+                waitForAnswer()
+                startActivity(photoShareIntent(prepared))
+            }
+        }
+    }
+}
+
+/** 登録済み写真（向き補正・縮小済み）を再撮影・再Exif解析なしでそのまま AI へ渡す。 */
+internal fun MainActivity.shareSavedPhotoWithPrompt(savedFile: File) {
+    thread(name = "photo-import") {
+        val prepared = runCatching {
+            val photo = PhotoImportLibrary.decodeFullBitmap(savedFile)
+            try {
+                shareableUri(renderPhotoWithPrompt(photo))
+            } finally {
+                photo.recycle()
+            }
+        }
+            .onFailure { android.util.Log.w("PhotoImport", "could not prepare the saved photo", it) }
+            .getOrNull()
+        runOnUiThread {
             if (isFinishing || isDestroyed || photoImport?.first?.isShowing == false) return@runOnUiThread
             if (prepared == null) {
                 Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()

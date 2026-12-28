@@ -141,6 +141,14 @@ class PhotoImportLibraryTest {
         }
     }
 
+    private fun createDistinctBitmap(width: Int, height: Int, seed: Int): Bitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb((seed * 53) % 256, (seed * 97) % 256, (seed * 193) % 256))
+            for (x in 0 until minOf(width, 16)) {
+                setPixel(x, 0, Color.rgb((seed * 17 + x * 13) % 256, (seed * 29) % 256, 255 - (seed * 7) % 256))
+            }
+        }
+
     /** 上限超過時は古い写真から整理され、不正な ID での削除・取得は拒否される。 */
     @Test
     fun libraryPrunesOldPhotosAndRejectsInvalidIds() {
@@ -149,11 +157,14 @@ class PhotoImportLibraryTest {
             scenario.onActivity { act = it }
             settle()
 
-            val bmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
             val created = (0 until PhotoImportLibrary.MAX_SAVED_PHOTOS + 3).map { i ->
-                PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_000_000L + i * 1_000L)
+                val bmp = createDistinctBitmap(120, 90, i)
+                try {
+                    PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_000_000L + i * 1_000L)
+                } finally {
+                    bmp.recycle()
+                }
             }
-            bmp.recycle()
 
             assertEquals(PhotoImportLibrary.MAX_SAVED_PHOTOS, PhotoImportLibrary.count(act))
             assertFalse("最も古い写真は整理される", created[0].exists())
@@ -180,12 +191,15 @@ class PhotoImportLibraryTest {
             scenario.onActivity { act = it }
             settle()
 
-            val bmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
             val ts = 1_700_000_000_000L
-            repeat(12) {
-                PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = ts)
+            repeat(12) { i ->
+                val bmp = createDistinctBitmap(120, 90, i + 100)
+                try {
+                    PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = ts)
+                } finally {
+                    bmp.recycle()
+                }
             }
-            bmp.recycle()
 
             val dir = PhotoImportLibrary.libraryDir(act)
             val corrupt = File(dir, "photo_${ts + 9999}.jpg").apply { writeText("corrupt") }
@@ -214,13 +228,21 @@ class PhotoImportLibraryTest {
             scenario.onActivity { act = it }
             settle()
 
-            val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
             val futureBase = 1_900_000_000_000L
             repeat(PhotoImportLibrary.MAX_SAVED_PHOTOS) { i ->
-                PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = futureBase + i * 1_000L)
+                val bmp = createDistinctBitmap(80, 60, i + 200)
+                try {
+                    PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = futureBase + i * 1_000L)
+                } finally {
+                    bmp.recycle()
+                }
             }
-            val currentPhoto = PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_000_000L)
-            bmp.recycle()
+            val currentBmp = createDistinctBitmap(80, 60, 999)
+            val currentPhoto = try {
+                PhotoImportLibrary.registerBitmap(act, currentBmp, nowMillis = 1_700_000_000_000L)
+            } finally {
+                currentBmp.recycle()
+            }
 
             assertEquals(PhotoImportLibrary.MAX_SAVED_PHOTOS, PhotoImportLibrary.count(act))
             assertTrue("今回登録した写真は必ず残る", currentPhoto.exists())
@@ -236,9 +258,9 @@ class PhotoImportLibraryTest {
             settle()
 
             val ts = 1_700_000_123_456L
-            val threads = (0 until 8).map {
+            val threads = (0 until 8).map { idx ->
                 Thread {
-                    val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.YELLOW) }
+                    val bmp = createDistinctBitmap(80, 60, idx + 300)
                     PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = ts)
                     bmp.recycle()
                 }.apply { start() }
@@ -248,6 +270,39 @@ class PhotoImportLibraryTest {
             val entries = PhotoImportLibrary.loadSavedEntries(act)
             assertEquals(8, entries.size)
             assertEquals(8, entries.map { it.id }.toSet().size)
+        }
+    }
+
+    /** 同じ画像をギャラリーから2回選んでも重複登録されず、カメラ一時ファイルは登録後に掃除される。 */
+    @Test
+    fun duplicatePhotoIsDeduplicatedAndCaptureTempFileIsCleaned() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity {
+                act = it
+                it.shareableUri = { f -> Uri.fromFile(f) }
+            }
+            settle()
+
+            val bmp = createDistinctBitmap(200, 150, 777)
+            val first = PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_000_000L)
+            val second = PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_010_000L)
+            bmp.recycle()
+
+            assertEquals("同一画像は既存ファイルを再利用して重複登録しない", first.name, second.name)
+            assertEquals(1, PhotoImportLibrary.count(act))
+
+            // カメラ撮影用一時ファイルは登録完了後に削除される
+            val captureFile = createSampleJpeg(act.filesDir, "photo_import_capture.jpg", Color.BLUE)
+            scenario.onActivity {
+                act.openPhotoImport()
+                act.sharePhotoWithPrompt(act.cameraPhotoUri(), register = true)
+            }
+            waitForPhotoImportThreads()
+            settle()
+
+            assertFalse("カメラ一時ファイルは登録後に削除される", captureFile.exists())
+            assertEquals(2, PhotoImportLibrary.count(act))
         }
     }
 }

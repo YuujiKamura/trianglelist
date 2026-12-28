@@ -3,7 +3,9 @@ package com.jpaver.trianglelist
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,6 +27,7 @@ internal object PhotoImportLibrary {
     private const val TMP_EXT = ".tmp"
     private const val STALE_TMP_MS = 60_000L
     private const val THUMBNAIL_MAX_SIDE = 240
+    private const val SAVED_JPEG_QUALITY = 95
     internal const val MAX_SAVED_PHOTOS = 50
 
     private val PHOTO_ID_REGEX = Regex("^photo_(\\d+)(?:_(\\d+))?\\.jpg$")
@@ -36,6 +39,7 @@ internal object PhotoImportLibrary {
 
     /**
      * 向き補正・縮小済みの Bitmap をアプリ内ライブラリへ登録する。
+     * 同じ内容の写真が既に登録済みなら重複登録せず既存ファイルを返す。
      * 上限 ([MAX_SAVED_PHOTOS]) を超えた古い写真は自動で整理するが、今回登録した写真は必ず残す。
      */
     internal fun registerBitmap(
@@ -45,12 +49,17 @@ internal object PhotoImportLibrary {
     ): File = synchronized(lock) {
         val dir = libraryDir(context)
         cleanStaleTmpFiles(dir, nowMillis)
+        val jpegBytes = ByteArrayOutputStream().use { out ->
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, SAVED_JPEG_QUALITY, out)) { "failed to compress photo" }
+            out.toByteArray()
+        }
+        val digest = sha256(jpegBytes)
+        findDuplicate(dir, jpegBytes.size.toLong(), digest)?.let { return@synchronized it }
+
         val target = allocateFile(dir, nowMillis)
         val tmp = File(dir, "${target.name}$TMP_EXT")
         try {
-            tmp.outputStream().use { out ->
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) { "failed to compress photo" }
-            }
+            tmp.writeBytes(jpegBytes)
             if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
@@ -62,6 +71,10 @@ internal object PhotoImportLibrary {
         pruneOldPhotos(dir, keepFile = target)
         target
     }
+
+    /** 登録済み写真（既に向き補正・縮小済み）をそのまま Bitmap として読み込む。 */
+    internal fun decodeFullBitmap(file: File): Bitmap =
+        checkNotNull(file.inputStream().use { BitmapFactory.decodeStream(it) }) { "not an image" }
 
     /** 登録済み写真を新しい順で返す。壊れたファイルは自動削除して上限枠を圧迫しない。 */
     internal fun loadSavedEntries(context: Context): List<SavedPhotoEntry> = synchronized(lock) {
@@ -152,6 +165,18 @@ internal object PhotoImportLibrary {
     private fun formatLabel(file: File, formatter: SimpleDateFormat): String {
         val ts = parseTimestamp(file.name) ?: file.lastModified()
         return formatter.format(Date(ts))
+    }
+
+    private fun sha256(bytes: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private fun findDuplicate(dir: File, byteLength: Long, targetDigest: ByteArray): File? {
+        for (existing in listPhotoFilesDescending(dir)) {
+            if (existing.length() != byteLength) continue
+            val existingDigest = runCatching { sha256(existing.readBytes()) }.getOrNull() ?: continue
+            if (existingDigest.contentEquals(targetDigest)) return existing
+        }
+        return null
     }
 
     private fun decodeThumbnail(file: File): Bitmap? = runCatching {
