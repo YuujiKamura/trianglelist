@@ -47,6 +47,16 @@ class PhotoImportLibraryTest {
         composeRule.waitForIdle()
     }
 
+    private fun awaitSavedPhotos(act: MainActivity, expectedSize: Int) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (System.nanoTime() < deadline) {
+            settle()
+            if (act.photoImport?.second?.savedPhotos?.size == expectedSize) return
+            Thread.sleep(20)
+        }
+        assertEquals(expectedSize, act.photoImport?.second?.savedPhotos?.size)
+    }
+
     private fun createSampleJpeg(dir: File, name: String, color: Int): File {
         val file = File(dir, name)
         Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888).run {
@@ -88,7 +98,7 @@ class PhotoImportLibraryTest {
             while (shadowOf(act).nextStartedActivity != null) Unit
 
             scenario.onActivity { act.openPhotoImport() }
-            settle()
+            awaitSavedPhotos(act, 1)
             composeRule.onNodeWithText("登録済みの写真 (1)").assertExists()
 
             // サムネイルをタップ → カメラを起動せず、そのまま AI 共有へ進み、登録数は増えない
@@ -117,7 +127,7 @@ class PhotoImportLibraryTest {
             bmp.recycle()
 
             scenario.onActivity { act.openPhotoImport() }
-            settle()
+            awaitSavedPhotos(act, 1)
             composeRule.onNodeWithText("登録済みの写真 (1)").assertExists()
 
             // × を押してキャンセル → 残る
@@ -347,7 +357,7 @@ class PhotoImportLibraryTest {
 
             // 同一ダイアログで「やり直す」を押すと登録済み一覧に戻る
             composeRule.onNodeWithText("やり直す").performClick()
-            settle()
+            awaitSavedPhotos(act, 1)
             composeRule.onNodeWithText("登録済みの写真 (1)").assertExists()
 
             // 裏でファイルが消えていた状態でタップしても落ちずに一覧が更新される
@@ -356,6 +366,12 @@ class PhotoImportLibraryTest {
             settle()
             assertEquals("写真を開けませんでした", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
             composeRule.onNodeWithText("登録済みの写真 (1)").assertDoesNotExist()
+
+            // ダイアログ終了時はサムネイル参照が解放される
+            val stateRef = act.photoImport!!.second
+            scenario.onActivity { secondDialog.dismiss() }
+            settle()
+            assertTrue("ダイアログ終了後にサムネイル参照が解放される", stateRef.savedPhotos.isEmpty())
         }
     }
 }

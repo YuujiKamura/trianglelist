@@ -143,7 +143,7 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
             val file = PhotoImportLibrary.fileFor(this, saved.id)
             if (file == null) {
                 Toast.makeText(this, R.string.photo_import_photo_unreadable, Toast.LENGTH_LONG).show()
-                refreshSavedPhotos(state)
+                removeSavedPhotoFromState(state, saved.id)
             } else {
                 shareSavedPhotoWithPrompt(file)
             }
@@ -152,7 +152,7 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
             if (state.isPreparingPhoto) return@createPhotoImportView
             confirmDeleteSavedPhoto(saved.label) {
                 PhotoImportLibrary.delete(this, saved.id)
-                refreshSavedPhotos(state)
+                removeSavedPhotoFromState(state, saved.id)
             }
         },
     )
@@ -169,6 +169,10 @@ internal fun MainActivity.openPhotoImport(initialState: PhotoImportState = remai
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
     )
+    dialog.setOnDismissListener {
+        savedPhotoLoadGen.incrementAndGet()
+        state.releaseBitmaps()
+    }
     photoImport = dialog to state
     return dialog
 }
@@ -188,10 +192,25 @@ private fun MainActivity.confirmDeleteSavedPhoto(label: String, delete: () -> Un
         .show()
 }
 
+private val savedPhotoLoadGen = AtomicLong(0)
+
 internal fun MainActivity.refreshSavedPhotos(state: PhotoImportState) {
-    state.showSavedPhotos(
-        PhotoImportLibrary.loadSavedEntries(this).map { Triple(it.id, it.label, it.thumbnail) },
-    )
+    val gen = savedPhotoLoadGen.incrementAndGet()
+    lifecycleScope.launch {
+        val entries = withContext(Dispatchers.IO) {
+            PhotoImportLibrary.loadSavedEntries(this@refreshSavedPhotos)
+        }
+        if (isFinishing || isDestroyed) return@launch
+        if (savedPhotoLoadGen.get() != gen) return@launch
+        val active = photoImport
+        if (active != null && active.second === state && !active.first.isShowing) return@launch
+        state.showSavedPhotos(entries.map { Triple(it.id, it.label, it.thumbnail) })
+    }
+}
+
+private fun removeSavedPhotoFromState(state: PhotoImportState, id: String) {
+    savedPhotoLoadGen.incrementAndGet()
+    state.savedPhotos = state.savedPhotos.filterNot { it.id == id }
 }
 
 private const val PREF_ANSWER = "photo_answer"
@@ -444,7 +463,9 @@ private fun Context.decodePhoto(uri: Uri): Bitmap {
     val scale = (PHOTO_LONG_SIDE.toFloat() / maxOf(bitmap.width, bitmap.height)).coerceAtMost(1f)
     if (scale == 1f && degrees == 0f) return bitmap
     val matrix = Matrix().apply { postScale(scale, scale); postRotate(degrees) }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (transformed !== bitmap) bitmap.recycle()
+    return transformed
 }
 
 private const val PHOTO_LONG_SIDE = 2400

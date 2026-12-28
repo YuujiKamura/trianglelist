@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -161,6 +162,12 @@ class PhotoImportState(photoSent: Boolean = false) {
         clearFigures()
         pastedEmpty = false
         pastedOther = false
+    }
+
+    /** ダイアログ終了時に保持中のサムネイル・紙面 Bitmap 参照を解放する。 */
+    fun releaseBitmaps() {
+        savedPhotos = emptyList()
+        pages.clear()
     }
 
     private fun clearFigures() {
@@ -470,13 +477,11 @@ private fun SavedPhotoStrip(
             color = Color(0xFF666666),
             style = MaterialTheme.typography.bodySmall,
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            photos.forEach { photo ->
+            items(photos, key = { it.id }) { photo ->
                 Column(
                     modifier = Modifier
                         .width(104.dp)
