@@ -153,6 +153,6 @@
     <string name="photo_import_saved_title">Saved photos (%1$d)</string>
     <string name="photo_import_saved_hint">Tap a photo to send it to AI without taking it again</string>
     <string name="photo_import_saved_delete">Delete</string>
-    <string name="photo_import_saved_delete_confirm">Delete the photo saved on %1$s?</string>
+    <string name="photo_import_saved_delete_confirm">Delete photo saved at %1$s?</string>
     <string name="deduction_tap_position_first">Tap the drawing to set the position first</string>
 </resources>

@@ -81,7 +81,7 @@ internal object PhotoImportLibrary {
         val dir = File(context.noBackupFilesDir, DIR_NAME)
         if (!dir.isDirectory) return emptyList()
         cleanStaleTmpFiles(dir, System.currentTimeMillis())
-        val formatter = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
+        val formatter = SimpleDateFormat("MM/dd HH:mm:ss", Locale.getDefault())
         val files = listPhotoFilesDescending(dir)
         files.mapNotNull { file ->
             val thumb = decodeThumbnail(file)

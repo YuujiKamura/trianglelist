@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -484,49 +486,58 @@ private fun SavedPhotoStrip(
             items(photos, key = { it.id }) { photo ->
                 Column(
                     modifier = Modifier
-                        .width(104.dp)
+                        .width(116.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFFFAFAFA))
-                        .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp))
-                        .testTag("saved_photo_${photo.id}")
-                        .clickable(enabled = enabled) { onSelect(photo) },
+                        .border(1.dp, Color(0xFFDDDDDD), RoundedCornerShape(8.dp)),
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("saved_photo_${photo.id}")
+                            .clickable(enabled = enabled) { onSelect(photo) },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(84.dp)
+                                .background(Color(0xFFEEEEEE)),
+                        ) {
+                            if (photo.thumbnail != null) {
+                                Image(
+                                    bitmap = photo.thumbnail,
+                                    contentDescription = photo.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        Text(
+                            text = photo.label,
+                            fontSize = 11.sp,
+                            color = Color(0xFF333333),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(84.dp)
-                            .background(Color(0xFFEEEEEE)),
+                            .height(36.dp)
+                            .background(Color(0xFFF3F3F3))
+                            .semantics { contentDescription = "${photo.label} ${strings.savedPhotoDelete}" }
+                            .testTag("saved_photo_delete_${photo.id}")
+                            .clickable(enabled = enabled) { onDelete(photo) },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (photo.thumbnail != null) {
-                            Image(
-                                bitmap = photo.thumbnail,
-                                contentDescription = photo.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xAA000000))
-                                .testTag("saved_photo_delete_${photo.id}")
-                                .clickable(enabled = enabled) { onDelete(photo) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("×", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text(
+                            text = strings.savedPhotoDelete,
+                            color = Color(0xFFD32F2F),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
-                    Text(
-                        text = photo.label,
-                        fontSize = 11.sp,
-                        color = Color(0xFF333333),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
                 }
             }
         }

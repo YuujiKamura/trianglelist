@@ -119,8 +119,9 @@ class PhotoImportFlowTest(private val source: String, private val photo: String,
                 return
             }
 
-            // AI アプリへ: 指示文を書き込んだ写真が渡る
+            // AI アプリへ: 指示文を書き込んだ写真が渡り、アプリ内ライブラリにも自動登録される
             val chooser = await("AI アプリを選ぶ画面") { shadowOf(act).nextStartedActivity }
+            assertEquals("撮影・選択した使える写真がアプリ内に自動登録される", 1, PhotoImportLibrary.count(act))
             assertEquals(Intent.ACTION_CHOOSER, chooser.action)
             @Suppress("DEPRECATION")
             val sent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!

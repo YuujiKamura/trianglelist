@@ -16,6 +16,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -372,6 +373,32 @@ class PhotoImportLibraryTest {
             scenario.onActivity { secondDialog.dismiss() }
             settle()
             assertTrue("ダイアログ終了後にサムネイル参照が解放される", stateRef.savedPhotos.isEmpty())
+        }
+    }
+
+    /** 同一分内に登録した複数枚でも秒付きラベルで識別でき、新しい順に表示される。 */
+    @Test
+    fun multiplePhotosWithinSameMinuteHaveDistinctSecondLabelsInDescendingOrder() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            settle()
+
+            val baseTs = 1_700_000_000_000L
+            val olderBmp = createDistinctBitmap(120, 90, 41)
+            val newerBmp = createDistinctBitmap(120, 90, 42)
+            val older = PhotoImportLibrary.registerBitmap(act, olderBmp, nowMillis = baseTs)
+            val newer = PhotoImportLibrary.registerBitmap(act, newerBmp, nowMillis = baseTs + 5_000L)
+            olderBmp.recycle()
+            newerBmp.recycle()
+
+            scenario.onActivity { act.openPhotoImport() }
+            awaitSavedPhotos(act, 2)
+
+            val shown = act.photoImport!!.second.savedPhotos
+            assertEquals(listOf(newer.name, older.name), shown.map { it.id })
+            assertNotEquals("同一分内でも秒表示でラベルが衝突しない", shown[0].label, shown[1].label)
+            composeRule.onNodeWithText("登録済みの写真 (2)").assertExists()
         }
     }
 }
