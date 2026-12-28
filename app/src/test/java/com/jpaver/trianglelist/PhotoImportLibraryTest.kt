@@ -163,6 +163,91 @@ class PhotoImportLibraryTest {
             assertNull(PhotoImportLibrary.fileFor(act, "../photo_1.jpg"))
             assertFalse(PhotoImportLibrary.delete(act, "../photo_1.jpg"))
             assertNull(PhotoImportLibrary.fileFor(act, "other.txt"))
+            assertFalse(PhotoImportLibrary.isValidPhotoId("photo_.jpg"))
+            assertFalse(PhotoImportLibrary.isValidPhotoId("photo_abc.jpg"))
+            assertTrue(
+                "noBackupFilesDir 配下に保存されること",
+                created.last().absolutePath.startsWith(act.noBackupFilesDir.absolutePath),
+            )
+        }
+    }
+
+    /** 同一ミリ秒の連番は辞書順ではなく数値降順で並び、破損JPEGと古い.tmpは掃除される。 */
+    @Test
+    fun sameMillisecondSequenceSortsNumericallyAndCleansCorruptFiles() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            settle()
+
+            val bmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+            val ts = 1_700_000_000_000L
+            repeat(12) {
+                PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = ts)
+            }
+            bmp.recycle()
+
+            val dir = PhotoImportLibrary.libraryDir(act)
+            val corrupt = File(dir, "photo_${ts + 9999}.jpg").apply { writeText("corrupt") }
+            val staleTmp = File(dir, "photo_${ts + 1}.jpg.tmp").apply {
+                writeText("half-written")
+                setLastModified(System.currentTimeMillis() - 120_000L)
+            }
+
+            val entries = PhotoImportLibrary.loadSavedEntries(act)
+            assertEquals(12, entries.size)
+            assertEquals("photo_${ts}_11.jpg", entries[0].id)
+            assertEquals("photo_${ts}_10.jpg", entries[1].id)
+            assertEquals("photo_${ts}_2.jpg", entries[9].id)
+            assertEquals("photo_${ts}_1.jpg", entries[10].id)
+            assertEquals("photo_${ts}.jpg", entries[11].id)
+            assertFalse("破損ファイルは自動削除される", corrupt.exists())
+            assertFalse("古い .tmp は自動削除される", staleTmp.exists())
+        }
+    }
+
+    /** 端末時刻が巻き戻っても、今回登録した写真は上限整理で即削除されない。 */
+    @Test
+    fun newlyRegisteredPhotoIsNotPrunedWhenClockMovesBackwards() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            settle()
+
+            val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+            val futureBase = 1_900_000_000_000L
+            repeat(PhotoImportLibrary.MAX_SAVED_PHOTOS) { i ->
+                PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = futureBase + i * 1_000L)
+            }
+            val currentPhoto = PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = 1_700_000_000_000L)
+            bmp.recycle()
+
+            assertEquals(PhotoImportLibrary.MAX_SAVED_PHOTOS, PhotoImportLibrary.count(act))
+            assertTrue("今回登録した写真は必ず残る", currentPhoto.exists())
+        }
+    }
+
+    /** 複数スレッドから同一ミリ秒で並行登録しても破損・衝突せず全件保存される。 */
+    @Test
+    fun concurrentRegistrationsAreThreadSafe() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var act: MainActivity
+            scenario.onActivity { act = it }
+            settle()
+
+            val ts = 1_700_000_123_456L
+            val threads = (0 until 8).map {
+                Thread {
+                    val bmp = Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.YELLOW) }
+                    PhotoImportLibrary.registerBitmap(act, bmp, nowMillis = ts)
+                    bmp.recycle()
+                }.apply { start() }
+            }
+            threads.forEach { it.join(10_000) }
+
+            val entries = PhotoImportLibrary.loadSavedEntries(act)
+            assertEquals(8, entries.size)
+            assertEquals(8, entries.map { it.id }.toSet().size)
         }
     }
 }

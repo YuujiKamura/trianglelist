@@ -22,24 +22,31 @@ internal object PhotoImportLibrary {
     private const val DIR_NAME = "photo_import_library"
     private const val FILE_PREFIX = "photo_"
     private const val FILE_EXT = ".jpg"
+    private const val TMP_EXT = ".tmp"
+    private const val STALE_TMP_MS = 60_000L
     private const val THUMBNAIL_MAX_SIDE = 240
     internal const val MAX_SAVED_PHOTOS = 50
 
+    private val PHOTO_ID_REGEX = Regex("^photo_(\\d+)(?:_(\\d+))?\\.jpg$")
+    private val lock = Any()
+
+    /** Android Auto Backup (25MB上限) を圧迫しないよう noBackupFilesDir 配下を使う。 */
     internal fun libraryDir(context: Context): File =
-        File(context.filesDir, DIR_NAME).apply { mkdirs() }
+        File(context.noBackupFilesDir, DIR_NAME).apply { mkdirs() }
 
     /**
      * 向き補正・縮小済みの Bitmap をアプリ内ライブラリへ登録する。
-     * 上限 ([MAX_SAVED_PHOTOS]) を超えた古い写真は自動で整理する。
+     * 上限 ([MAX_SAVED_PHOTOS]) を超えた古い写真は自動で整理するが、今回登録した写真は必ず残す。
      */
     internal fun registerBitmap(
         context: Context,
         bitmap: Bitmap,
         nowMillis: Long = System.currentTimeMillis(),
-    ): File {
+    ): File = synchronized(lock) {
         val dir = libraryDir(context)
+        cleanStaleTmpFiles(dir, nowMillis)
         val target = allocateFile(dir, nowMillis)
-        val tmp = File(dir, "${target.name}.tmp")
+        val tmp = File(dir, "${target.name}$TMP_EXT")
         try {
             tmp.outputStream().use { out ->
                 check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) { "failed to compress photo" }
@@ -52,51 +59,60 @@ internal object PhotoImportLibrary {
             tmp.delete()
             throw t
         }
-        pruneOldPhotos(dir)
-        return target
+        pruneOldPhotos(dir, keepFile = target)
+        target
     }
 
-    /** 登録済み写真を新しい順で返す。壊れたファイルはスキップする。 */
-    internal fun loadSavedEntries(context: Context): List<SavedPhotoEntry> {
-        val dir = File(context.filesDir, DIR_NAME)
+    /** 登録済み写真を新しい順で返す。壊れたファイルは自動削除して上限枠を圧迫しない。 */
+    internal fun loadSavedEntries(context: Context): List<SavedPhotoEntry> = synchronized(lock) {
+        val dir = File(context.noBackupFilesDir, DIR_NAME)
         if (!dir.isDirectory) return emptyList()
+        cleanStaleTmpFiles(dir, System.currentTimeMillis())
+        val formatter = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
         val files = listPhotoFilesDescending(dir)
-        return files.mapNotNull { file ->
-            val thumb = decodeThumbnail(file) ?: return@mapNotNull null
+        files.mapNotNull { file ->
+            val thumb = decodeThumbnail(file)
+            if (thumb == null) {
+                file.delete()
+                return@mapNotNull null
+            }
             SavedPhotoEntry(
                 id = file.name,
-                label = formatLabel(file),
+                label = formatLabel(file, formatter),
                 thumbnail = thumb,
             )
         }
     }
 
-    /** ID に対応する実ファイルを取得する（不正なパスは null）。 */
+    /** ID に対応する実ファイルを取得する（不正なパスや形式は null）。 */
     internal fun fileFor(context: Context, id: String): File? {
         if (!isValidPhotoId(id)) return null
-        val file = File(File(context.filesDir, DIR_NAME), id)
+        val file = File(File(context.noBackupFilesDir, DIR_NAME), id)
         return file.takeIf { it.isFile }
     }
 
     /** 登録済み写真を 1 件削除する。 */
-    internal fun delete(context: Context, id: String): Boolean {
+    internal fun delete(context: Context, id: String): Boolean = synchronized(lock) {
         val file = fileFor(context, id) ?: return false
-        return file.delete()
+        file.delete()
     }
 
-    internal fun count(context: Context): Int {
-        val dir = File(context.filesDir, DIR_NAME)
+    internal fun count(context: Context): Int = synchronized(lock) {
+        val dir = File(context.noBackupFilesDir, DIR_NAME)
         if (!dir.isDirectory) return 0
-        return listPhotoFilesDescending(dir).size
+        listPhotoFilesDescending(dir).size
     }
 
-    private fun isValidPhotoId(id: String): Boolean =
-        id.startsWith(FILE_PREFIX) && id.endsWith(FILE_EXT) && File(id).name == id
+    internal fun isValidPhotoId(id: String): Boolean =
+        File(id).name == id && PHOTO_ID_REGEX.matches(id)
 
     private fun listPhotoFilesDescending(dir: File): List<File> =
         dir.listFiles { f -> f.isFile && isValidPhotoId(f.name) }
             .orEmpty()
-            .sortedWith(compareByDescending<File> { parseTimestamp(it.name) ?: it.lastModified() }.thenByDescending { it.name })
+            .sortedWith(
+                compareByDescending<File> { parseTimestamp(it.name) ?: it.lastModified() }
+                    .thenByDescending { parseSeq(it.name) },
+            )
 
     private fun allocateFile(dir: File, nowMillis: Long): File {
         val base = File(dir, "$FILE_PREFIX$nowMillis$FILE_EXT")
@@ -109,27 +125,38 @@ internal object PhotoImportLibrary {
         }
     }
 
-    private fun pruneOldPhotos(dir: File) {
+    private fun pruneOldPhotos(dir: File, keepFile: File) {
         val files = listPhotoFilesDescending(dir)
         if (files.size <= MAX_SAVED_PHOTOS) return
-        files.drop(MAX_SAVED_PHOTOS).forEach { it.delete() }
+        var excess = files.size - MAX_SAVED_PHOTOS
+        for (candidate in files.asReversed()) {
+            if (excess <= 0) break
+            if (candidate.name == keepFile.name) continue
+            if (candidate.delete()) excess--
+        }
     }
 
-    private fun parseTimestamp(name: String): Long? {
-        if (!isValidPhotoId(name)) return null
-        val body = name.removePrefix(FILE_PREFIX).removeSuffix(FILE_EXT)
-        val millisPart = body.substringBefore('_')
-        return millisPart.toLongOrNull()
+    private fun cleanStaleTmpFiles(dir: File, nowMillis: Long) {
+        dir.listFiles { f -> f.isFile && f.name.endsWith(TMP_EXT) }
+            .orEmpty()
+            .filter { nowMillis - it.lastModified() >= STALE_TMP_MS }
+            .forEach { it.delete() }
     }
 
-    private fun formatLabel(file: File): String {
+    private fun parseTimestamp(name: String): Long? =
+        PHOTO_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()
+
+    private fun parseSeq(name: String): Int =
+        PHOTO_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+
+    private fun formatLabel(file: File, formatter: SimpleDateFormat): String {
         val ts = parseTimestamp(file.name) ?: file.lastModified()
-        return SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(ts))
+        return formatter.format(Date(ts))
     }
 
     private fun decodeThumbnail(file: File): Bitmap? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
+        file.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
         val options = BitmapFactory.Options().apply {
             var sample = 1
@@ -138,6 +165,6 @@ internal object PhotoImportLibrary {
             }
             inSampleSize = sample
         }
-        BitmapFactory.decodeFile(file.path, options)
+        file.inputStream().use { BitmapFactory.decodeStream(it, null, options) }
     }.getOrNull()
 }
